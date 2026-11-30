@@ -28,7 +28,7 @@ const SUB_PAGES = [
 ];
 
 function pageToSlugPath(pageName) {
-  if (!pageName || pageName === "Dashboard") return "/";
+  if (!pageName || pageName === "Dashboard") return "/dashboard";
   const slug = String(pageName)
     .toLowerCase()
     .replace(/&/g, "and")
@@ -41,13 +41,23 @@ const SLUG_TO_PAGE = SUB_PAGES.reduce((map, page) => {
   map[pageToSlugPath(page)] = page;
   return map;
 }, {
-  "/": "Dashboard",
+  "/dashboard": "Dashboard",
   "/wallet": "Wallet & Cards",
+  "/wallet-and-cards": "Wallet & Cards",
   "/cards": "Wallet & Cards",
-  "/bills": "Bills & Utilities",
-  "/crypto": "Crypto & RWA",
+  "/global-esims": "Global eSIMs",
   "/esim": "Global eSIMs",
+  "/bills": "Bills & Utilities",
+  "/bills-and-utilities": "Bills & Utilities",
+  "/gift-cards": "Gift Cards",
+  "/crypto": "Crypto & RWA",
+  "/crypto-and-rwa": "Crypto & RWA",
+  "/tools": "Tools",
+  "/travel": "Travel & Flights",
+  "/travel-and-flights": "Travel & Flights",
   "/flights": "Travel & Flights",
+  "/settings": "Settings",
+  "/help-and-support": "Help & Support",
 });
 
 function getNormalizedPathname() {
@@ -103,20 +113,24 @@ function readPersistedPage() {
   return null;
 }
 
-function resolveInitialView(hasPersistedUser) {
+function resolveInitialView() {
   const pathname = getNormalizedPathname();
 
   if (pathname === "/auth" || pathname === "/login" || pathname === "/signup") {
     try {
       localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Auth");
-    } catch {}
+    } catch {
+      // Ignore storage errors
+    }
     return "Auth";
   }
 
-  if (pathname === "/cardgod" || pathname === "/cardnext") {
+  if (pathname === "/" || pathname === "/cardgod" || pathname === "/cardnext") {
     try {
       localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
-    } catch {}
+    } catch {
+      // Ignore storage errors
+    }
     return "CardGod";
   }
 
@@ -124,18 +138,17 @@ function resolveInitialView(hasPersistedUser) {
     const matchedSubPage = SLUG_TO_PAGE[pathname];
     try {
       localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, matchedSubPage);
-    } catch {}
+    } catch {
+      // Ignore storage errors
+    }
     return "Dashboard";
   }
 
   const savedPage = readPersistedPage();
-  if (savedPage) {
-    if (savedPage === "Auth") return "Auth";
-    if (savedPage === "CardGod") return "CardGod";
-    return "Dashboard";
-  }
+  if (savedPage === "Auth") return "Auth";
+  if (savedPage && SUB_PAGES.includes(savedPage)) return "Dashboard";
 
-  return hasPersistedUser ? "Dashboard" : "CardGod";
+  return "CardGod";
 }
 
 function GuestAuthPromptModal({ productLabel, onClose, onGoAuth }) {
@@ -246,11 +259,7 @@ function GuestAuthPromptModal({ productLabel, onClose, onGoAuth }) {
 
 function RootApp() {
   const [user, setUser] = useState(() => readPersistedUser());
-
-  const [publicView, setPublicView] = useState(() =>
-    resolveInitialView(Boolean(readPersistedUser()))
-  );
-
+  const [publicView, setPublicView] = useState(() => resolveInitialView());
   const [guestPromptFeature, setGuestPromptFeature] = useState("");
 
   useEffect(() => {
@@ -259,7 +268,7 @@ function RootApp() {
       if (currentUser && !user) {
         setUser(currentUser);
       }
-      setPublicView(resolveInitialView(Boolean(currentUser)));
+      setPublicView(resolveInitialView());
     };
 
     window.addEventListener("popstate", handlePopState);
@@ -349,7 +358,7 @@ function RootApp() {
     } catch {
       // Ignore storage errors
     }
-    syncBrowserPath("/cardgod");
+    syncBrowserPath("/");
   };
 
   const handleCardGodSignIn = useCallback(() => {
@@ -425,7 +434,7 @@ function RootApp() {
             } catch {
               // Ignore storage errors
             }
-            syncBrowserPath("/cardgod");
+            syncBrowserPath("/");
             setPublicView("CardGod");
           }}
         />
@@ -446,7 +455,7 @@ function RootApp() {
             } catch {
               // Ignore storage errors
             }
-            syncBrowserPath("/cardgod");
+            syncBrowserPath("/");
             setPublicView("CardGod");
           }}
         />
