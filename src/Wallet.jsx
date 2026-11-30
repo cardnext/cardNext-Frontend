@@ -16,6 +16,14 @@ const CURRENCIES = {
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 
+const EMPTY_BALANCE_DATA = {
+  walletBalance: 0,
+  netWorthUSD: 0,
+  liquidity: "₦0.00",
+  accountNumber: null,
+  accountName: ""
+};
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -47,21 +55,57 @@ function formatTxLabel(tx) {
   return rawType.replace(/_/g, " ").toUpperCase();
 }
 
-export default function WalletPage({ onAddMoney }) {
-  const [userId, setUserId] = useState(() => localStorage.getItem("userId") || "1");
+function readStoredUserId(currentUser) {
+  if (currentUser?.id) return String(currentUser.id);
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.id) return String(parsed.id);
+    }
+  } catch {}
+  const legacyId = localStorage.getItem("userId");
+  return legacyId ? String(legacyId) : "";
+}
+
+export default function WalletPage({
+  currentUser = null,
+  isGuestPreview = false,
+  onGuestAction,
+  onRequireAuth,
+  onAddMoney
+}) {
+  const isGuest = Boolean(isGuestPreview || !currentUser);
+  const resolvedUserId = isGuest ? "" : readStoredUserId(currentUser);
+  const [userId, setUserId] = useState(() => (isGuestPreview || !currentUser ? "" : readStoredUserId(currentUser)));
+
+  const triggerAuthPrompt = useCallback(
+    (actionLabel = "wallet actions") => {
+      if (typeof onGuestAction === "function") {
+        onGuestAction(actionLabel);
+        return;
+      }
+      if (typeof onRequireAuth === "function") {
+        onRequireAuth();
+      }
+    },
+    [onGuestAction, onRequireAuth]
+  );
 
   const [balanceData, setBalanceData] = useState(() => {
+    if (isGuestPreview || !currentUser) return EMPTY_BALANCE_DATA;
     const cached = localStorage.getItem(WALLET_CACHE_KEY);
     if (cached) {
       try {
         const parsed = JSON.parse(cached);
-        return parsed.balanceData || { walletBalance: 0, netWorthUSD: 0, liquidity: "₦0.00", accountNumber: null, accountName: "" };
+        return parsed.balanceData || EMPTY_BALANCE_DATA;
       } catch {}
     }
-    return { walletBalance: 0, netWorthUSD: 0, liquidity: "₦0.00", accountNumber: null, accountName: "" };
+    return EMPTY_BALANCE_DATA;
   });
 
   const [transactions, setTransactions] = useState(() => {
+    if (isGuestPreview || !currentUser) return [];
     const cached = localStorage.getItem(WALLET_CACHE_KEY);
     if (cached) {
       try {
@@ -117,10 +161,14 @@ export default function WalletPage({ onAddMoney }) {
   const [transferError, setTransferError] = useState("");
   const [transferSuccess, setTransferSuccess] = useState("");
 
-  const storageKeyBeneficiaries = `cardnext_saved_beneficiaries_${userId}`;
+  const storageKeyBeneficiaries = `cardnext_saved_beneficiaries_${userId || "guest"}`;
   const [savedBeneficiaries, setSavedBeneficiaries] = useState(() => {
-    const activeId = localStorage.getItem("userId") || "1";
-    const cached = localStorage.getItem(`cardnext_saved_beneficiaries_${activeId}`) || localStorage.getItem("cardnext_saved_beneficiaries");
+    if (isGuestPreview || !currentUser) return [];
+    const activeId = readStoredUserId(currentUser);
+    if (!activeId) return [];
+    const cached =
+      localStorage.getItem(`cardnext_saved_beneficiaries_${activeId}`) ||
+      localStorage.getItem("cardnext_saved_beneficiaries");
     if (cached) {
       try {
         const parsed = JSON.parse(cached);
@@ -140,6 +188,8 @@ export default function WalletPage({ onAddMoney }) {
   const [checkingTsq, setCheckingTsq] = useState(false);
 
   const broadcastWalletState = useCallback((nextBalData, nextTxs, extraDetail = {}) => {
+    if (isGuest) return;
+
     let existingCache = {};
     try {
       const raw = localStorage.getItem(WALLET_CACHE_KEY);
@@ -172,7 +222,7 @@ export default function WalletPage({ onAddMoney }) {
         }
       })
     );
-  }, []);
+  }, [isGuest]);
 
   const closeTopUpModalSleekly = useCallback(() => {
     setIsClosingTopUpModal(true);
@@ -205,6 +255,7 @@ export default function WalletPage({ onAddMoney }) {
   }, []);
 
   const provisionVirtualAccountQuietly = useCallback(async (targetUserId, currentBal, currentTxs) => {
+    if (isGuest || !targetUserId) return;
     setProvisioningAccount(true);
     try {
       const res = await fetch(`${API_BASE}/api/wallet/virtual-account`, {
@@ -227,10 +278,11 @@ export default function WalletPage({ onAddMoney }) {
     } finally {
       setProvisioningAccount(false);
     }
-  }, [broadcastWalletState]);
+  }, [broadcastWalletState, isGuest]);
 
   const fetchWalletData = useCallback(async (targetUserId, isInitial = false) => {
-    const activeId = targetUserId || localStorage.getItem("userId") || userId;
+    if (isGuest) return;
+    const activeId = targetUserId || readStoredUserId(currentUser) || userId;
     if (!activeId) return;
 
     try {
@@ -277,7 +329,7 @@ export default function WalletPage({ onAddMoney }) {
     } catch (err) {
       console.error("Error fetching wallet data:", err);
     }
-  }, [userId, triggerWaterDropAnimation, closeTopUpModalSleekly, broadcastWalletState, provisionVirtualAccountQuietly]);
+  }, [userId, currentUser, isGuest, triggerWaterDropAnimation, closeTopUpModalSleekly, broadcastWalletState, provisionVirtualAccountQuietly]);
 
   const loadCachedOrFetchBanks = useCallback(async () => {
     const cachedBanks = localStorage.getItem("cardnext_banks_cache");
@@ -313,8 +365,31 @@ export default function WalletPage({ onAddMoney }) {
   }, []);
 
   useEffect(() => {
-    const activeUserId = localStorage.getItem("userId") || "1";
+    if (isGuest) {
+      setUserId("");
+      setBalanceData(EMPTY_BALANCE_DATA);
+      setTransactions([]);
+      setSavedBeneficiaries([]);
+      previousBalanceRef.current = 0;
+      setShowTopUpModal(false);
+      setShowTransferModal(false);
+      setShowTsqModal(false);
+      setSelectedReceiptTx(null);
+      return;
+    }
+
+    const activeUserId = resolvedUserId;
     setUserId(activeUserId);
+
+    try {
+      const cachedBen =
+        localStorage.getItem(`cardnext_saved_beneficiaries_${activeUserId}`) ||
+        localStorage.getItem("cardnext_saved_beneficiaries");
+      if (cachedBen) {
+        const parsedBen = JSON.parse(cachedBen);
+        setSavedBeneficiaries(Array.isArray(parsedBen) ? parsedBen : []);
+      }
+    } catch {}
 
     fetchWalletData(activeUserId, true);
     loadCachedOrFetchBanks();
@@ -349,7 +424,8 @@ export default function WalletPage({ onAddMoney }) {
 
     const handleWalletUpdatedEvent = (event) => {
       applyExternalWalletUpdate(event?.detail || {});
-      fetchWalletData(localStorage.getItem("userId") || "1", false);
+      const latestId = readStoredUserId(currentUser);
+      if (latestId) fetchWalletData(latestId, false);
     };
 
     const handleStorageEvent = (event) => {
@@ -364,13 +440,15 @@ export default function WalletPage({ onAddMoney }) {
     };
 
     const pollInterval = setInterval(() => {
-      const currentActiveId = localStorage.getItem("userId") || "1";
+      const currentActiveId = readStoredUserId(currentUser);
+      if (!currentActiveId) return;
       setUserId(currentActiveId);
       fetchWalletData(currentActiveId, false);
     }, 6000);
 
     const handleFocus = () => {
-      const currentActiveId = localStorage.getItem("userId") || "1";
+      const currentActiveId = readStoredUserId(currentUser);
+      if (!currentActiveId) return;
       setUserId(currentActiveId);
       fetchWalletData(currentActiveId, false);
     };
@@ -396,7 +474,7 @@ export default function WalletPage({ onAddMoney }) {
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [fetchWalletData, loadCachedOrFetchBanks, triggerWaterDropAnimation, closeTopUpModalSleekly]);
+  }, [isGuest, resolvedUserId, currentUser, fetchWalletData, loadCachedOrFetchBanks, triggerWaterDropAnimation, closeTopUpModalSleekly]);
 
   const togglePrivacyMode = () => {
     const nextVal = !isBalanceHidden;
@@ -497,7 +575,7 @@ export default function WalletPage({ onAddMoney }) {
   };
 
   const saveBeneficiaryToList = (accNum, bName, bankObj) => {
-    if (!accNum || !bName || !bankObj) return;
+    if (isGuest || !accNum || !bName || !bankObj) return;
     const existing = savedBeneficiaries.filter(
       b => !(b.accountNumber === accNum && b.bank?.bankCode === bankObj.bankCode)
     );
@@ -515,7 +593,9 @@ export default function WalletPage({ onAddMoney }) {
       b => !(b.accountNumber === accNum && b.bank?.bankCode === bankCode)
     );
     setSavedBeneficiaries(updated);
-    localStorage.setItem(storageKeyBeneficiaries, JSON.stringify(updated));
+    if (!isGuest) {
+      localStorage.setItem(storageKeyBeneficiaries, JSON.stringify(updated));
+    }
   };
 
   const handleQuickSelectBeneficiary = (ben) => {
@@ -527,6 +607,11 @@ export default function WalletPage({ onAddMoney }) {
 
   const handleTransferSubmit = async (e) => {
     e.preventDefault();
+    if (isGuest) {
+      triggerAuthPrompt("Send Money");
+      return;
+    }
+
     setTransferError("");
     setTransferSuccess("");
 
@@ -613,6 +698,10 @@ export default function WalletPage({ onAddMoney }) {
 
   const handleTsqCheck = async (e) => {
     e.preventDefault();
+    if (isGuest) {
+      triggerAuthPrompt("Transaction Status Query");
+      return;
+    }
     if (!tsqRef) return;
     setCheckingTsq(true);
     setTsqResult(null);
@@ -655,7 +744,7 @@ export default function WalletPage({ onAddMoney }) {
     const formattedAmount = `${isCredit ? "+" : "-"}${formatCurrencyValue(Number(tx.amount), true)}`;
     const txDateString = new Date(tx.created_at || Date.now()).toLocaleString();
     const statusLabel = (tx.status || "SUCCESSFUL").toUpperCase();
-    const holderName = balanceData.accountName || `CardNEXT User #${userId}`;
+    const holderName = balanceData.accountName || `CardNEXT User #${userId || "Account"}`;
     const accountLine = balanceData.accountNumber
       ? `Kuda Bank · ${balanceData.accountNumber}`
       : "CardNEXT Wallet Ledger";
@@ -887,6 +976,43 @@ export default function WalletPage({ onAddMoney }) {
       setDownloadedInvoiceRef(prev => (prev === refCode ? "" : prev));
     }, 2500);
   }, [balanceData.accountName, balanceData.accountNumber, currentCurrency, formatCurrencyValue, userId]);
+
+  const handleOpenTopUp = () => {
+    if (isGuest) {
+      triggerAuthPrompt("Top Up Wallet");
+      return;
+    }
+    setShowTopUpModal(true);
+  };
+
+  const handleOpenTransfer = () => {
+    if (isGuest) {
+      triggerAuthPrompt("Send Money");
+      return;
+    }
+    setShowTransferModal(true);
+  };
+
+  const handleOpenTsq = () => {
+    if (isGuest) {
+      triggerAuthPrompt("Transaction Status Query");
+      return;
+    }
+    setShowTsqModal(true);
+  };
+
+  const handleRefreshClick = () => {
+    if (isGuest) {
+      triggerAuthPrompt("Refresh Wallet Ledger");
+      return;
+    }
+    fetchWalletData(userId, true);
+  };
+
+  const displayedWalletBalance = isGuest ? 0 : balanceData.walletBalance;
+  const displayedNetWorthUSD = isGuest ? 0 : balanceData.netWorthUSD;
+  const displayedAccountNumber = isGuest ? null : balanceData.accountNumber;
+  const displayedTransactions = isGuest ? [] : transactions;
 
   return (
     <div className="elite-wallet-wrapper">
@@ -1745,7 +1871,9 @@ export default function WalletPage({ onAddMoney }) {
           <div className="water-drop-card-content">
             <div className="wallet-hero-top">
               <div className="wallet-rail-label-row">
-                <span className="wallet-rail-kicker">TOTAL LIQUIDITY · {currentCurrency}</span>
+                <span className="wallet-rail-kicker">
+                  TOTAL LIQUIDITY · {currentCurrency}{isGuest ? " · PREVIEW" : ""}
+                </span>
                 <button
                   type="button"
                   onClick={togglePrivacyMode}
@@ -1807,29 +1935,33 @@ export default function WalletPage({ onAddMoney }) {
 
             <div className="wallet-balance-hero-wrap">
               <h3 className="wallet-dashboard-balance-num">
-                {formatCurrencyValue(balanceData.walletBalance)}
+                {formatCurrencyValue(displayedWalletBalance)}
               </h3>
             </div>
 
             <div className="wallet-meta-badges">
               <span className="wallet-meta-badge">
-                ≈ {isBalanceHidden ? "$••••" : `$${Number(balanceData.netWorthUSD || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} USD
+                ≈ {isBalanceHidden ? "$••••" : `$${Number(displayedNetWorthUSD || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} USD
               </span>
-              {balanceData.accountNumber && (
+              {displayedAccountNumber ? (
                 <span className="wallet-meta-badge gold">
-                  Kuda Bank · {balanceData.accountNumber}
+                  Kuda Bank · {displayedAccountNumber}
+                </span>
+              ) : (
+                <span className="wallet-meta-badge">
+                  {isGuest ? "Sign in for dedicated Kuda account" : "Kuda Bank Rail"}
                 </span>
               )}
             </div>
 
             <div className="wallet-actions-row">
-              <button type="button" className="elite-action-btn primary" onClick={() => setShowTopUpModal(true)}>
+              <button type="button" className="elite-action-btn primary" onClick={handleOpenTopUp}>
                 <ArrowDownLeft size={14} /> <span>Top Up</span>
               </button>
-              <button type="button" className="elite-action-btn glass-send" onClick={() => setShowTransferModal(true)}>
+              <button type="button" className="elite-action-btn glass-send" onClick={handleOpenTransfer}>
                 <Send size={14} /> <span>Send</span>
               </button>
-              <button type="button" className="elite-action-btn glass-tsq" onClick={() => setShowTsqModal(true)}>
+              <button type="button" className="elite-action-btn glass-tsq" onClick={handleOpenTsq}>
                 <Activity size={14} /> <span>TSQ</span>
               </button>
             </div>
@@ -1841,18 +1973,24 @@ export default function WalletPage({ onAddMoney }) {
         <div className="wallet-ledger-header">
           <div>
             <h3 className="wallet-ledger-title">Wallet & Banking Ledger</h3>
-            <p className="wallet-ledger-sub">Real-time synchronized transactions (View Summary or download CardNEXT Invoice)</p>
+            <p className="wallet-ledger-sub">
+              {isGuest
+                ? "Sign in to view your live wallet ledger, receipts, and invoices"
+                : "Real-time synchronized transactions (View Summary or download CardNEXT Invoice)"}
+            </p>
           </div>
-          <button type="button" className="elite-action-btn light" style={{ height: "32px", padding: "0 12px", width: "auto" }} onClick={() => fetchWalletData(userId, true)}>
+          <button type="button" className="elite-action-btn light" style={{ height: "32px", padding: "0 12px", width: "auto" }} onClick={handleRefreshClick}>
             <RefreshCcw size={13} /> <span>Refresh</span>
           </button>
         </div>
 
         <div className="wallet-ledger-list no-scrollbar">
-          {transactions.length === 0 ? (
-            <p style={{ fontSize: "12px", color: "#6b7280", textAlign: "center", padding: "28px 12px", margin: 0 }}>No transactions recorded yet.</p>
+          {displayedTransactions.length === 0 ? (
+            <p style={{ fontSize: "12px", color: "#6b7280", textAlign: "center", padding: "28px 12px", margin: 0 }}>
+              {isGuest ? "No transactions in guest preview. Sign in to view your ledger." : "No transactions recorded yet."}
+            </p>
           ) : (
-            transactions.map((tx, idx) => {
+            displayedTransactions.map((tx, idx) => {
               const txKey = getTxKey(tx, idx);
               const isCredit = isCreditTx(tx.type);
               const txLabel = formatTxLabel(tx);
@@ -1925,7 +2063,7 @@ export default function WalletPage({ onAddMoney }) {
         </div>
       </div>
 
-      {showTopUpModal && (
+      {!isGuest && showTopUpModal && (
         <div className={`elite-modal-overlay ${isClosingTopUpModal ? "closing" : ""}`} onMouseDown={e => { if (e.target === e.currentTarget) closeTopUpModalSleekly(); }}>
           <div className="elite-modal">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
@@ -1961,7 +2099,7 @@ export default function WalletPage({ onAddMoney }) {
         </div>
       )}
 
-      {showTransferModal && (
+      {!isGuest && showTransferModal && (
         <div className={`elite-modal-overlay ${isClosingTransferModal ? "closing" : ""}`} onMouseDown={e => { if (e.target === e.currentTarget && !transferSuccessState) closeTransferModalSleekly(); }}>
           <div className="elite-modal">
             {transferSuccessState ? (
@@ -2217,7 +2355,7 @@ export default function WalletPage({ onAddMoney }) {
         </div>
       )}
 
-      {selectedReceiptTx && (
+      {!isGuest && selectedReceiptTx && (
         <div className="elite-modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setSelectedReceiptTx(null); }}>
           <div className="elite-modal" style={{ maxWidth: "420px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
@@ -2306,7 +2444,7 @@ export default function WalletPage({ onAddMoney }) {
         </div>
       )}
 
-      {showTsqModal && (
+      {!isGuest && showTsqModal && (
         <div className="elite-modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setShowTsqModal(false); }}>
           <div className="elite-modal">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>

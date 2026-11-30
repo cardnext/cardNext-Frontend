@@ -4,7 +4,7 @@ import {
   Plane, Smartphone, ReceiptText, Bitcoin, ArrowDownLeft,
   Wallet, CreditCard, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
   Bell, ChevronDown, Plus, X, LayoutDashboard, Settings, MoreVertical, Clock,
-  Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut
+  Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut, Lock
 } from "lucide-react";
 import Sidebar from "./SideBar";
 import WalletPage from "./Wallet";
@@ -533,11 +533,13 @@ function Header({
   activePage,
   onAddMoney,
   currentUser,
+  isSignedIn,
   walletBalance,
   setActivePage,
   mobileOpen,
   onToggleMobileNav,
   onSignOut,
+  onRequireAuth,
 }) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -557,15 +559,19 @@ function Header({
   }, []);
 
   const PageBadgeIcon = PAGE_ICONS[activePage] || LayoutDashboard;
-  const userName = currentUser?.name || currentUser?.fullName || "User";
-  const userInitials = userName
-    .split(" ")
-    .filter(Boolean)
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2) || "U";
-  const safeBalance = Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : 0;
+  const userName = isSignedIn
+    ? (currentUser?.name || currentUser?.fullName || "User")
+    : "Guest";
+  const userInitials = isSignedIn
+    ? (userName
+        .split(" ")
+        .filter(Boolean)
+        .map((n) => n[0])
+        .join("")
+        .toUpperCase()
+        .slice(0, 2) || "U")
+    : "GP";
+  const safeBalance = isSignedIn && Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : 0;
 
   return (
     <header className="top-header" ref={headerRef}>
@@ -605,6 +611,12 @@ function Header({
             <Plus size={16} /> <span>Add money</span>
           </button>
 
+          {!isSignedIn && (
+            <button type="button" className="header-primary desktop-only" onClick={onRequireAuth}>
+              <span>Sign in</span>
+            </button>
+          )}
+
           <div className="header-popover-wrap desktop-only">
             <button
               type="button"
@@ -621,7 +633,11 @@ function Header({
             {notificationsOpen && (
               <div className="header-popover">
                 <strong>Notifications</strong>
-                <p>You’re all caught up with your wallet activity.</p>
+                <p>
+                  {isSignedIn
+                    ? "You’re all caught up with your wallet activity."
+                    : "Sign in to receive live wallet and transaction alerts."}
+                </p>
               </div>
             )}
           </div>
@@ -638,33 +654,47 @@ function Header({
               aria-expanded={profileOpen}
             >
               <span className="avatar-button">{userInitials}</span>
-              <span className="account-name">{userName.split(" ")[0]}</span>
+              <span className="account-name">{isSignedIn ? userName.split(" ")[0] : "Guest"}</span>
               <ChevronDown size={14} />
             </button>
             {profileOpen && (
               <div className="header-popover account-popover">
-                <strong>{userName}</strong>
-                <p>{currentUser?.email || "user@cardnext.io"}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActivePage("Settings");
-                    setProfileOpen(false);
-                  }}
-                >
-                  Settings
-                </button>
-                <button
-                  type="button"
-                  className="popover-signout-btn"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    onSignOut();
-                  }}
-                >
-                  <LogOut size={13} />
-                  <span>Sign out</span>
-                </button>
+                <strong>{isSignedIn ? userName : "Guest Preview"}</strong>
+                <p>{isSignedIn ? (currentUser?.email || "user@cardnext.io") : "Sign in to save balances & execute orders"}</p>
+                {isSignedIn ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePage("Settings");
+                        setProfileOpen(false);
+                      }}
+                    >
+                      Settings
+                    </button>
+                    <button
+                      type="button"
+                      className="popover-signout-btn"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        onSignOut();
+                      }}
+                    >
+                      <LogOut size={13} />
+                      <span>Sign out</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      onRequireAuth();
+                    }}
+                  >
+                    Sign in / Sign up
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -719,36 +749,93 @@ function Header({
                 <div className="mobile-popover-user-row">
                   <span className="avatar-button">{userInitials}</span>
                   <div className="mobile-user-details">
-                    <strong>{userName}</strong>
-                    <span>{currentUser?.email || "user@cardnext.io"}</span>
+                    <strong>{isSignedIn ? userName : "Guest Preview"}</strong>
+                    <span>{isSignedIn ? (currentUser?.email || "user@cardnext.io") : "Preview mode"}</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="mobile-popover-settings-btn"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setActivePage("Settings");
-                  }}
-                >
-                  <Settings size={14} /> Account Settings
-                </button>
-                <button
-                  type="button"
-                  className="mobile-popover-signout-btn"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onSignOut();
-                  }}
-                >
-                  <LogOut size={14} /> Sign out
-                </button>
+                {isSignedIn ? (
+                  <>
+                    <button
+                      type="button"
+                      className="mobile-popover-settings-btn"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setActivePage("Settings");
+                      }}
+                    >
+                      <Settings size={14} /> Account Settings
+                    </button>
+                    <button
+                      type="button"
+                      className="mobile-popover-signout-btn"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onSignOut();
+                      }}
+                    >
+                      <LogOut size={14} /> Sign out
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="mobile-popover-settings-btn"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onRequireAuth();
+                    }}
+                  >
+                    Sign in / Sign up
+                  </button>
+                )}
               </div>
             )}
           </div>
         </div>
       </div>
     </header>
+  );
+}
+
+function GuestAuthPromptModal({ actionLabel, onSignIn, close }) {
+  return (
+    <div
+      className="modal-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+      role="presentation"
+    >
+      <section className="modal coming-soon-modal" role="dialog" aria-modal="true" aria-labelledby="guest-auth-title">
+        <button type="button" className="modal-close" aria-label="Close modal" onClick={close}>
+          <X size={19} />
+        </button>
+        <div className="coming-soon-icon-badge">
+          <Lock size={26} />
+        </div>
+        <span className="modal-kicker">ACCOUNT REQUIRED</span>
+        <h2 id="guest-auth-title">Sign in to continue</h2>
+        <p>
+          You’re browsing CardNext in guest preview mode. Sign in or create an account to use{" "}
+          <strong>{actionLabel || "transactions and account actions"}</strong>.
+        </p>
+        <div className="notify-form">
+          <button
+            type="button"
+            className="modal-submit"
+            onClick={() => {
+              close();
+              onSignIn();
+            }}
+          >
+            Sign in / Sign up <ArrowRight size={16} />
+          </button>
+        </div>
+        <button type="button" className="text-button" style={{ marginTop: "16px" }} onClick={close}>
+          Continue browsing preview
+        </button>
+      </section>
+    </div>
   );
 }
 
@@ -1078,9 +1165,10 @@ function BalanceCard({
   setActivePage,
   globalCurrency,
   setGlobalCurrency,
+  isSignedIn,
 }) {
-  const safeWallet = Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : 0;
-  const safeCrypto = Number.isFinite(Number(cryptoBalance)) ? Number(cryptoBalance) : 0;
+  const safeWallet = isSignedIn && Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : 0;
+  const safeCrypto = isSignedIn && Number.isFinite(Number(cryptoBalance)) ? Number(cryptoBalance) : 0;
   const combinedNGN = safeWallet + safeCrypto;
   const activeCurrency = globalCurrency || ALL_CURRENCIES[0];
 
@@ -1128,6 +1216,7 @@ function BalanceCard({
         <div className="vault-title-stack">
           <span className="vault-pill-tag">
             <i className="vault-pulse-dot" /> NET LIQUIDITY · {activeCurrency.currency || "NGN"}
+            {!isSignedIn ? " · PREVIEW" : ""}
           </span>
         </div>
 
@@ -1206,7 +1295,7 @@ function BalanceCard({
             <span className="vault-cell-pct tabular-nums">{walletSharePct.toFixed(0)}%</span>
           </div>
           <strong className="vault-cell-value tabular-nums">{balanceVisible ? fmt(safeWallet) : "••••••"}</strong>
-          <small className="vault-cell-sub">Kuda · 7006572702</small>
+          <small className="vault-cell-sub">{isSignedIn ? "Kuda · 7006572702" : "Sign in to sync wallet"}</small>
         </div>
 
         <div className="vault-crypto-cell" onClick={() => setActivePage("Crypto & RWA")}>
@@ -1264,7 +1353,7 @@ function QuickAccess({ setActivePage }) {
   );
 }
 
-function RecentTransactions({ transactions }) {
+function RecentTransactions({ transactions, isSignedIn }) {
   const [selectedTx, setSelectedTx] = useState(null);
   const [isOpen, setIsOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -1366,7 +1455,11 @@ function RecentTransactions({ transactions }) {
                   </div>
                 );
               })}
-              {visibleTransactions.length === 0 && <div className="empty-state">No recent transactions available.</div>}
+              {visibleTransactions.length === 0 && (
+                <div className="empty-state">
+                  {isSignedIn ? "No recent transactions available." : "Sign in to view your recent transactions."}
+                </div>
+              )}
             </div>
 
             {txArray.length > 4 && (
@@ -1393,6 +1486,7 @@ export default function Dashboard() {
   const [currentUser, setCurrentUser] = useState(initialUser);
   const [activePage, setActivePage] = useState(() => resolveInitialPage());
   const [showAddMoney, setShowAddMoney] = useState(false);
+  const [guestPromptAction, setGuestPromptAction] = useState(null);
   const [comingSoonFeature, setComingSoonFeature] = useState(null);
   const [balanceVisible, setBalanceVisible] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -1405,28 +1499,30 @@ export default function Dashboard() {
   const activePageRef = useRef(activePage);
   activePageRef.current = activePage;
 
+  const isSignedIn = Boolean(currentUser && (currentUser.id || currentUser.email));
+
   const [walletBalance, setWalletBalance] = useState(() => {
-    if (!initialUser && !hasRegisteredSession()) return 0;
+    if (!initialUser) return 0;
     const cachedBal = initialCache?.balanceData?.walletBalance ?? initialCache?.walletBalance;
     return cachedBal !== undefined ? (parseFloat(cachedBal) || 0) : 0;
   });
   const [cryptoBalance, setCryptoBalance] = useState(() => {
-    if (!initialUser && !hasRegisteredSession()) return 0;
+    if (!initialUser) return 0;
     const cachedCrypto = initialCache?.balanceData?.cryptoBalance ?? initialCache?.balanceData?.crypto_balance ?? 0;
     return parseFloat(cachedCrypto) || 0;
   });
   const [transactions, setTransactions] = useState(() => {
-    if (!initialUser && !hasRegisteredSession()) return [];
+    if (!initialUser) return [];
     return Array.isArray(initialCache?.transactions) ? initialCache.transactions : [];
   });
   const [activeEsims, setActiveEsims] = useState(() => {
-    if (!initialUser && !hasRegisteredSession()) return [];
+    if (!initialUser) return [];
     return Array.isArray(initialCache?.activeEsims) ? initialCache.activeEsims : [];
   });
   const [cryptoRates, setCryptoRates] = useState([]);
 
-  const loggedInUserId = currentUser?.id ? Number(currentUser.id) : null;
-  const userEmail = currentUser?.email || "";
+  const loggedInUserId = isSignedIn && currentUser?.id ? Number(currentUser.id) : null;
+  const userEmail = isSignedIn ? (currentUser?.email || "") : "";
 
   const navigateSafe = useCallback((targetPage, options = {}) => {
     const { replace = false, fromPopstate = false } = options;
@@ -1469,12 +1565,26 @@ export default function Dashboard() {
 
   const handleGoToAuth = useCallback(() => {
     setMobileOpen(false);
+    setGuestPromptAction(null);
     navigateSafe("Auth");
   }, [navigateSafe]);
+
+  const handleGuestAction = useCallback((actionLabel = "this action") => {
+    setGuestPromptAction(actionLabel || "this action");
+  }, []);
+
+  const handleAddMoneyClick = useCallback(() => {
+    if (!isSignedIn) {
+      handleGuestAction("Add money");
+      return;
+    }
+    setShowAddMoney(true);
+  }, [handleGuestAction, isSignedIn]);
 
   const revalidateAndEnterDashboard = useCallback(
     async (incomingUser = null) => {
       setMobileOpen(false);
+      setGuestPromptAction(null);
 
       let candidateUser = incomingUser?.user || incomingUser || currentUserRef.current || readStoredUser();
       const token = incomingUser?.sessionToken || readSessionToken();
@@ -1614,6 +1724,8 @@ export default function Dashboard() {
     setTransactions([]);
     setActiveEsims([]);
     setCryptoRates([]);
+    setShowAddMoney(false);
+    setGuestPromptAction(null);
     navigateSafe("CardGod", { replace: true });
   }, [navigateSafe]);
 
@@ -1646,39 +1758,47 @@ export default function Dashboard() {
     }
   }, []);
 
-  const handleSetWalletBalanceFromChild = useCallback((nextValueOrUpdater) => {
-    setWalletBalance((prev) => {
-      const resolved = typeof nextValueOrUpdater === "function" ? nextValueOrUpdater(prev) : nextValueOrUpdater;
-      const numeric = Number.isFinite(Number(resolved)) ? Number(resolved) : prev;
+  const handleSetWalletBalanceFromChild = useCallback(
+    (nextValueOrUpdater) => {
+      if (!isSignedIn) {
+        handleGuestAction("Wallet balance updates");
+        return;
+      }
 
-      try {
-        const currentCache = readInitialWalletCache() || {};
-        const nextBalanceData = {
-          ...(currentCache.balanceData || {}),
-          walletBalance: numeric,
-          netWorthUSD: numeric / 1500,
-          liquidity: `₦${numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        };
-        const nextCache = {
-          ...currentCache,
-          balanceData: nextBalanceData,
-          updatedAt: Date.now(),
-        };
-        localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(nextCache));
-        window.dispatchEvent(
-          new CustomEvent(WALLET_UPDATED_EVENT, {
-            detail: {
-              balanceData: nextBalanceData,
-              transactions: Array.isArray(currentCache.transactions) ? currentCache.transactions : undefined,
-              walletBalance: numeric,
-            },
-          })
-        );
-      } catch {}
+      setWalletBalance((prev) => {
+        const resolved = typeof nextValueOrUpdater === "function" ? nextValueOrUpdater(prev) : nextValueOrUpdater;
+        const numeric = Number.isFinite(Number(resolved)) ? Number(resolved) : prev;
 
-      return numeric;
-    });
-  }, []);
+        try {
+          const currentCache = readInitialWalletCache() || {};
+          const nextBalanceData = {
+            ...(currentCache.balanceData || {}),
+            walletBalance: numeric,
+            netWorthUSD: numeric / 1500,
+            liquidity: `₦${numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          };
+          const nextCache = {
+            ...currentCache,
+            balanceData: nextBalanceData,
+            updatedAt: Date.now(),
+          };
+          localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(nextCache));
+          window.dispatchEvent(
+            new CustomEvent(WALLET_UPDATED_EVENT, {
+              detail: {
+                balanceData: nextBalanceData,
+                transactions: Array.isArray(currentCache.transactions) ? currentCache.transactions : undefined,
+                walletBalance: numeric,
+              },
+            })
+          );
+        } catch {}
+
+        return numeric;
+      });
+    },
+    [handleGuestAction, isSignedIn]
+  );
 
   useEffect(() => {
     if (isPopstateRef.current) return;
@@ -1713,7 +1833,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     const handleWalletUpdated = (event) => {
-      if (!currentUserRef.current && !readStoredUser() && !hasRegisteredSession()) return;
+      if (!currentUserRef.current && !readStoredUser()) return;
       if (event?.detail) {
         applyWalletPayload(event.detail);
       }
@@ -1743,6 +1863,12 @@ export default function Dashboard() {
         const nextUser = readStoredUser();
         currentUserRef.current = nextUser;
         setCurrentUser(nextUser);
+        if (!nextUser) {
+          setWalletBalance(0);
+          setCryptoBalance(0);
+          setTransactions([]);
+          setActiveEsims([]);
+        }
       } else if (event.key === ACTIVE_PAGE_STORAGE_KEY && event.newValue && VALID_PAGES.has(event.newValue)) {
         setActivePage(event.newValue);
         activePageRef.current = event.newValue;
@@ -1759,7 +1885,7 @@ export default function Dashboard() {
   }, [applyWalletPayload, fetchActiveEsims]);
 
   useEffect(() => {
-    if (!currentUser || activePage === "CardGod" || activePage === "Auth") return;
+    if (!isSignedIn || activePage === "CardGod" || activePage === "Auth") return;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -1850,10 +1976,10 @@ export default function Dashboard() {
     fetchTransactions();
     fetchActiveEsims(loggedInUserId, signal);
     return () => controller.abort();
-  }, [activePage, currentUser, userEmail, loggedInUserId, fetchActiveEsims]);
+  }, [isSignedIn, activePage, userEmail, loggedInUserId, fetchActiveEsims]);
 
   useEffect(() => {
-    if (!currentUser || activePage === "CardGod" || activePage === "Auth") return;
+    if (!isSignedIn || activePage === "CardGod" || activePage === "Auth") return;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -1883,7 +2009,7 @@ export default function Dashboard() {
 
     loadCryptoChips();
     return () => controller.abort();
-  }, [activePage, currentUser]);
+  }, [isSignedIn, activePage]);
 
   if (activePage === "CardGod") {
     return (
@@ -2747,13 +2873,15 @@ export default function Dashboard() {
           <main className="main-content">
             <Header
               activePage={activePage}
-              onAddMoney={() => setShowAddMoney(true)}
+              onAddMoney={handleAddMoneyClick}
               currentUser={currentUser}
+              isSignedIn={isSignedIn}
               walletBalance={walletBalance}
               setActivePage={navigateSafe}
               mobileOpen={mobileOpen}
               onToggleMobileNav={() => setMobileOpen((v) => !v)}
               onSignOut={handleSignOut}
+              onRequireAuth={handleGoToAuth}
             />
 
             <div className="content-container">
@@ -2769,18 +2897,31 @@ export default function Dashboard() {
                       setActivePage={navigateSafe}
                       globalCurrency={globalCurrency}
                       setGlobalCurrency={setGlobalCurrency}
+                      isSignedIn={isSignedIn}
                     />
                   </div>
                   <div className="dashboard-sub-grid">
                     <QuickAccess setActivePage={navigateSafe} />
-                    <RecentTransactions transactions={transactions} />
+                    <RecentTransactions transactions={transactions} isSignedIn={isSignedIn} />
                   </div>
                 </div>
               )}
 
-              {activePage === "Wallet & Cards" && <WalletPage onAddMoney={() => setShowAddMoney(true)} />}
+              {activePage === "Wallet & Cards" && (
+                <WalletPage
+                  currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
+                  onAddMoney={handleAddMoneyClick}
+                />
+              )}
               {activePage === "Travel & Flights" && (
                 <TravelPage
+                  currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
                   setActivePage={navigateSafe}
                   onNavigateDashboard={() => navigateSafe("Dashboard")}
                   onBackToDashboard={() => navigateSafe("Dashboard")}
@@ -2789,25 +2930,66 @@ export default function Dashboard() {
               {activePage === "Global eSIMs" && (
                 <EsimPage
                   currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
                   walletBalance={walletBalance}
                   setWalletBalance={handleSetWalletBalanceFromChild}
                 />
               )}
-              {activePage === "Bills & Utilities" && <BillsPage />}
-              {activePage === "Gift Cards" && <GiftCardsPage />}
-              {activePage === "Crypto & RWA" && <CryptoRwaPage />}
+              {activePage === "Bills & Utilities" && (
+                <BillsPage
+                  currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
+                />
+              )}
+              {activePage === "Gift Cards" && (
+                <GiftCardsPage
+                  currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
+                />
+              )}
+              {activePage === "Crypto & RWA" && (
+                <CryptoRwaPage
+                  currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
+                />
+              )}
               {activePage === "Tools" && (
                 <ToolsPage
                   setActivePage={navigateSafe}
-                  userId={loggedInUserId || 1}
+                  userId={loggedInUserId}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
                   globalCurrency={globalCurrency}
                   cryptoBalance={cryptoBalance}
                   balanceVisible={balanceVisible}
                   activeEsims={activeEsims}
                 />
               )}
-              {activePage === "Settings" && <SettingsPage />}
-              {activePage === "Help & Support" && <HelpAndSupportPage />}
+              {activePage === "Settings" && (
+                <SettingsPage
+                  currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
+                />
+              )}
+              {activePage === "Help & Support" && (
+                <HelpAndSupportPage
+                  currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
+                />
+              )}
 
               {activePage !== "Dashboard" &&
                 activePage !== "Wallet & Cards" &&
@@ -2844,6 +3026,13 @@ export default function Dashboard() {
             </footer>
           </main>
 
+          {guestPromptAction && (
+            <GuestAuthPromptModal
+              actionLabel={guestPromptAction}
+              onSignIn={handleGoToAuth}
+              close={() => setGuestPromptAction(null)}
+            />
+          )}
           {showAddMoney && <AddMoneyModal close={() => setShowAddMoney(false)} />}
           {comingSoonFeature && <ComingSoonModal featureName={comingSoonFeature} close={() => setComingSoonFeature(null)} />}
         </div>

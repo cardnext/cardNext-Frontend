@@ -1,18 +1,17 @@
 // Esim.jsx
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Smartphone, Globe2, Signal, Search, ShieldCheck,
   Check, Download, X, Loader2, AlertCircle, History, Wallet,
-  ChevronDown, ChevronUp, Coins, Lock, PlusCircle, RefreshCw, Copy, ArrowUp, FileText
+  ChevronDown, ChevronUp, Coins, PlusCircle, RefreshCw, Copy, ArrowUp, FileText
 } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
 const CATALOG_CACHE_KEY = "cardnext_esim_catalog_cache_v1";
-const CATALOG_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const CATALOG_CACHE_TTL_MS = 15 * 60 * 1000;
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 
-// Currency exchange rates mapping against USD base price (NGN is base wallet currency)
 const CURRENCIES = {
   NGN: { symbol: "₦", rate: 1500, label: "NGN (₦)", name: "Nigerian Naira" },
   USD: { symbol: "$", rate: 1, label: "USD ($)", name: "US Dollar" },
@@ -20,7 +19,6 @@ const CURRENCIES = {
   GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" }
 };
 
-// Raindrop particles for subtle celebration rain on successful purchase
 const RAIN_DROPS = Array.from({ length: 42 }, (_, idx) => ({
   id: idx,
   left: `${(idx * 2.4) % 100}%`,
@@ -29,6 +27,19 @@ const RAIN_DROPS = Array.from({ length: 42 }, (_, idx) => ({
   opacity: 0.22 + (idx % 4) * 0.1,
   height: `${14 + (idx % 4) * 5}px`
 }));
+
+function readStoredUserId(currentUser) {
+  if (currentUser?.id) return String(currentUser.id);
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.id) return String(parsed.id);
+    }
+  } catch {}
+  const id = localStorage.getItem("userId");
+  return id && id !== "null" && id !== "undefined" ? id : null;
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -83,9 +94,6 @@ function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null) {
   );
 }
 
-/**
- * Converts a plan size string like "500 MB · 7 Days" or "2 GB · 15 Days" into GB.
- */
 function parsePlanSizeToGb(planSizeStr = "", fallbackGb = 1.0) {
   const match = String(planSizeStr).match(/(\d+(?:\.\d+)?)\s*(MB|GB)/i);
   if (!match) {
@@ -98,9 +106,6 @@ function parsePlanSizeToGb(planSizeStr = "", fallbackGb = 1.0) {
   return unit === "MB" ? value / 1024 : value;
 }
 
-/**
- * Formats insufficient-balance backend or client errors into a clean, classy message.
- */
 function formatClassyErrorMessage(rawMessage = "") {
   const lower = String(rawMessage).toLowerCase();
   if (lower.includes("insufficient") || lower.includes("balance")) {
@@ -109,24 +114,30 @@ function formatClassyErrorMessage(rawMessage = "") {
   return rawMessage || "Unable to complete request right now.";
 }
 
-export default function EsimPage({ onWalletSync }) {
-  const [userId, setUserId] = useState(() => localStorage.getItem("userId") || null);
-  const [activeTab, setActiveTab] = useState("Store"); // "Store", "My eSIMs", or "History"
+export default function EsimPage({
+  currentUser = null,
+  isGuestPreview = false,
+  onGuestAction,
+  onRequireAuth,
+  onWalletSync
+}) {
+  const isGuest = Boolean(isGuestPreview || !currentUser);
+  const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
+
+  const [userId, setUserId] = useState(() => (isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)));
+  const [activeTab, setActiveTab] = useState("Store");
   const [searchQuery, setSearchQuery] = useState("");
   const [currentCurrency, setCurrentCurrency] = useState("NGN");
   const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
 
-  // Quick scroll-to-top button state
   const [showScrollTop, setShowScrollTop] = useState(false);
 
-  // Sleek rain overlay on successful purchase
   const [showPurchaseRain, setShowPurchaseRain] = useState(false);
   const rainTimerRef = useRef(null);
   const isMountedRef = useRef(true);
 
   const currencyDropdownRef = useRef(null);
 
-  // Dynamic API state
   const [rawApiPackages, setRawApiPackages] = useState([]);
   const [esimPackages, setEsimPackages] = useState([]);
   const [activeEsims, setActiveEsims] = useState([]);
@@ -136,10 +147,8 @@ export default function EsimPage({ onWalletSync }) {
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [apiError, setApiError] = useState("");
 
-  // Expanded card tracking for sleek accordion view
   const [expandedCardId, setExpandedCardId] = useState(null);
 
-  // Purchase Modal states
   const [selectedPackage, setSelectedPackage] = useState(null);
   const [selectedPlan, setSelectedPlan] = useState(null);
   const [isPurchasing, setIsPurchasing] = useState(false);
@@ -147,13 +156,11 @@ export default function EsimPage({ onWalletSync }) {
   const [purchaseError, setPurchaseError] = useState("");
   const [lastTxRef, setLastTxRef] = useState("");
 
-  // QR & Installation Modal states
   const [qrModalSim, setQrModalSim] = useState(null);
   const [copiedField, setCopiedField] = useState("");
   const [downloadedInvoiceKey, setDownloadedInvoiceKey] = useState("");
   const [openSummaryKey, setOpenSummaryKey] = useState(null);
 
-  // Top-Up Modal states
   const [topupModalSim, setTopupModalSim] = useState(null);
   const [topupPackages, setTopupPackages] = useState([]);
   const [selectedTopup, setSelectedTopup] = useState(null);
@@ -162,8 +169,20 @@ export default function EsimPage({ onWalletSync }) {
   const [topupSuccess, setTopupSuccess] = useState(false);
   const [topupError, setTopupError] = useState("");
 
-  // Usage refresh spinner state
   const [refreshingIccid, setRefreshingIccid] = useState(null);
+
+  const triggerAuthPrompt = useCallback(
+    (actionLabel = "eSIM actions") => {
+      if (typeof onGuestAction === "function") {
+        onGuestAction(actionLabel);
+        return;
+      }
+      if (typeof onRequireAuth === "function") {
+        onRequireAuth();
+      }
+    },
+    [onGuestAction, onRequireAuth]
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -172,7 +191,6 @@ export default function EsimPage({ onWalletSync }) {
     };
   }, []);
 
-  // Track vertical scroll position to show/hide quick back-to-top arrow
   useEffect(() => {
     const handleScroll = () => {
       const scrollY =
@@ -220,7 +238,6 @@ export default function EsimPage({ onWalletSync }) {
     };
   }, []);
 
-  // Close currency dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(event.target)) {
@@ -231,254 +248,25 @@ export default function EsimPage({ onWalletSync }) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // --- 1. FETCH CATALOG, HISTORY & BALANCE ON MOUNT ---
-  useEffect(() => {
-    const controller = new AbortController();
-    const activeUserId = localStorage.getItem("userId");
-    if (!activeUserId || activeUserId === "null" || activeUserId === "undefined") {
-      setUserId(null);
-      setIsLoadingPackages(false);
-      return;
-    }
-    setUserId(activeUserId);
-
-    fetchCatalog(false, controller.signal);
-    fetchUserHistory(activeUserId, controller.signal);
-    fetchUserBalance(activeUserId, controller.signal);
-
-    return () => controller.abort();
+  const getFlagEmoji = useCallback((countryCode) => {
+    if (!countryCode || countryCode.length !== 2) return "🌐";
+    const codePoints = countryCode.toUpperCase().split("").map(char => 127397 + char.charCodeAt(0));
+    return String.fromCodePoint(...codePoints);
   }, []);
 
-  // Recalculate package prices whenever user changes currency
-  useEffect(() => {
-    if (rawApiPackages.length > 0) {
-      const formatted = transformAiraloPackages(rawApiPackages, currentCurrency);
-      setEsimPackages(formatted);
-    }
-  }, [currentCurrency, rawApiPackages]);
+  const getFlagFromCountryName = useCallback((name = "") => {
+    const lower = name.toLowerCase();
+    if (lower.includes("united states") || lower === "usa") return "🇺🇸";
+    if (lower.includes("united kingdom") || lower === "uk") return "🇬🇧";
+    if (lower.includes("emirates") || lower === "uae") return "🇦🇪";
+    if (lower.includes("canada")) return "🇨🇦";
+    if (lower.includes("france")) return "🇫🇷";
+    if (lower.includes("germany")) return "🇩🇪";
+    if (lower.includes("nigeria")) return "🇳🇬";
+    return "🌐";
+  }, []);
 
-  const formatPriceFromUsd = (usdAmount, currencyCode = currentCurrency) => {
-    const currConfig = CURRENCIES[currencyCode] || CURRENCIES.NGN;
-    const converted = usdAmount * currConfig.rate;
-    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
-      minimumFractionDigits: currencyCode === "NGN" ? 0 : 2,
-      maximumFractionDigits: 2
-    })}`;
-  };
-
-  const formatConvertedFromNgn = (ngnAmount, currencyCode = currentCurrency) => {
-    const parsedNgn = parseFloat(ngnAmount) || 0;
-    if (currencyCode === "NGN") {
-      return `₦${parsedNgn.toLocaleString()}`;
-    }
-    const currConfig = CURRENCIES[currencyCode] || CURRENCIES.NGN;
-    const converted = (parsedNgn / CURRENCIES.NGN.rate) * currConfig.rate;
-    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    })}`;
-  };
-
-  const formatWalletBalance = () => {
-    const currConfig = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-    const balanceInUsd = userBalanceNgn / CURRENCIES.NGN.rate;
-    const converted = currentCurrency === "NGN" ? userBalanceNgn : balanceInUsd * currConfig.rate;
-    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
-      minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2,
-      maximumFractionDigits: 2
-    })}`;
-  };
-
-  const readCachedCatalog = () => {
-    try {
-      const raw = localStorage.getItem(CATALOG_CACHE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (!parsed || !Array.isArray(parsed.data) || !parsed.timestamp) return null;
-      if (Date.now() - parsed.timestamp > CATALOG_CACHE_TTL_MS) return null;
-      return parsed.data;
-    } catch (_) {
-      return null;
-    }
-  };
-
-  const writeCachedCatalog = (pkgList) => {
-    try {
-      localStorage.setItem(
-        CATALOG_CACHE_KEY,
-        JSON.stringify({ data: pkgList, timestamp: Date.now() })
-      );
-    } catch (_) {}
-  };
-
-  const fetchCatalog = async (forceRefresh = false, signal = undefined) => {
-    if (isMountedRef.current) setApiError("");
-
-    if (!forceRefresh) {
-      const cached = readCachedCatalog();
-      if (cached && cached.length > 0) {
-        if (isMountedRef.current) {
-          setRawApiPackages(cached);
-          setEsimPackages(transformAiraloPackages(cached, currentCurrency));
-          setIsLoadingPackages(false);
-        }
-        return;
-      }
-    }
-
-    if (isMountedRef.current) setIsLoadingPackages(true);
-    try {
-      const url = forceRefresh
-        ? `${API_BASE}/api/esim/packages?refresh=true`
-        : `${API_BASE}/api/esim/packages`;
-      const res = await fetch(url, { signal });
-      const result = await res.json();
-      if (!isMountedRef.current) return;
-
-      const pkgList = Array.isArray(result) ? result : (result.data || result.packages || []);
-      if (result.success !== false && pkgList.length > 0) {
-        setRawApiPackages(pkgList);
-        writeCachedCatalog(pkgList);
-        const formatted = transformAiraloPackages(pkgList, currentCurrency);
-        setEsimPackages(formatted);
-      } else {
-        setApiError(result.message || "Failed to retrieve package catalog from API.");
-      }
-    } catch (err) {
-      if (err?.name === "AbortError") return;
-      console.error("Backend network error:", err);
-      if (isMountedRef.current) {
-        setApiError("Network error: Unable to connect to backend server.");
-      }
-    } finally {
-      if (isMountedRef.current) setIsLoadingPackages(false);
-    }
-  };
-
-  const fetchUserHistory = async (targetUserId, signal = undefined) => {
-    const activeId = targetUserId || userId;
-    if (!activeId) return;
-
-    if (isMountedRef.current) setIsLoadingHistory(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/esim/history/${activeId}`, { signal });
-      const result = await res.json();
-      if (!isMountedRef.current) return;
-
-      if (result.success && Array.isArray(result.history)) {
-        setPurchaseHistory(result.history);
-
-        const topupBonusByIccid = {};
-        result.history.forEach(order => {
-          if (order.status === "TOPUP_SUCCESS" && order.iccid) {
-            const addedGb = parsePlanSizeToGb(order.plan_size, 0);
-            topupBonusByIccid[order.iccid] = (topupBonusByIccid[order.iccid] || 0) + addedGb;
-          }
-        });
-
-        const primaryOrders = result.history.filter(order => order.status !== "TOPUP_SUCCESS");
-        const mappedActiveSims = primaryOrders.map(order => {
-          const baseGb = parsePlanSizeToGb(order.plan_size, 1.0);
-          const extraGb = topupBonusByIccid[order.iccid] || 0;
-          const expiryMatch = order.plan_size?.match(/(\d+\s*Days?)/i);
-
-          return {
-            id: `sim-${order.id}`,
-            orderId: order.id,
-            country: order.country_name || "International",
-            flag: getFlagFromCountryName(order.country_name),
-            plan: order.plan_size || "1 GB",
-            status: "Active",
-            dataUsed: 0.0,
-            dataTotal: Number((baseGb + extraGb).toFixed(2)),
-            expiry: expiryMatch ? expiryMatch[1] : "30 Days",
-            iccid: order.iccid,
-            lpa: order.lpa || "lpa.airalo.com",
-            matchingCode: order.matching_code || `CN-${(order.iccid || "").slice(-8)}`,
-            qrCodeUrl:
-              order.qr_code_url ||
-              `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=LPA:1$lpa.airalo.com$${order.iccid}`
-          };
-        });
-
-        setActiveEsims(mappedActiveSims);
-      }
-    } catch (err) {
-      if (err?.name === "AbortError") return;
-      console.error("Could not fetch purchase history:", err);
-    } finally {
-      if (isMountedRef.current) setIsLoadingHistory(false);
-    }
-  };
-
-  const fetchUserBalance = async (targetUserId, signal = undefined) => {
-    const activeId = targetUserId || userId;
-    if (!activeId) return;
-
-    try {
-      let res = await fetch(`${API_BASE}/api/wallet/balance/${activeId}`, { signal });
-      if (!res.ok) {
-        res = await fetch(`${API_BASE}/api/esim/wallet/${activeId}`, { signal });
-      }
-      const result = await res.json();
-      if (!isMountedRef.current) return;
-
-      if (result.success && result.walletBalance !== undefined) {
-        const bal = parseFloat(result.walletBalance) || 0;
-        setUserBalanceNgn(bal);
-        syncWalletCacheAndEvent(bal);
-        if (typeof onWalletSync === "function") {
-          onWalletSync(bal);
-        }
-      }
-    } catch (err) {
-      if (err?.name === "AbortError") return;
-      console.error("Could not fetch user balance:", err);
-    }
-  };
-
-  const handleTopRefresh = async () => {
-    if (!userId) return;
-    if (activeTab === "Store") {
-      await fetchCatalog(true);
-    } else if (activeTab === "My eSIMs" || activeTab === "History") {
-      await fetchUserHistory(userId);
-      await fetchUserBalance(userId);
-    }
-  };
-
-  const isTopRefreshing =
-    activeTab === "Store" ? isLoadingPackages : isLoadingHistory;
-
-  const refreshSimUsage = async (sim) => {
-    if (!sim?.iccid) return;
-    setRefreshingIccid(sim.iccid);
-    try {
-      const res = await fetch(`${API_BASE}/api/esim/usage/${sim.iccid}`);
-      const result = await res.json();
-      if (!isMountedRef.current) return;
-
-      if (result.success && result.usage) {
-        setActiveEsims(prev =>
-          prev.map(item => {
-            if (item.iccid !== sim.iccid) return item;
-            return {
-              ...item,
-              dataUsed: result.usage.usedGb ?? item.dataUsed,
-              dataTotal: result.usage.totalGb ?? item.dataTotal,
-              status: result.usage.status === "EXPIRED" ? "Expired" : "Active"
-            };
-          })
-        );
-      }
-    } catch (err) {
-      console.error("Failed to refresh SIM usage:", err);
-    } finally {
-      if (isMountedRef.current) setRefreshingIccid(null);
-    }
-  };
-
-  const transformAiraloPackages = (data, currencyCode) => {
+  const transformAiraloPackages = useCallback((data, currencyCode) => {
     const countryMap = {};
     const currConfig = CURRENCIES[currencyCode] || CURRENCIES.NGN;
 
@@ -534,30 +322,278 @@ export default function EsimPage({ onWalletSync }) {
     });
 
     return Object.values(countryMap);
+  }, [getFlagEmoji]);
+
+  const readCachedCatalog = () => {
+    try {
+      const raw = localStorage.getItem(CATALOG_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.data) || !parsed.timestamp) return null;
+      if (Date.now() - parsed.timestamp > CATALOG_CACHE_TTL_MS) return null;
+      return parsed.data;
+    } catch (_) {
+      return null;
+    }
   };
 
-  const getFlagEmoji = (countryCode) => {
-    if (!countryCode || countryCode.length !== 2) return "🌐";
-    const codePoints = countryCode.toUpperCase().split("").map(char => 127397 + char.charCodeAt(0));
-    return String.fromCodePoint(...codePoints);
+  const writeCachedCatalog = (pkgList) => {
+    try {
+      localStorage.setItem(
+        CATALOG_CACHE_KEY,
+        JSON.stringify({ data: pkgList, timestamp: Date.now() })
+      );
+    } catch (_) {}
   };
 
-  const getFlagFromCountryName = (name = "") => {
-    const lower = name.toLowerCase();
-    if (lower.includes("united states") || lower === "usa") return "🇺🇸";
-    if (lower.includes("united kingdom") || lower === "uk") return "🇬🇧";
-    if (lower.includes("emirates") || lower === "uae") return "🇦🇪";
-    if (lower.includes("canada")) return "🇨🇦";
-    if (lower.includes("france")) return "🇫🇷";
-    if (lower.includes("germany")) return "🇩🇪";
-    if (lower.includes("nigeria")) return "🇳🇬";
-    return "🌐";
+  const fetchCatalog = useCallback(async (forceRefresh = false, signal = undefined) => {
+    if (isMountedRef.current) setApiError("");
+
+    if (!forceRefresh) {
+      const cached = readCachedCatalog();
+      if (cached && cached.length > 0) {
+        if (isMountedRef.current) {
+          setRawApiPackages(cached);
+          setEsimPackages(transformAiraloPackages(cached, currentCurrency));
+          setIsLoadingPackages(false);
+        }
+        return;
+      }
+    }
+
+    if (isMountedRef.current) setIsLoadingPackages(true);
+    try {
+      const url = forceRefresh
+        ? `${API_BASE}/api/esim/packages?refresh=true`
+        : `${API_BASE}/api/esim/packages`;
+      const res = await fetch(url, { signal });
+      const result = await res.json();
+      if (!isMountedRef.current) return;
+
+      const pkgList = Array.isArray(result) ? result : (result.data || result.packages || []);
+      if (result.success !== false && pkgList.length > 0) {
+        setRawApiPackages(pkgList);
+        writeCachedCatalog(pkgList);
+        const formatted = transformAiraloPackages(pkgList, currentCurrency);
+        setEsimPackages(formatted);
+      } else {
+        setApiError(result.message || "Failed to retrieve package catalog from API.");
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      console.error("Backend network error:", err);
+      if (isMountedRef.current) {
+        setApiError("Network error: Unable to connect to backend server.");
+      }
+    } finally {
+      if (isMountedRef.current) setIsLoadingPackages(false);
+    }
+  }, [currentCurrency, transformAiraloPackages]);
+
+  const fetchUserHistory = useCallback(async (targetUserId, signal = undefined) => {
+    if (isGuest) return;
+    const activeId = targetUserId || resolvedUserId || userId;
+    if (!activeId) return;
+
+    if (isMountedRef.current) setIsLoadingHistory(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/esim/history/${activeId}`, { signal });
+      const result = await res.json();
+      if (!isMountedRef.current) return;
+
+      if (result.success && Array.isArray(result.history)) {
+        setPurchaseHistory(result.history);
+
+        const topupBonusByIccid = {};
+        result.history.forEach(order => {
+          if (order.status === "TOPUP_SUCCESS" && order.iccid) {
+            const addedGb = parsePlanSizeToGb(order.plan_size, 0);
+            topupBonusByIccid[order.iccid] = (topupBonusByIccid[order.iccid] || 0) + addedGb;
+          }
+        });
+
+        const primaryOrders = result.history.filter(order => order.status !== "TOPUP_SUCCESS");
+        const mappedActiveSims = primaryOrders.map(order => {
+          const baseGb = parsePlanSizeToGb(order.plan_size, 1.0);
+          const extraGb = topupBonusByIccid[order.iccid] || 0;
+          const expiryMatch = order.plan_size?.match(/(\d+\s*Days?)/i);
+
+          return {
+            id: `sim-${order.id}`,
+            orderId: order.id,
+            country: order.country_name || "International",
+            flag: getFlagFromCountryName(order.country_name),
+            plan: order.plan_size || "1 GB",
+            status: "Active",
+            dataUsed: 0.0,
+            dataTotal: Number((baseGb + extraGb).toFixed(2)),
+            expiry: expiryMatch ? expiryMatch[1] : "30 Days",
+            iccid: order.iccid,
+            lpa: order.lpa || "lpa.airalo.com",
+            matchingCode: order.matching_code || `CN-${(order.iccid || "").slice(-8)}`,
+            qrCodeUrl:
+              order.qr_code_url ||
+              `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=LPA:1$lpa.airalo.com$${order.iccid}`
+          };
+        });
+
+        setActiveEsims(mappedActiveSims);
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      console.error("Could not fetch purchase history:", err);
+    } finally {
+      if (isMountedRef.current) setIsLoadingHistory(false);
+    }
+  }, [isGuest, resolvedUserId, userId, getFlagFromCountryName]);
+
+  const fetchUserBalance = useCallback(async (targetUserId, signal = undefined) => {
+    if (isGuest) return;
+    const activeId = targetUserId || resolvedUserId || userId;
+    if (!activeId) return;
+
+    try {
+      let res = await fetch(`${API_BASE}/api/wallet/balance/${activeId}`, { signal });
+      if (!res.ok) {
+        res = await fetch(`${API_BASE}/api/esim/wallet/${activeId}`, { signal });
+      }
+      const result = await res.json();
+      if (!isMountedRef.current) return;
+
+      if (result.success && result.walletBalance !== undefined) {
+        const bal = parseFloat(result.walletBalance) || 0;
+        setUserBalanceNgn(bal);
+        syncWalletCacheAndEvent(bal);
+        if (typeof onWalletSync === "function") {
+          onWalletSync(bal);
+        }
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      console.error("Could not fetch user balance:", err);
+    }
+  }, [isGuest, resolvedUserId, userId, onWalletSync]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    fetchCatalog(false, controller.signal);
+
+    if (isGuest) {
+      setUserId(null);
+      setUserBalanceNgn(0);
+      setActiveEsims([]);
+      setPurchaseHistory([]);
+      setPurchaseSuccess(false);
+      return () => controller.abort();
+    }
+
+    const activeUserId = resolvedUserId;
+    if (!activeUserId) {
+      setUserId(null);
+      return () => controller.abort();
+    }
+    setUserId(activeUserId);
+
+    fetchUserHistory(activeUserId, controller.signal);
+    fetchUserBalance(activeUserId, controller.signal);
+
+    return () => controller.abort();
+  }, [isGuest, resolvedUserId, fetchCatalog, fetchUserHistory, fetchUserBalance]);
+
+  useEffect(() => {
+    if (rawApiPackages.length > 0) {
+      const formatted = transformAiraloPackages(rawApiPackages, currentCurrency);
+      setEsimPackages(formatted);
+    }
+  }, [currentCurrency, rawApiPackages, transformAiraloPackages]);
+
+  const formatPriceFromUsd = (usdAmount, currencyCode = currentCurrency) => {
+    const currConfig = CURRENCIES[currencyCode] || CURRENCIES.NGN;
+    const converted = usdAmount * currConfig.rate;
+    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
+      minimumFractionDigits: currencyCode === "NGN" ? 0 : 2,
+      maximumFractionDigits: 2
+    })}`;
   };
 
-  // --- 2. HANDLE NEW ESIM PURCHASE ---
+  const formatConvertedFromNgn = (ngnAmount, currencyCode = currentCurrency) => {
+    const parsedNgn = parseFloat(ngnAmount) || 0;
+    if (currencyCode === "NGN") {
+      return `₦${parsedNgn.toLocaleString()}`;
+    }
+    const currConfig = CURRENCIES[currencyCode] || CURRENCIES.NGN;
+    const converted = (parsedNgn / CURRENCIES.NGN.rate) * currConfig.rate;
+    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}`;
+  };
+
+  const formatWalletBalance = () => {
+    const effectiveBalanceNgn = isGuest ? 0 : userBalanceNgn;
+    const currConfig = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
+    const balanceInUsd = effectiveBalanceNgn / CURRENCIES.NGN.rate;
+    const converted = currentCurrency === "NGN" ? effectiveBalanceNgn : balanceInUsd * currConfig.rate;
+    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
+      minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2,
+      maximumFractionDigits: 2
+    })}`;
+  };
+
+  const handleTopRefresh = async () => {
+    if (isGuest) {
+      triggerAuthPrompt("Sync eSIM Data");
+      return;
+    }
+    if (!userId) return;
+    if (activeTab === "Store") {
+      await fetchCatalog(true);
+    } else if (activeTab === "My eSIMs" || activeTab === "History") {
+      await fetchUserHistory(userId);
+      await fetchUserBalance(userId);
+    }
+  };
+
+  const isTopRefreshing = isGuest
+    ? false
+    : (activeTab === "Store" ? isLoadingPackages : isLoadingHistory);
+
+  const refreshSimUsage = async (sim) => {
+    if (isGuest) {
+      triggerAuthPrompt("Refresh eSIM Usage");
+      return;
+    }
+    if (!sim?.iccid) return;
+    setRefreshingIccid(sim.iccid);
+    try {
+      const res = await fetch(`${API_BASE}/api/esim/usage/${sim.iccid}`);
+      const result = await res.json();
+      if (!isMountedRef.current) return;
+
+      if (result.success && result.usage) {
+        setActiveEsims(prev =>
+          prev.map(item => {
+            if (item.iccid !== sim.iccid) return item;
+            return {
+              ...item,
+              dataUsed: result.usage.usedGb ?? item.dataUsed,
+              dataTotal: result.usage.totalGb ?? item.dataTotal,
+              status: result.usage.status === "EXPIRED" ? "Expired" : "Active"
+            };
+          })
+        );
+      }
+    } catch (err) {
+      console.error("Failed to refresh SIM usage:", err);
+    } finally {
+      if (isMountedRef.current) setRefreshingIccid(null);
+    }
+  };
+
   const handlePurchase = async () => {
-    if (!userId || userId === "null" || userId === "undefined") {
-      setPurchaseError("Session expired. Please sign in again.");
+    if (isGuest || !userId || userId === "null" || userId === "undefined") {
+      triggerAuthPrompt(selectedPackage ? `Buy ${selectedPackage.country} eSIM` : "Buy eSIM");
       return;
     }
 
@@ -634,8 +670,11 @@ export default function EsimPage({ onWalletSync }) {
     setLastTxRef("");
   };
 
-  // --- 3. HANDLE TOP-UP FLOW FOR ACTIVE ESIM ---
   const openTopupModal = async (sim) => {
+    if (isGuest) {
+      triggerAuthPrompt("Top Up eSIM");
+      return;
+    }
     setTopupModalSim(sim);
     setSelectedTopup(null);
     setTopupSuccess(false);
@@ -675,7 +714,7 @@ export default function EsimPage({ onWalletSync }) {
   };
 
   const handleConfirmTopup = async () => {
-    if (!topupModalSim || !selectedTopup || !userId) return;
+    if (isGuest || !topupModalSim || !selectedTopup || !userId) return;
 
     if (parseFloat(userBalanceNgn) < selectedTopup.rawPriceNgn) {
       setTopupError("Wallet balance too low for this top-up. Top up your wallet to continue.");
@@ -754,6 +793,10 @@ export default function EsimPage({ onWalletSync }) {
   };
 
   const handleDownloadEsimInvoice = (item, invoiceKey) => {
+    if (isGuest) {
+      triggerAuthPrompt("Download eSIM Invoice");
+      return;
+    }
     if (!item) return;
 
     const isTopup = item.status === "TOPUP_SUCCESS";
@@ -1000,37 +1043,19 @@ export default function EsimPage({ onWalletSync }) {
     }, 2500);
   };
 
+  const displayedSims = isGuest ? [] : activeEsims;
+  const displayedHistory = isGuest ? [] : purchaseHistory;
   const filteredPackages = esimPackages.filter(pkg =>
     pkg.country.toLowerCase().includes(searchQuery.toLowerCase())
   );
-
-  const totalSpentNgn = purchaseHistory.reduce(
+  const totalSpentNgn = displayedHistory.reduce(
     (sum, item) => sum + (parseFloat(item.price) || 0),
     0
   );
 
-  if (!userId) {
-    return (
-      <div style={{ padding: "60px 20px", textAlign: "center", background: "#fdfbf7", borderRadius: "24px", border: "1px solid #eae5de" }}>
-        <Lock size={36} style={{ color: "#d97706", marginBottom: "16px" }} />
-        <h2 style={{ fontSize: "20px", fontWeight: "900", color: "#111827", marginBottom: "8px" }}>Session Required</h2>
-        <p style={{ fontSize: "13px", color: "#6b7280", maxWidth: "400px", margin: "0 auto 20px" }}>
-          Please log in to your CardNext account to access global travel eSIM packages and active profiles.
-        </p>
-        <button
-          type="button"
-          onClick={() => (window.location.href = "/login")}
-          style={{ background: "#0f172a", color: "#fff", border: 0, padding: "12px 24px", borderRadius: "12px", fontSize: "13px", fontWeight: "700", cursor: "pointer" }}
-        >
-          Go to Login
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="esim-page-container">
-      {showPurchaseRain && (
+      {!isGuest && showPurchaseRain && (
         <div className="purchase-rain-overlay" aria-hidden="true">
           {RAIN_DROPS.map((drop) => (
             <span
@@ -1068,7 +1093,7 @@ export default function EsimPage({ onWalletSync }) {
             onClick={() => setActiveTab("My eSIMs")}
           >
             <Smartphone size={14} />
-            <span>SIMs ({activeEsims.length})</span>
+            <span>SIMs ({displayedSims.length})</span>
           </button>
           <button
             type="button"
@@ -1078,7 +1103,7 @@ export default function EsimPage({ onWalletSync }) {
             onClick={() => setActiveTab("History")}
           >
             <History size={14} />
-            <span>History ({purchaseHistory.length})</span>
+            <span>History ({displayedHistory.length})</span>
           </button>
         </div>
 
@@ -1132,7 +1157,7 @@ export default function EsimPage({ onWalletSync }) {
             )}
           </div>
 
-          <div className="wallet-compact-pill" title="Available Wallet Balance">
+          <div className="wallet-compact-pill" title={isGuest ? "Preview Balance" : "Available Wallet Balance"}>
             <Wallet size={12.5} />
             <b>{formatWalletBalance()}</b>
           </div>
@@ -1255,23 +1280,27 @@ export default function EsimPage({ onWalletSync }) {
 
       {activeTab === "My eSIMs" && (
         <div className="my-esims-layout">
-          {isLoadingHistory ? (
+          {!isGuest && isLoadingHistory ? (
             <div className="loading-state">
               <Loader2 size={24} className="spin" />
               <span>Loading your active eSIM profiles...</span>
             </div>
-          ) : activeEsims.length === 0 ? (
+          ) : displayedSims.length === 0 ? (
             <div className="empty-esim-state">
               <Smartphone size={32} />
               <h4>No Active eSIMs Yet</h4>
-              <p>Purchased eSIM profiles will appear here instantly with installation QR codes and top-up controls.</p>
+              <p>
+                {isGuest
+                  ? "Sign in to view your active travel eSIM profiles, installation QR codes, and data usage."
+                  : "Purchased eSIM profiles will appear here instantly with installation QR codes and top-up controls."}
+              </p>
               <button type="button" className="seg-tab-btn active" onClick={() => setActiveTab("Store")}>
                 Browse Store
               </button>
             </div>
           ) : (
             <div className="my-esims-grid">
-              {activeEsims.map(sim => {
+              {displayedSims.map(sim => {
                 const usagePercent = sim.dataTotal > 0
                   ? Math.min(100, Math.round((sim.dataUsed / sim.dataTotal) * 100))
                   : 0;
@@ -1336,10 +1365,10 @@ export default function EsimPage({ onWalletSync }) {
                 <h3>Transaction History</h3>
                 <p className="history-sub">Complete details, per-transaction summary &amp; CardNEXT invoices for every eSIM order.</p>
               </div>
-              {purchaseHistory.length > 0 && (
+              {displayedHistory.length > 0 && (
                 <div className="history-summary-chips">
                   <span className="history-chip">
-                    Orders: <b>{purchaseHistory.length}</b>
+                    Orders: <b>{displayedHistory.length}</b>
                   </span>
                   <span className="history-chip accent">
                     Total Debited ({currentCurrency}): <b>{formatConvertedFromNgn(totalSpentNgn)}</b>
@@ -1348,13 +1377,15 @@ export default function EsimPage({ onWalletSync }) {
               )}
             </div>
 
-            {isLoadingHistory ? (
+            {!isGuest && isLoadingHistory ? (
               <div className="loading-state"><Loader2 size={20} className="spin" /><span>Loading history...</span></div>
-            ) : purchaseHistory.length === 0 ? (
-              <p className="no-history">No transaction history found.</p>
+            ) : displayedHistory.length === 0 ? (
+              <p className="no-history">
+                {isGuest ? "Sign in to view your eSIM purchase and top-up history." : "No transaction history found."}
+              </p>
             ) : (
               <div className="history-feed">
-                {purchaseHistory.map((item, idx) => {
+                {displayedHistory.map((item, idx) => {
                   const isTopup = item.status === "TOPUP_SUCCESS";
                   const createdDate = item.created_at ? new Date(item.created_at) : null;
                   const formattedDate = createdDate && !Number.isNaN(createdDate.getTime())
@@ -1510,7 +1541,9 @@ export default function EsimPage({ onWalletSync }) {
           <div className="modal" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <span className="modal-kicker">SECURE CHECKOUT ({currentCurrency})</span>
+                <span className="modal-kicker">
+                  {isGuest ? `CHECKOUT PREVIEW (${currentCurrency})` : `SECURE CHECKOUT (${currentCurrency})`}
+                </span>
                 <h2>{selectedPackage.flag} {selectedPackage.country} eSIM</h2>
                 <p>{selectedPlan.size} High Speed Data · Valid {selectedPlan.validity}</p>
               </div>
@@ -1524,7 +1557,7 @@ export default function EsimPage({ onWalletSync }) {
               </div>
             )}
 
-            {purchaseSuccess ? (
+            {!isGuest && purchaseSuccess ? (
               <div className="success-state-box">
                 <div className="success-icon"><Check size={28} /></div>
                 <h3>eSIM Issued Successfully!</h3>
@@ -1554,7 +1587,7 @@ export default function EsimPage({ onWalletSync }) {
                   </div>
                 </div>
 
-                <p className="secure-note"><ShieldCheck size={14} /> Instant wallet debit & eSIM profile delivery.</p>
+                <p className="secure-note"><ShieldCheck size={14} /> Instant wallet debit &amp; eSIM profile delivery.</p>
 
                 <button type="button" className="modal-submit" onClick={handlePurchase} disabled={isPurchasing}>
                   {isPurchasing ? (
@@ -1569,7 +1602,7 @@ export default function EsimPage({ onWalletSync }) {
         </div>
       )}
 
-      {qrModalSim && (
+      {!isGuest && qrModalSim && (
         <div className="modal-overlay" onClick={() => setQrModalSim(null)}>
           <div className="modal qr-modal" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
@@ -1614,7 +1647,7 @@ export default function EsimPage({ onWalletSync }) {
         </div>
       )}
 
-      {topupModalSim && (
+      {!isGuest && topupModalSim && (
         <div className="modal-overlay" onClick={() => setTopupModalSim(null)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
@@ -1742,7 +1775,7 @@ export default function EsimPage({ onWalletSync }) {
         .currency-dropdown-item:last-child { border-bottom: 0; }
         .currency-dropdown-item:hover { background: #fdf5ef; }
         .currency-dropdown-item.selected { background: #faf2ec; }
-        
+
         .currency-info-meta { display: flex; flex-direction: column; gap: 1px; }
         .currency-info-meta strong { font-size: 12.5px; color: #111827; font-weight: 750; }
         .currency-info-meta span { font-size: 10.5px; color: #6b7280; font-weight: 500; }
@@ -1784,7 +1817,7 @@ export default function EsimPage({ onWalletSync }) {
         .starting-price-tag { min-width: 0; }
         .starting-price-tag span { display: block; font-size: 8.5px; color: #9ca3af; font-weight: 650; text-transform: uppercase; letter-spacing: 0.5px; }
         .starting-price-tag strong { font-size: 12px; color: #5d3513; font-weight: 800; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        
+
         .expand-toggle-btn { display: inline-flex; align-items: center; gap: 3px; padding: 5px 8.5px; border-radius: 7.5px; background: #fdf5ef; color: #5d3513; font-size: 10.5px; font-weight: 700; border: 0; cursor: pointer; transition: all .18s ease; flex-shrink: 0; }
         .expand-toggle-btn:hover, .esim-card:hover .expand-toggle-btn { background: #f5e0ca; }
 

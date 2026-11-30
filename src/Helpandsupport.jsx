@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Search, MessageSquare, PhoneCall, Mail,
   ChevronDown, ChevronUp, Check, Send, LifeBuoy, ArrowUp
@@ -34,7 +34,14 @@ const faqData = [
 
 const categories = ["All", "Wallet & Funding", "Travel & Flights", "Global eSIMs", "Crypto & RWA", "Account & Security"];
 
-export default function HelpAndSupportPage() {
+export default function HelpAndSupportPage({
+  currentUser = null,
+  isGuestPreview = false,
+  onGuestAction,
+  onRequireAuth
+}) {
+  const isGuest = Boolean(isGuestPreview || !currentUser);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [openIndex, setOpenIndex] = useState(0);
@@ -44,6 +51,19 @@ export default function HelpAndSupportPage() {
   const [submitted, setSubmitted] = useState(false);
   const [ticketRef, setTicketRef] = useState("");
   const [showScrollTop, setShowScrollTop] = useState(false);
+
+  const triggerAuthPrompt = useCallback(
+    (actionLabel = "Support Ticket") => {
+      if (typeof onGuestAction === "function") {
+        onGuestAction(actionLabel);
+        return;
+      }
+      if (typeof onRequireAuth === "function") {
+        onRequireAuth();
+      }
+    },
+    [onGuestAction, onRequireAuth]
+  );
 
   useEffect(() => {
     const handleScroll = () => {
@@ -70,6 +90,10 @@ export default function HelpAndSupportPage() {
 
   const handleTicketSubmit = (e) => {
     e.preventDefault();
+    if (isGuest) {
+      triggerAuthPrompt("Submit Support Ticket");
+      return;
+    }
     if (!ticketSubject.trim() || !ticketMessage.trim()) return;
     setTicketRef(`#CN-${Math.floor(100000 + Math.random() * 900000)}`);
     setSubmitted(true);
@@ -200,7 +224,7 @@ export default function HelpAndSupportPage() {
             </div>
           </div>
 
-          {submitted ? (
+          {!isGuest && submitted ? (
             <div className="ticket-success-box animate-pop">
               <div className="success-icon"><Check size={22} /></div>
               <h3>Ticket Sent</h3>
@@ -216,12 +240,12 @@ export default function HelpAndSupportPage() {
                     value={ticketCategory}
                     onChange={e => setTicketCategory(e.target.value)}
                   >
-                    <option>Wallet & Funding</option>
-                    <option>Travel & Flights</option>
+                    <option>Wallet &amp; Funding</option>
+                    <option>Travel &amp; Flights</option>
                     <option>Global eSIMs</option>
-                    <option>Bills & Utilities</option>
-                    <option>Crypto & RWA</option>
-                    <option>Account & Security</option>
+                    <option>Bills &amp; Utilities</option>
+                    <option>Crypto &amp; RWA</option>
+                    <option>Account &amp; Security</option>
                   </select>
                 </div>
               </div>
@@ -233,9 +257,9 @@ export default function HelpAndSupportPage() {
                     id="ticket-subj"
                     type="text"
                     placeholder="Short subject"
-                    value={ticketSubject}
+                    value={isGuest ? "" : ticketSubject}
                     onChange={e => setTicketSubject(e.target.value)}
-                    required
+                    required={!isGuest}
                   />
                 </div>
               </div>
@@ -247,9 +271,9 @@ export default function HelpAndSupportPage() {
                     id="ticket-msg"
                     rows={3}
                     placeholder="Reference ID or issue details..."
-                    value={ticketMessage}
+                    value={isGuest ? "" : ticketMessage}
                     onChange={e => setTicketMessage(e.target.value)}
-                    required
+                    required={!isGuest}
                   />
                 </div>
               </div>

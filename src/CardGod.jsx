@@ -37,6 +37,7 @@ const HERO_STATS = [
 const FEATURE_BLOCKS = [
   {
     id: "crypto",
+    pageName: "Crypto & RWA",
     kicker: "CRYPTO & RWA",
     title: "Trade & Hold Digital Assets Seamlessly",
     description:
@@ -52,6 +53,7 @@ const FEATURE_BLOCKS = [
   },
   {
     id: "fx",
+    pageName: "Wallet & Cards",
     kicker: "MULTI-CURRENCY & FX",
     title: "Move Money Across Currencies & RMB",
     description:
@@ -68,6 +70,7 @@ const FEATURE_BLOCKS = [
   {
     id: "bills",
     anchorId: "bills-and-esim",
+    pageName: "Bills & Utilities",
     kicker: "BILLS & UTILITIES",
     title: "Pay Bills & Metered Utilities Fast",
     description:
@@ -83,6 +86,7 @@ const FEATURE_BLOCKS = [
   },
   {
     id: "giftcards",
+    pageName: "Gift Cards",
     kicker: "GIFT CARDS & ESIM",
     title: "Global Gift Cards & Travel eSIMs",
     description:
@@ -96,6 +100,15 @@ const FEATURE_BLOCKS = [
     visualKind: "gifts",
     reverse: true,
   },
+];
+
+const BILL_TILES = [
+  { label: "Power Meter", pageName: "Bills & Utilities", tab: "electricity" },
+  { label: "Airtime", pageName: "Bills & Utilities", tab: "airtime" },
+  { label: "Data Pass", pageName: "Bills & Utilities", tab: "data" },
+  { label: "Cable TV", pageName: "Bills & Utilities", tab: "cable" },
+  { label: "Internet", pageName: "Bills & Utilities", tab: "internet" },
+  { label: "Receipts", pageName: "Bills & Utilities", tab: "receipts" },
 ];
 
 const HOW_IT_WORKS = [
@@ -414,7 +427,7 @@ function DropPane({ id, className = "", delayMs = 0, children }) {
   );
 }
 
-function CommandCenterPreview() {
+function CommandCenterPreview({ onNavigateProduct }) {
   return (
     <div className="cg-cmd-stage">
       <div className="cg-cmd-window cg-float-slow">
@@ -432,10 +445,34 @@ function CommandCenterPreview() {
 
         <div className="cg-cmd-body">
           <div className="cg-cmd-sidebar">
-            <div className="cg-cmd-nav-pill is-active">Overview</div>
-            <div className="cg-cmd-nav-pill">Wallet & Cards</div>
-            <div className="cg-cmd-nav-pill">Global eSIM</div>
-            <div className="cg-cmd-nav-pill">Bills & FX</div>
+            <button
+              type="button"
+              className="cg-cmd-nav-pill is-active"
+              onClick={() => onNavigateProduct?.("Dashboard")}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              className="cg-cmd-nav-pill"
+              onClick={() => onNavigateProduct?.("Wallet & Cards")}
+            >
+              Wallet & Cards
+            </button>
+            <button
+              type="button"
+              className="cg-cmd-nav-pill"
+              onClick={() => onNavigateProduct?.("Global eSIMs")}
+            >
+              Global eSIM
+            </button>
+            <button
+              type="button"
+              className="cg-cmd-nav-pill"
+              onClick={() => onNavigateProduct?.("Bills & Utilities")}
+            >
+              Bills & FX
+            </button>
           </div>
 
           <div className="cg-cmd-main">
@@ -448,21 +485,33 @@ function CommandCenterPreview() {
             </div>
 
             <div className="cg-cmd-mini-grid">
-              <div className="cg-cmd-mini-card">
+              <button
+                type="button"
+                className="cg-cmd-mini-card"
+                onClick={() => onNavigateProduct?.("Wallet & Cards")}
+              >
                 <Wallet size={14} />
                 <span>Multi-FX Wallet</span>
                 <strong>USD · EUR · GBP</strong>
-              </div>
-              <div className="cg-cmd-mini-card is-gold">
+              </button>
+              <button
+                type="button"
+                className="cg-cmd-mini-card is-gold"
+                onClick={() => onNavigateProduct?.("Crypto & RWA")}
+              >
                 <Bitcoin size={14} />
                 <span>Crypto Vault</span>
                 <strong>$6,420.00</strong>
-              </div>
-              <div className="cg-cmd-mini-card">
+              </button>
+              <button
+                type="button"
+                className="cg-cmd-mini-card"
+                onClick={() => onNavigateProduct?.("Global eSIMs")}
+              >
                 <Smartphone size={14} />
                 <span>Travel eSIM</span>
                 <strong>190+ Regions</strong>
-              </div>
+              </button>
             </div>
           </div>
         </div>
@@ -480,30 +529,50 @@ function CommandCenterPreview() {
   );
 }
 
-function FeatureArtwork({ kind, tone }) {
+function FeatureArtwork({ kind, tone, onNavigateProduct }) {
   return (
     <div className={`cg-art-frame tone-${tone}`}>
       <div className="cg-art-glow" aria-hidden="true" />
       {kind === "crypto" && (
         <div className="cg-token-cluster cg-float-slow">
-          <div className="cg-token-node main">
+          <button
+            type="button"
+            className="cg-token-node main"
+            onClick={() => onNavigateProduct?.("Crypto & RWA")}
+          >
             <Bitcoin size={26} />
             <strong>BTC / USDT</strong>
-          </div>
-          <div className="cg-token-node orb-1">
+          </button>
+          <button
+            type="button"
+            className="cg-token-node orb-1"
+            onClick={() => onNavigateProduct?.("Crypto & RWA")}
+          >
             <span>ETH</span>
-          </div>
-          <div className="cg-token-node orb-2">
+          </button>
+          <button
+            type="button"
+            className="cg-token-node orb-2"
+            onClick={() => onNavigateProduct?.("Crypto & RWA")}
+          >
             <span>SOL</span>
-          </div>
-          <div className="cg-token-node orb-3">
+          </button>
+          <button
+            type="button"
+            className="cg-token-node orb-3"
+            onClick={() => onNavigateProduct?.("Crypto & RWA")}
+          >
             <span>USD</span>
-          </div>
+          </button>
         </div>
       )}
 
       {kind === "fx" && (
-        <div className="cg-fx-card cg-float-slow">
+        <button
+          type="button"
+          className="cg-fx-card cg-float-slow"
+          onClick={() => onNavigateProduct?.("Wallet & Cards")}
+        >
           <div className="cg-fx-row">
             <span>FROM</span>
             <strong>USD · EUR · GBP</strong>
@@ -516,43 +585,51 @@ function FeatureArtwork({ kind, tone }) {
             <span>TO</span>
             <strong>RMB · NGN</strong>
           </div>
-        </div>
+        </button>
       )}
 
       {kind === "bills" && (
         <div className="cg-bills-matrix cg-float-slow">
-          {["Power Meter", "Airtime", "Data Pass", "Cable TV", "Internet", "Receipts"].map(
-            (item, idx) => (
-              <div
-                key={item}
-                className={`cg-bill-tile ${idx === 0 ? "is-featured" : ""}`}
-              >
-                <ReceiptText size={14} />
-                <span>{item}</span>
-              </div>
-            )
-          )}
+          {BILL_TILES.map((item, idx) => (
+            <button
+              key={item.label}
+              type="button"
+              className={`cg-bill-tile ${idx === 0 ? "is-featured" : ""}`}
+              onClick={() => onNavigateProduct?.(item.pageName, { billTab: item.tab })}
+            >
+              <ReceiptText size={14} />
+              <span>{item.label}</span>
+            </button>
+          ))}
         </div>
       )}
 
       {kind === "gifts" && (
         <div className="cg-gift-stack cg-float-slow">
-          <div className="cg-gift-card back">
+          <button
+            type="button"
+            className="cg-gift-card back"
+            onClick={() => onNavigateProduct?.("Global eSIMs")}
+          >
             <Smartphone size={18} />
             <span>Global eSIM Pass</span>
-          </div>
-          <div className="cg-gift-card front">
+          </button>
+          <button
+            type="button"
+            className="cg-gift-card front"
+            onClick={() => onNavigateProduct?.("Gift Cards")}
+          >
             <Gift size={20} />
             <strong>Digital Gift Cards</strong>
             <small>Instant code delivery</small>
-          </div>
+          </button>
         </div>
       )}
     </div>
   );
 }
 
-export default function CardGod({ setActivePage, onNavigateAuth }) {
+export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPage }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuRef = useRef(null);
   const headerWrapRef = useRef(null);
@@ -593,6 +670,20 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
       setActivePage("Auth");
     }
   };
+
+  const handleNavigateProduct = useCallback(
+    (pageName, meta = {}) => {
+      setMobileMenuOpen(false);
+      if (typeof onOpenProductPage === "function") {
+        onOpenProductPage(pageName, meta);
+        return;
+      }
+      if (typeof setActivePage === "function") {
+        setActivePage(pageName);
+      }
+    },
+    [onOpenProductPage, setActivePage]
+  );
 
   return (
     <>
@@ -642,7 +733,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           flex-shrink: 0;
         }
 
-        /* TOP LOGO SIZE */
         .cg-top-logo {
           --logo-h: 118px;
           --logo-max-w: 460px;
@@ -659,7 +749,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           }
         }
 
-        /* FOOTER LOGO SIZE */
         .cg-footer-logo {
           --logo-h: 104px;
           --logo-max-w: min(360px, 72vw);
@@ -671,7 +760,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           }
         }
 
-        /* Playful Floating & Popping Bubbles */
         .cg-bubbles-layer {
           position: fixed;
           inset: 0;
@@ -889,7 +977,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           animation: cgBadgeFloat 4.2s ease-in-out infinite;
         }
 
-        /* Compact Full-Width Sticky Header */
         .cg-header-wrap {
           position: sticky;
           top: 0;
@@ -1020,7 +1107,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           border-color: #d6be9e;
         }
 
-        /* Mobile Hamburger & Right Dropdown */
         .cg-mobile-nav {
           display: none;
           position: relative;
@@ -1116,7 +1202,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           }
         }
 
-        /* Main Container */
         .cg-main {
           position: relative;
           z-index: 30;
@@ -1128,7 +1213,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           gap: clamp(44px, 7.5vw, 88px);
         }
 
-        /* Hero Section */
         .cg-hero {
           text-align: center;
           max-width: 740px;
@@ -1183,7 +1267,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           }
         }
 
-        /* Stats Strip */
         .cg-stats-bar {
           margin: 30px auto 0;
           display: grid;
@@ -1235,7 +1318,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           color: var(--muted);
         }
 
-        /* Command Center Showcase */
         .cg-section-head {
           text-align: center;
           max-width: 560px;
@@ -1380,6 +1462,16 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           font-weight: 650;
           color: var(--muted);
           white-space: nowrap;
+          background: transparent;
+          border: 0;
+          text-align: left;
+          cursor: pointer;
+          transition: background 0.15s ease, color 0.15s ease;
+        }
+
+        .cg-cmd-nav-pill:hover {
+          background: rgba(243, 199, 124, 0.14);
+          color: var(--brown-dark);
         }
 
         .cg-cmd-nav-pill.is-active {
@@ -1453,6 +1545,15 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           display: flex;
           flex-direction: column;
           gap: 3px;
+          text-align: left;
+          cursor: pointer;
+          transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+        }
+
+        .cg-cmd-mini-card:hover {
+          transform: translateY(-2px);
+          border-color: var(--gold-deep);
+          box-shadow: 0 8px 18px rgba(61, 31, 16, 0.08);
         }
 
         .cg-cmd-mini-card.is-gold {
@@ -1503,7 +1604,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           }
         }
 
-        /* Alternating Feature Panes */
         .cg-features-list {
           display: flex;
           flex-direction: column;
@@ -1566,7 +1666,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           pointer-events: none;
         }
 
-        /* Crypto Visual */
         .cg-token-cluster {
           position: relative;
           width: 210px;
@@ -1584,6 +1683,13 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           border: 1px solid var(--border);
           color: var(--brown-dark);
           box-shadow: 0 10px 22px rgba(61, 31, 16, 0.08);
+          cursor: pointer;
+          transition: transform 0.18s ease, box-shadow 0.18s ease;
+        }
+
+        .cg-token-node:hover {
+          transform: scale(1.06);
+          box-shadow: 0 14px 26px rgba(61, 31, 16, 0.14);
         }
 
         .cg-token-node.main {
@@ -1619,7 +1725,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-token-node.orb-2 { bottom: 6px; left: 10px; }
         .cg-token-node.orb-3 { bottom: 10px; right: 16px; background: var(--gold-wash); }
 
-        /* FX Visual */
         .cg-fx-card {
           width: 100%;
           max-width: 250px;
@@ -1631,6 +1736,13 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           display: flex;
           flex-direction: column;
           gap: 10px;
+          cursor: pointer;
+          transition: transform 0.18s ease, border-color 0.18s ease;
+        }
+
+        .cg-fx-card:hover {
+          transform: translateY(-3px);
+          border-color: var(--gold-deep);
         }
 
         .cg-fx-row {
@@ -1685,7 +1797,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           font-weight: 850;
         }
 
-        /* Bills Matrix */
         .cg-bills-matrix {
           display: grid;
           grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1707,6 +1818,14 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           font-size: 10px;
           font-weight: 700;
           text-align: center;
+          cursor: pointer;
+          transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+        }
+
+        .cg-bill-tile:hover {
+          transform: translateY(-2px);
+          border-color: var(--gold-deep);
+          box-shadow: 0 6px 14px rgba(61, 31, 16, 0.1);
         }
 
         .cg-bill-tile.is-featured {
@@ -1715,7 +1834,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           border-color: var(--brown);
         }
 
-        /* Gift & eSIM Stack */
         .cg-gift-stack {
           position: relative;
           width: 100%;
@@ -1733,6 +1851,14 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           padding: 14px 16px;
           border: 1px solid var(--border);
           box-shadow: 0 12px 24px rgba(61, 31, 16, 0.08);
+          cursor: pointer;
+          text-align: left;
+          transition: transform 0.18s ease, box-shadow 0.18s ease;
+        }
+
+        .cg-gift-card:hover {
+          transform: translateY(-3px) scale(1.02);
+          box-shadow: 0 16px 28px rgba(61, 31, 16, 0.14);
         }
 
         .cg-gift-card.back {
@@ -1745,7 +1871,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           gap: 8px;
           font-size: 11.5px;
           font-weight: 750;
-          opacity: 0.9;
+          opacity: 0.94;
         }
 
         .cg-gift-card.front {
@@ -1773,7 +1899,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           color: #e6d5be;
         }
 
-        /* Feature Copy */
         .cg-feature-copy small.cg-kicker {
           display: inline-block;
           font-size: 10px;
@@ -1848,7 +1973,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           text-decoration: underline;
         }
 
-        /* How It Works */
         .cg-steps-grid {
           display: grid;
           grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1896,7 +2020,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           color: var(--muted);
         }
 
-        /* Security Banner */
         .cg-security-banner {
           background: linear-gradient(135deg, #1d1009 0%, var(--brown-dark) 52%, var(--brown) 100%);
           border: 1px solid rgba(243, 199, 124, 0.3);
@@ -1952,7 +2075,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           color: var(--gold);
         }
 
-        /* Developer / API Showcase */
         .cg-dev-card {
           display: grid;
           grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
@@ -1992,7 +2114,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-code-str { color: #e8b679; }
         .cg-code-muted { color: #9c8874; }
 
-        /* Footer */
         .cg-footer {
           position: relative;
           z-index: 30;
@@ -2059,7 +2180,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
       <div id="top" className="cg-god-root">
         <PlayfulBubblesLayer />
 
-        {/* Compact Full-Width Header: Desktop Nav + Mobile Right Hamburger Dropdown */}
         <div ref={headerWrapRef} className="cg-header-wrap">
           <header className="cg-header" aria-label="CardNext navigation">
             <a
@@ -2135,7 +2255,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         </div>
 
         <main className="cg-main">
-          {/* Hero */}
           <section
             className="cg-hero cg-hero-anim"
             aria-label="CardNext introduction"
@@ -2180,7 +2299,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
             </div>
           </section>
 
-          {/* Command Center Pane */}
           <DropPane id="command">
             <div className="cg-section-head">
               <small>COMMAND CENTRE</small>
@@ -2190,10 +2308,9 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
                 glance with zero clutter.
               </p>
             </div>
-            <CommandCenterPreview />
+            <CommandCenterPreview onNavigateProduct={handleNavigateProduct} />
           </DropPane>
 
-          {/* Feature Panes */}
           <div id="features">
             <DropPane className="cg-section-head">
               <small>EVERYTHING IN ONE PLACE</small>
@@ -2231,7 +2348,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
                       <button
                         type="button"
                         className="cg-inline-link"
-                        onClick={handleSignIn}
+                        onClick={() => handleNavigateProduct(block.pageName)}
                       >
                         <span>Sign in to use {block.kicker.toLowerCase()}</span>
                         <ArrowRight size={14} />
@@ -2239,7 +2356,11 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
                     </div>
 
                     <div className="cg-feature-art">
-                      <FeatureArtwork kind={block.visualKind} tone={block.accentTone} />
+                      <FeatureArtwork
+                        kind={block.visualKind}
+                        tone={block.accentTone}
+                        onNavigateProduct={handleNavigateProduct}
+                      />
                     </div>
                   </article>
                 </DropPane>
@@ -2247,7 +2368,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
             </div>
           </div>
 
-          {/* How It Works Panes */}
           <div id="how-it-works">
             <DropPane className="cg-section-head">
               <small>GET STARTED</small>
@@ -2268,7 +2388,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
             </div>
           </div>
 
-          {/* Security Pane */}
           <DropPane id="security">
             <div className="cg-security-banner">
               <h2>Your Security, Our Priority</h2>
@@ -2288,7 +2407,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
             </div>
           </DropPane>
 
-          {/* Developer API Pane */}
           <DropPane id="developers">
             <div className="cg-dev-card">
               <div className="cg-feature-copy">

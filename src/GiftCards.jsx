@@ -50,6 +50,19 @@ const writeCatalogCache = (items) => {
   }
 };
 
+function readStoredUserId(currentUser) {
+  if (currentUser?.id) return String(currentUser.id);
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.id) return String(parsed.id);
+    }
+  } catch {}
+  const id = localStorage.getItem("userId");
+  return id && id !== "null" && id !== "undefined" ? id : null;
+}
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -178,8 +191,17 @@ function extractClaimUrlFromResult(result, fallbackDesc = "") {
   return urlMatch ? extractSafeUrl(urlMatch[0]) : "";
 }
 
-export default function GiftCardsPage({ onWalletSync }) {
-  const [userId, setUserId] = useState(() => localStorage.getItem("userId") || "1");
+export default function GiftCardsPage({
+  currentUser = null,
+  isGuestPreview = false,
+  onGuestAction,
+  onRequireAuth,
+  onWalletSync
+}) {
+  const isGuest = Boolean(isGuestPreview || !currentUser);
+  const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
+
+  const [userId, setUserId] = useState(() => (isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)));
   const [activeTab, setActiveTab] = useState("Catalog");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
@@ -219,6 +241,19 @@ export default function GiftCardsPage({ onWalletSync }) {
   const calcTimeoutRef = useRef(null);
   const lastUserSyncRef = useRef(0);
   const isMountedRef = useRef(true);
+
+  const triggerAuthPrompt = useCallback(
+    (actionLabel = "gift card actions") => {
+      if (typeof onGuestAction === "function") {
+        onGuestAction(actionLabel);
+        return;
+      }
+      if (typeof onRequireAuth === "function") {
+        onRequireAuth();
+      }
+    },
+    [onGuestAction, onRequireAuth]
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -335,6 +370,7 @@ export default function GiftCardsPage({ onWalletSync }) {
   }, []);
 
   const fetchUserHistory = useCallback(async (targetUserId, signal = undefined) => {
+    if (isGuest || !targetUserId) return;
     try {
       const res = await fetch(`${API_BASE}/api/gift-cards/history/${targetUserId}`, { signal });
       const result = await res.json();
@@ -378,9 +414,10 @@ export default function GiftCardsPage({ onWalletSync }) {
       if (err?.name === "AbortError") return;
       console.error("Could not fetch gift card history:", err);
     }
-  }, []);
+  }, [isGuest]);
 
   const fetchUserBalance = useCallback(async (targetUserId, signal = undefined) => {
+    if (isGuest || !targetUserId) return;
     try {
       const res = await fetch(`${API_BASE}/api/wallet/balance/${targetUserId}`, { signal });
       const result = await res.json();
@@ -398,17 +435,31 @@ export default function GiftCardsPage({ onWalletSync }) {
       if (err?.name === "AbortError") return;
       console.error("Could not fetch user balance:", err);
     }
-  }, [onWalletSync]);
+  }, [onWalletSync, isGuest]);
 
   useEffect(() => {
     const controller = new AbortController();
+
+    fetchCatalog(false, controller.signal);
+
+    if (isGuest) {
+      setUserId(null);
+      setUserBalance(0);
+      setPurchasedCards([]);
+      setPriceTransactions([]);
+      setPurchaseSuccess(false);
+      setRevealedCode(null);
+      setSettledPriceSummary(null);
+      return () => controller.abort();
+    }
 
     const syncActiveUser = (force = false) => {
       const now = Date.now();
       if (!force && now - lastUserSyncRef.current < USER_SYNC_COOLDOWN_MS) return;
       lastUserSyncRef.current = now;
 
-      const activeUserId = localStorage.getItem("userId") || "1";
+      const activeUserId = readStoredUserId(currentUser);
+      if (!activeUserId) return;
       if (isMountedRef.current) {
         setUserId(activeUserId);
       }
@@ -419,7 +470,6 @@ export default function GiftCardsPage({ onWalletSync }) {
     const handleFocus = () => syncActiveUser(false);
     const handleStorage = () => syncActiveUser(true);
 
-    fetchCatalog(false, controller.signal);
     syncActiveUser(true);
 
     window.addEventListener("storage", handleStorage);
@@ -429,7 +479,7 @@ export default function GiftCardsPage({ onWalletSync }) {
       window.removeEventListener("storage", handleStorage);
       window.removeEventListener("focus", handleFocus);
     };
-  }, [fetchCatalog, fetchUserHistory, fetchUserBalance]);
+  }, [isGuest, currentUser, fetchCatalog, fetchUserHistory, fetchUserBalance]);
 
   useEffect(() => {
     if (!selectedProduct || !customAmount || Number(customAmount) <= 0) {
@@ -493,6 +543,10 @@ export default function GiftCardsPage({ onWalletSync }) {
   });
 
   const handlePurchase = async () => {
+    if (isGuest || !userId) {
+      triggerAuthPrompt(selectedProduct ? `Buy ${selectedProduct.name}` : "Buy Gift Card");
+      return;
+    }
     if (!selectedProduct || !customAmount || Number(customAmount) <= 0) return;
     setIsPurchasing(true);
 
@@ -626,6 +680,10 @@ export default function GiftCardsPage({ onWalletSync }) {
   };
 
   const handleDownloadGiftCardInvoice = (record) => {
+    if (isGuest) {
+      triggerAuthPrompt("Download Gift Card Invoice");
+      return;
+    }
     if (!record) return;
     const refCode = String(record.reference || record.id || `GC-INV-${Date.now()}`);
     const safeFilenameRef = refCode.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -885,6 +943,10 @@ export default function GiftCardsPage({ onWalletSync }) {
     setSettledPriceSummary(null);
   };
 
+  const displayedBalance = isGuest ? 0 : userBalance;
+  const displayedCards = isGuest ? [] : purchasedCards;
+  const displayedPriceTxs = isGuest ? [] : priceTransactions;
+
   const numericAmount = Number(customAmount || 0);
   const estimatedNGN = calculatedPriceNGN !== null && calculatedPriceNGN !== undefined && Number(calculatedPriceNGN) > 0
     ? Number(calculatedPriceNGN)
@@ -907,14 +969,14 @@ export default function GiftCardsPage({ onWalletSync }) {
             className={`gift-tab-btn ${activeTab === "My Gift Cards" ? "active" : ""}`}
             onClick={() => setActiveTab("My Gift Cards")}
           >
-            <CreditCard size={15} /> <span>My Cards ({purchasedCards.length})</span>
+            <CreditCard size={15} /> <span>My Cards ({displayedCards.length})</span>
           </button>
           <button
             type="button"
             className={`gift-tab-btn ${activeTab === "Price Transactions" ? "active" : ""}`}
             onClick={() => setActiveTab("Price Transactions")}
           >
-            <Receipt size={15} /> <span>Price Transactions ({priceTransactions.length})</span>
+            <Receipt size={15} /> <span>Price Transactions ({displayedPriceTxs.length})</span>
           </button>
         </div>
 
@@ -959,7 +1021,7 @@ export default function GiftCardsPage({ onWalletSync }) {
           </div>
 
           <div className="wallet-balance-pill">
-            <Wallet size={13} /> <span>Wallet: <b>{formatFromNGN(userBalance)}</b></span>
+            <Wallet size={13} /> <span>{isGuest ? "Preview:" : "Wallet:"} <b>{formatFromNGN(displayedBalance)}</b></span>
           </div>
         </div>
       </div>
@@ -1054,15 +1116,17 @@ export default function GiftCardsPage({ onWalletSync }) {
 
       {activeTab === "My Gift Cards" && (
         <div className="my-gifts-layout animate-fade-in">
-          {purchasedCards.length === 0 ? (
+          {displayedCards.length === 0 ? (
             <div className="empty-catalog-state">
               <CreditCard size={30} style={{ marginBottom: "10px", color: "var(--brown)" }} />
               <h4 style={{ margin: "0 0 4px", fontSize: "14px", color: "var(--text)" }}>No Purchased Gift Cards Yet</h4>
-              <p style={{ fontSize: "11.5px", margin: 0 }}>Your issued digital vouchers will appear here securely.</p>
+              <p style={{ fontSize: "11.5px", margin: 0 }}>
+                {isGuest ? "Sign in to view your purchased digital gift cards and voucher codes." : "Your issued digital vouchers will appear here securely."}
+              </p>
             </div>
           ) : (
             <div className="my-gifts-grid">
-              {purchasedCards.map(gc => {
+              {displayedCards.map(gc => {
                 const isSummaryOpen = openSummaryId === gc.id;
                 const isCopied = copiedCodeKey === gc.id;
                 return (
@@ -1147,15 +1211,17 @@ export default function GiftCardsPage({ onWalletSync }) {
 
       {activeTab === "Price Transactions" && (
         <div className="my-gifts-layout animate-fade-in">
-          {priceTransactions.length === 0 ? (
+          {displayedPriceTxs.length === 0 ? (
             <div className="empty-catalog-state">
               <Receipt size={30} style={{ marginBottom: "10px", color: "var(--brown)" }} />
               <h4 style={{ margin: "0 0 4px", fontSize: "14px", color: "var(--text)" }}>No Gift Card Price Transactions Yet</h4>
-              <p style={{ fontSize: "11.5px", margin: 0 }}>Every gift card purchase price record will be logged here.</p>
+              <p style={{ fontSize: "11.5px", margin: 0 }}>
+                {isGuest ? "Sign in to view your gift card purchase price history." : "Every gift card purchase price record will be logged here."}
+              </p>
             </div>
           ) : (
             <div className="price-tx-list">
-              {priceTransactions.map(tx => {
+              {displayedPriceTxs.map(tx => {
                 const isSummaryOpen = openSummaryId === tx.id;
                 return (
                   <div className="card price-tx-card" key={tx.id}>
@@ -1236,7 +1302,7 @@ export default function GiftCardsPage({ onWalletSync }) {
           <div className="modal animate-scale-up" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <span className="modal-kicker">SECURE CHECKOUT</span>
+                <span className="modal-kicker">{isGuest ? "CHECKOUT PREVIEW" : "SECURE CHECKOUT"}</span>
                 <h2>{selectedProduct.name}</h2>
               </div>
               <button type="button" className="modal-close" onClick={closeModal} aria-label="Close modal">
@@ -1249,7 +1315,7 @@ export default function GiftCardsPage({ onWalletSync }) {
               <span>Allowed Range: <b>{selectedProduct.currency} {selectedProduct.min.toLocaleString()} – {selectedProduct.max.toLocaleString()}</b></span>
             </div>
 
-            {purchaseSuccess ? (
+            {!isGuest && purchaseSuccess ? (
               <div className="success-state-box animate-pop">
                 <div className="success-icon"><Check size={28} /></div>
                 <h3>{settledPriceSummary?.status === "PENDING" ? "Order Processing!" : "Purchase Successful!"}</h3>

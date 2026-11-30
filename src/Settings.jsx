@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   User, Shield, Bell, Globe, Key, Check, Copy, Eye, EyeOff,
   Camera, Lock, ShieldCheck, ExternalLink, RefreshCw, AlertCircle, Loader2, ArrowUp
@@ -6,12 +6,31 @@ import {
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
 
-export default function SettingsPage() {
+function readStoredUserEmail(currentUser) {
+  if (currentUser?.email) return String(currentUser.email);
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.email) return String(parsed.email);
+    }
+  } catch {}
+  return localStorage.getItem("cardnext_user_email") || "";
+}
+
+export default function SettingsPage({
+  currentUser = null,
+  isGuestPreview = false,
+  onGuestAction,
+  onRequireAuth
+}) {
+  const isGuest = Boolean(isGuestPreview || !currentUser);
+
   const [activeTab, setActiveTab] = useState("Profile");
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [isFetching, setIsFetching] = useState(true);
+  const [isFetching, setIsFetching] = useState(() => !isGuest);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [metaMaximized, setMetaMaximized] = useState(false);
 
@@ -22,7 +41,7 @@ export default function SettingsPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  const userEmail = localStorage.getItem("cardnext_user_email") || "";
+  const userEmail = isGuest ? "" : readStoredUserEmail(currentUser);
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState(userEmail);
@@ -46,6 +65,19 @@ export default function SettingsPage() {
     return localStorage.getItem("cardnext_theme") || "Dark Mode (Beta)";
   });
 
+  const triggerAuthPrompt = useCallback(
+    (actionLabel = "Account Settings") => {
+      if (typeof onGuestAction === "function") {
+        onGuestAction(actionLabel);
+        return;
+      }
+      if (typeof onRequireAuth === "function") {
+        onRequireAuth();
+      }
+    },
+    [onGuestAction, onRequireAuth]
+  );
+
   useEffect(() => {
     const handleScroll = () => {
       const y = window.scrollY;
@@ -68,6 +100,18 @@ export default function SettingsPage() {
   }, [theme]);
 
   useEffect(() => {
+    if (isGuest) {
+      setIsFetching(false);
+      setErrorMessage("");
+      setSaveSuccess(false);
+      setRequiresVerification(false);
+      setFullName("");
+      setEmail("");
+      setPhone("");
+      setBio("");
+      return;
+    }
+
     const fetchUserProfile = async () => {
       if (!userEmail) {
         setIsFetching(false);
@@ -101,10 +145,15 @@ export default function SettingsPage() {
     };
 
     fetchUserProfile();
-  }, [userEmail]);
+  }, [isGuest, userEmail]);
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    if (isGuest) {
+      triggerAuthPrompt("Save Profile Details");
+      return;
+    }
+
     setIsLoading(true);
     setErrorMessage("");
     setSaveSuccess(false);
@@ -134,6 +183,11 @@ export default function SettingsPage() {
 
   const handleRequestPasswordCode = async (e) => {
     e.preventDefault();
+    if (isGuest) {
+      triggerAuthPrompt("Change Password");
+      return;
+    }
+
     if (newPassword !== confirmPassword) {
       setErrorMessage("New passwords do not match.");
       return;
@@ -168,6 +222,11 @@ export default function SettingsPage() {
 
   const handleVerifyAndChangePassword = async (e) => {
     e.preventDefault();
+    if (isGuest) {
+      triggerAuthPrompt("Verify Password Change");
+      return;
+    }
+
     setIsLoading(true);
     setErrorMessage("");
 
@@ -199,6 +258,11 @@ export default function SettingsPage() {
   };
 
   const handleCopyKey = async () => {
+    if (isGuest) {
+      triggerAuthPrompt("Copy API Key");
+      return;
+    }
+
     try {
       await navigator.clipboard?.writeText("ck_live_8f3a19e24b0711eebe560242ac120002");
     } catch {}
@@ -206,7 +270,7 @@ export default function SettingsPage() {
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
-  if (isFetching) {
+  if (!isGuest && isFetching) {
     return (
       <div className="settings-loading-state">
         <Loader2 size={28} className="spin" />
@@ -215,35 +279,53 @@ export default function SettingsPage() {
     );
   }
 
+  const displayedName = isGuest ? "Guest Preview" : fullName || "CardNext User";
+  const displayedEmail = isGuest ? "Sign in to manage your account" : email || "No email";
+  const displayedInitials = isGuest
+    ? "GP"
+    : fullName
+    ? fullName.split(" ").map(n => n[0]).join("").substring(0, 2).toUpperCase()
+    : "CN";
+
   return (
     <div className="settings-container animate-fade-in">
       <section className={`settings-hero-card ${metaMaximized ? "hero-meta-active" : ""}`}>
         <div className="hero-profile-info">
           <div className="hero-avatar-wrapper">
-            <span className="hero-avatar-initials">
-              {fullName ? fullName.split(" ").map(n => n[0]).join("").substring(0, 2).toUpperCase() : "CN"}
-            </span>
-            <button type="button" className="avatar-edit-badge" title="Change Avatar" aria-label="Change Avatar">
+            <span className="hero-avatar-initials">{displayedInitials}</span>
+            <button
+              type="button"
+              className="avatar-edit-badge"
+              title="Change Avatar"
+              aria-label="Change Avatar"
+              onClick={() => {
+                if (isGuest) triggerAuthPrompt("Change Avatar");
+              }}
+            >
               <Camera size={12} />
             </button>
           </div>
           <div className="hero-profile-details">
             <div className="hero-name-row">
-              <h2>{fullName || "CardNext User"}</h2>
-              <span className="tier-badge"><ShieldCheck size={11} /> Tier 3</span>
+              <h2>{displayedName}</h2>
+              <span className="tier-badge">
+                <ShieldCheck size={11} /> {isGuest ? "Guest Mode" : "Tier 3"}
+              </span>
             </div>
-            <p>{email || "No email"} {phone ? `· ${phone}` : ""}</p>
+            <p>
+              {displayedEmail} {!isGuest && phone ? `· ${phone}` : ""}
+            </p>
           </div>
         </div>
 
         <div className={`hero-stats ${metaMaximized ? "scroll-maximized" : ""}`}>
           <div className="stat-pill">
             <small>ID</small>
-            <strong>CN-8839201</strong>
+            <strong>{isGuest ? "GUEST" : "CN-8839201"}</strong>
           </div>
           <div className="stat-pill">
             <small>Joined</small>
-            <strong>Mar 2026</strong>
+            <strong>{isGuest ? "Preview" : "Mar 2026"}</strong>
           </div>
         </div>
       </section>
@@ -272,14 +354,14 @@ export default function SettingsPage() {
         ))}
       </nav>
 
-      {saveSuccess && (
+      {!isGuest && saveSuccess && (
         <div className="settings-alert-banner animate-pop">
           <Check size={15} />
           <span>{requiresVerification ? "Verification code sent." : "Changes saved."}</span>
         </div>
       )}
 
-      {errorMessage && (
+      {!isGuest && errorMessage && (
         <div className="settings-error-banner animate-pop">
           <AlertCircle size={15} />
           <span>{errorMessage}</span>
@@ -293,8 +375,8 @@ export default function SettingsPage() {
               <h3>Personal Details</h3>
               <p>Update your name, phone, and bio.</p>
             </div>
-            <button type="submit" className="save-btn-primary" disabled={isLoading}>
-              {isLoading ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
+            <button type="submit" className="save-btn-primary" disabled={!isGuest && isLoading}>
+              {!isGuest && isLoading ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
               <span>Save</span>
             </button>
           </div>
@@ -306,9 +388,10 @@ export default function SettingsPage() {
                 <input
                   id="settings-fullname"
                   type="text"
-                  value={fullName}
+                  value={isGuest ? "" : fullName}
                   onChange={e => setFullName(e.target.value)}
-                  required
+                  placeholder={isGuest ? "Sign in to edit name" : undefined}
+                  required={!isGuest}
                 />
               </div>
             </div>
@@ -316,7 +399,13 @@ export default function SettingsPage() {
             <div className="form-group">
               <label htmlFor="settings-email">Email</label>
               <div className="input-field-wrap disabled">
-                <input id="settings-email" type="email" value={email} disabled />
+                <input
+                  id="settings-email"
+                  type="email"
+                  value={isGuest ? "" : email}
+                  placeholder={isGuest ? "Guest session" : undefined}
+                  disabled
+                />
                 <Lock size={14} className="input-icon-right" />
               </div>
             </div>
@@ -327,7 +416,7 @@ export default function SettingsPage() {
                 <input
                   id="settings-phone"
                   type="text"
-                  value={phone}
+                  value={isGuest ? "" : phone}
                   onChange={e => setPhone(e.target.value)}
                   placeholder="+234..."
                 />
@@ -337,7 +426,12 @@ export default function SettingsPage() {
             <div className="form-group">
               <label htmlFor="settings-tier">Tier Status</label>
               <div className="input-field-wrap disabled">
-                <input id="settings-tier" type="text" value="BVN & NIN Verified (Tier 3)" disabled />
+                <input
+                  id="settings-tier"
+                  type="text"
+                  value={isGuest ? "Guest Preview (Sign in for KYC)" : "BVN & NIN Verified (Tier 3)"}
+                  disabled
+                />
                 <Lock size={14} className="input-icon-right" />
               </div>
             </div>
@@ -348,7 +442,7 @@ export default function SettingsPage() {
                 <input
                   id="settings-bio"
                   type="text"
-                  value={bio}
+                  value={isGuest ? "" : bio}
                   onChange={e => setBio(e.target.value)}
                   placeholder="Short note"
                 />
@@ -374,7 +468,17 @@ export default function SettingsPage() {
                 <p>Require code for withdrawals and transfers.</p>
               </div>
               <label className="switch">
-                <input type="checkbox" checked={twoFactor} onChange={() => setTwoFactor(v => !v)} />
+                <input
+                  type="checkbox"
+                  checked={isGuest ? false : twoFactor}
+                  onChange={() => {
+                    if (isGuest) {
+                      triggerAuthPrompt("Toggle 2FA");
+                      return;
+                    }
+                    setTwoFactor(v => !v);
+                  }}
+                />
                 <span className="slider" />
               </label>
             </div>
@@ -385,7 +489,17 @@ export default function SettingsPage() {
                 <p>Authorize payments with FaceID or fingerprint.</p>
               </div>
               <label className="switch">
-                <input type="checkbox" checked={biometric} onChange={() => setBiometric(v => !v)} />
+                <input
+                  type="checkbox"
+                  checked={isGuest ? false : biometric}
+                  onChange={() => {
+                    if (isGuest) {
+                      triggerAuthPrompt("Toggle Biometric Access");
+                      return;
+                    }
+                    setBiometric(v => !v);
+                  }}
+                />
                 <span className="slider" />
               </label>
             </div>
@@ -393,7 +507,7 @@ export default function SettingsPage() {
 
           <hr className="panel-divider" />
 
-          {!requiresVerification ? (
+          {isGuest || !requiresVerification ? (
             <form className="panel-subsection" onSubmit={handleRequestPasswordCode}>
               <h4>Update Password</h4>
               <p className="field-hint">
@@ -406,10 +520,10 @@ export default function SettingsPage() {
                     <input
                       id="current-pass"
                       type={showCurrentPassword ? "text" : "password"}
-                      value={currentPassword}
+                      value={isGuest ? "" : currentPassword}
                       onChange={e => setCurrentPassword(e.target.value)}
                       placeholder="••••••••"
-                      required
+                      required={!isGuest}
                     />
                     <button
                       type="button"
@@ -428,10 +542,10 @@ export default function SettingsPage() {
                     <input
                       id="new-pass"
                       type={showNewPassword ? "text" : "password"}
-                      value={newPassword}
+                      value={isGuest ? "" : newPassword}
                       onChange={e => setNewPassword(e.target.value)}
                       placeholder="••••••••"
-                      required
+                      required={!isGuest}
                     />
                     <button
                       type="button"
@@ -450,10 +564,10 @@ export default function SettingsPage() {
                     <input
                       id="confirm-pass"
                       type={showConfirmPassword ? "text" : "password"}
-                      value={confirmPassword}
+                      value={isGuest ? "" : confirmPassword}
                       onChange={e => setConfirmPassword(e.target.value)}
                       placeholder="••••••••"
-                      required
+                      required={!isGuest}
                     />
                     <button
                       type="button"
@@ -467,8 +581,8 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="panel-action-row">
-                <button type="submit" className="save-btn-primary" disabled={isLoading}>
-                  {isLoading && <Loader2 size={14} className="spin" />}
+                <button type="submit" className="save-btn-primary" disabled={!isGuest && isLoading}>
+                  {!isGuest && isLoading && <Loader2 size={14} className="spin" />}
                   <span>Send Code</span>
                 </button>
               </div>
@@ -530,7 +644,17 @@ export default function SettingsPage() {
                 <p>Receipts and activity confirmations.</p>
               </div>
               <label className="switch">
-                <input type="checkbox" checked={emailNotifs} onChange={() => setEmailNotifs(v => !v)} />
+                <input
+                  type="checkbox"
+                  checked={isGuest ? false : emailNotifs}
+                  onChange={() => {
+                    if (isGuest) {
+                      triggerAuthPrompt("Email Alerts");
+                      return;
+                    }
+                    setEmailNotifs(v => !v);
+                  }}
+                />
                 <span className="slider" />
               </label>
             </div>
@@ -541,7 +665,17 @@ export default function SettingsPage() {
                 <p>Real-time security and status updates.</p>
               </div>
               <label className="switch">
-                <input type="checkbox" checked={pushNotifs} onChange={() => setPushNotifs(v => !v)} />
+                <input
+                  type="checkbox"
+                  checked={isGuest ? false : pushNotifs}
+                  onChange={() => {
+                    if (isGuest) {
+                      triggerAuthPrompt("Push Alerts");
+                      return;
+                    }
+                    setPushNotifs(v => !v);
+                  }}
+                />
                 <span className="slider" />
               </label>
             </div>
@@ -552,7 +686,17 @@ export default function SettingsPage() {
                 <p>New features and rate updates.</p>
               </div>
               <label className="switch">
-                <input type="checkbox" checked={marketingNotifs} onChange={() => setMarketingNotifs(v => !v)} />
+                <input
+                  type="checkbox"
+                  checked={isGuest ? false : marketingNotifs}
+                  onChange={() => {
+                    if (isGuest) {
+                      triggerAuthPrompt("Product News");
+                      return;
+                    }
+                    setMarketingNotifs(v => !v);
+                  }}
+                />
                 <span className="slider" />
               </label>
             </div>
@@ -571,6 +715,10 @@ export default function SettingsPage() {
               type="button"
               className="save-btn-primary"
               onClick={() => {
+                if (isGuest) {
+                  triggerAuthPrompt("Save Preferences");
+                  return;
+                }
                 setSaveSuccess(true);
                 setTimeout(() => setSaveSuccess(false), 3000);
               }}
@@ -610,10 +758,16 @@ export default function SettingsPage() {
         <div className="settings-panel">
           <div className="panel-header">
             <div>
-              <h3>API & Webhooks</h3>
+              <h3>API &amp; Webhooks</h3>
               <p>Secret keys and callback endpoints.</p>
             </div>
-            <button type="button" className="secondary-btn">
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => {
+                if (isGuest) triggerAuthPrompt("Regenerate API Key");
+              }}
+            >
               <RefreshCw size={13} />
               <span>Regenerate</span>
             </button>
@@ -623,16 +777,26 @@ export default function SettingsPage() {
             <div className="api-box-info">
               <div className="api-title-row">
                 <strong>Secret Key</strong>
-                <span className="status-badge live">Live</span>
+                <span className="status-badge live">{isGuest ? "Preview" : "Live"}</span>
               </div>
               <div className="key-display-row">
                 <code>
-                  {showApiKey ? "ck_live_8f3a19e24b0711eebe560242ac120002" : "ck_live_••••••••••••••••••••••••••••••••"}
+                  {isGuest
+                    ? "Sign in to reveal your live API key"
+                    : showApiKey
+                    ? "ck_live_8f3a19e24b0711eebe560242ac120002"
+                    : "ck_live_••••••••••••••••••••••••••••••••"}
                 </code>
                 <button
                   type="button"
                   className="icon-action-btn"
-                  onClick={() => setShowApiKey(v => !v)}
+                  onClick={() => {
+                    if (isGuest) {
+                      triggerAuthPrompt("Reveal API Key");
+                      return;
+                    }
+                    setShowApiKey(v => !v);
+                  }}
                   aria-label="Toggle API key visibility"
                 >
                   {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -648,7 +812,12 @@ export default function SettingsPage() {
           <div className="form-group" style={{ marginTop: "6px" }}>
             <label htmlFor="api-webhook">Webhook URL</label>
             <div className="input-field-wrap">
-              <input id="api-webhook" type="url" defaultValue="https://api.cardnext.tech/v1/webhooks/receiver" />
+              <input
+                id="api-webhook"
+                type="url"
+                defaultValue={isGuest ? "" : "https://api.cardnext.tech/v1/webhooks/receiver"}
+                placeholder={isGuest ? "Sign in to configure webhook URL" : undefined}
+              />
               <ExternalLink size={14} className="input-icon-right" />
             </div>
           </div>

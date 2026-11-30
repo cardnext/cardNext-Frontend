@@ -1,8 +1,8 @@
 // CryptoRwa.jsx
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   ShieldCheck, Check, X,
-  Wallet, Network, ArrowUpRight, ArrowDownLeft, Search, Copy, Coins, ChevronDown, Loader2, AlertCircle, Lock
+  Wallet, Network, ArrowUpRight, ArrowDownLeft, Search, Copy, Coins, ChevronDown, Loader2, AlertCircle
 } from "lucide-react";
 
 const resolveApiBase = () => {
@@ -42,11 +42,26 @@ const CURRENCIES = {
   GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" }
 };
 
-export default function CryptoRwaPage() {
-  const [userId, setUserId] = useState(() => {
+function resolveCurrentUserId(currentUser) {
+  if (currentUser && typeof currentUser === "object" && currentUser.id != null && currentUser.id !== "") {
+    return String(currentUser.id);
+  }
+  try {
     const id = localStorage.getItem("userId");
-    return id && id !== "null" && id !== "undefined" ? id : null;
-  });
+    if (id && id !== "null" && id !== "undefined") return id;
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+export default function CryptoRwaPage({
+  currentUser = null,
+  isGuestPreview = false,
+  onGuestAction,
+  onRequireAuth,
+}) {
+  const [userId, setUserId] = useState(() => resolveCurrentUserId(currentUser));
   const [cryptoAssets, setCryptoAssets] = useState([]);
   const [isLoadingAssets, setIsLoadingAssets] = useState(true);
   const [isServiceActive, setIsServiceActive] = useState(true);
@@ -70,6 +85,23 @@ export default function CryptoRwaPage() {
   const [baseLiquidityUSD, setBaseLiquidityUSD] = useState(0);
   const [recentTransactions, setRecentTransactions] = useState([]);
 
+  const isSignedIn = Boolean(!isGuestPreview && userId);
+
+  const promptSignIn = useCallback(
+    (label = "Crypto & RWA transactions") => {
+      if (typeof onGuestAction === "function") {
+        onGuestAction(label);
+        return;
+      }
+      if (typeof onRequireAuth === "function") {
+        onRequireAuth();
+        return;
+      }
+      setActionError("Please sign in or sign up to access transactions.");
+    },
+    [onGuestAction, onRequireAuth]
+  );
+
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(event.target)) {
@@ -81,35 +113,8 @@ export default function CryptoRwaPage() {
   }, []);
 
   useEffect(() => {
-    const activeUserId = localStorage.getItem("userId");
-    if (!activeUserId || activeUserId === "null" || activeUserId === "undefined") {
-      setUserId(null);
-      setIsLoadingAssets(false);
-      return;
-    }
+    const activeUserId = resolveCurrentUserId(currentUser);
     setUserId(activeUserId);
-
-    const encodedUserId = encodeURIComponent(activeUserId);
-
-    fetch(`${API_BASE}/api/wallet/balance/${encodedUserId}`)
-      .then(res => res.json())
-      .then(data => {
-        if (data?.success) {
-          const balance = Number(data.walletBalance || 0);
-          setBaseNetWorthUSD(balance / CURRENCIES.NGN.rate);
-          setBaseLiquidityUSD(balance / CURRENCIES.NGN.rate);
-        }
-      })
-      .catch(() => {});
-
-    fetch(`${API_BASE}/api/wallet/transactions/${encodedUserId}`)
-      .then(res => res.json())
-      .then(data => {
-        if (data?.success && Array.isArray(data.transactions)) {
-          setRecentTransactions(data.transactions);
-        }
-      })
-      .catch(() => {});
 
     setIsLoadingAssets(true);
     fetch(`${API_BASE}/api/crypto/assets`)
@@ -152,7 +157,36 @@ export default function CryptoRwaPage() {
       .finally(() => {
         setIsLoadingAssets(false);
       });
-  }, []);
+
+    if (isGuestPreview || !activeUserId) {
+      setBaseNetWorthUSD(0);
+      setBaseLiquidityUSD(0);
+      setRecentTransactions([]);
+      return;
+    }
+
+    const encodedUserId = encodeURIComponent(activeUserId);
+
+    fetch(`${API_BASE}/api/wallet/balance/${encodedUserId}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data?.success) {
+          const balance = Number(data.walletBalance || 0);
+          setBaseNetWorthUSD(balance / CURRENCIES.NGN.rate);
+          setBaseLiquidityUSD(balance / CURRENCIES.NGN.rate);
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/wallet/transactions/${encodedUserId}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data?.success && Array.isArray(data.transactions)) {
+          setRecentTransactions(data.transactions);
+        }
+      })
+      .catch(() => {});
+  }, [currentUser, isGuestPreview]);
 
   const formatCurrencyValue = (amountUSD) => {
     const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
@@ -163,8 +197,8 @@ export default function CryptoRwaPage() {
   const handleActionTrigger = async () => {
     setActionError("");
 
-    if (!userId || userId === "null" || userId === "undefined") {
-      setActionError("Active session required. Please log in.");
+    if (!isSignedIn || !userId || userId === "null" || userId === "undefined") {
+      promptSignIn(`${tradeType} ${selectedAsset?.symbol || "Crypto & RWA"}`);
       return;
     }
     if (!selectedAsset) return;
@@ -249,27 +283,19 @@ export default function CryptoRwaPage() {
     item.symbol.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const openQuickAction = (type) => {
+  const openQuickAction = (type, asset = null) => {
+    if (!isSignedIn) {
+      const targetSym = asset?.symbol || cryptoAssets[0]?.symbol || "Crypto & RWA";
+      promptSignIn(`${type} ${targetSym}`);
+      return;
+    }
     if (!isServiceActive || cryptoAssets.length === 0) return;
-    const first = cryptoAssets[0];
+    const target = asset || cryptoAssets[0];
     setActionError("");
-    setSelectedAsset(first);
+    setSelectedAsset(target);
     setTradeType(type);
-    setSelectedNetwork(type === "Deposit" ? (first.networks[0]?.value || "") : "");
+    setSelectedNetwork(type === "Deposit" ? (target.networks[0]?.value || "") : "");
   };
-
-  if (!userId) {
-    return (
-      <div className="crypto-session-lock animate-fade-in">
-        <Lock size={30} style={{ color: "#d97706", marginBottom: "10px" }} />
-        <h2>Session Required</h2>
-        <p>Please log in to access your crypto portfolio and vaults.</p>
-        <button type="button" onClick={() => { window.location.href = "/login"; }}>
-          Go to Login
-        </button>
-      </div>
-    );
-  }
 
   const activeDepositAddress =
     generatedAddressData?.address ||
@@ -364,7 +390,7 @@ export default function CryptoRwaPage() {
                 <div className="card-bot-row">
                   <div className="holder-meta">
                     <span>Holder</span>
-                    <strong>CARDNEXT USER</strong>
+                    <strong>{isSignedIn ? "CARDNEXT USER" : "GUEST PREVIEW"}</strong>
                   </div>
                   <div className={`vault-status-badge ${isServiceActive ? "" : "inactive-badge"}`}>
                     <ShieldCheck size={11} /> <span>{isServiceActive ? "Active" : "Offline"}</span>
@@ -452,19 +478,11 @@ export default function CryptoRwaPage() {
                         tabIndex={0}
                         className="mini-asset-row"
                         key={item.id}
-                        onClick={() => {
-                          setActionError("");
-                          setSelectedAsset(item);
-                          setTradeType("Deposit");
-                          setSelectedNetwork(item.networks[0]?.value || "");
-                        }}
+                        onClick={() => openQuickAction("Deposit", item)}
                         onKeyDown={e => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            setActionError("");
-                            setSelectedAsset(item);
-                            setTradeType("Deposit");
-                            setSelectedNetwork(item.networks[0]?.value || "");
+                            openQuickAction("Deposit", item);
                           }
                         }}
                       >
@@ -512,7 +530,9 @@ export default function CryptoRwaPage() {
                       );
                     })
                   ) : (
-                    <div className="empty-state-box">No recent activity.</div>
+                    <div className="empty-state-box">
+                      {isSignedIn ? "No recent activity." : "Sign in to view your account activity."}
+                    </div>
                   )}
                 </div>
               </div>
@@ -555,7 +575,7 @@ export default function CryptoRwaPage() {
         </div>
       </div>
 
-      {selectedAsset && (
+      {isSignedIn && selectedAsset && (
         <div className="modal-overlay animate-fade-in" onClick={closeModal}>
           <div className="modal luxury-modal animate-scale-up" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
@@ -744,11 +764,6 @@ export default function CryptoRwaPage() {
         .animate-scale-up { animation: scaleUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .animate-pop { animation: popIn 0.18s ease-out forwards; }
         .spinning-loader { animation: spin 1s linear infinite; display: inline-block; }
-
-        .crypto-session-lock { padding: 48px 20px; text-align: center; background: #fdfbf7; border-radius: 20px; border: 1px solid #eae5de; }
-        .crypto-session-lock h2 { font-size: 18px; font-weight: 900; color: #111827; margin: 0 0 6px; }
-        .crypto-session-lock p { font-size: 12px; color: #6b7280; max-width: 360px; margin: 0 auto 18px; }
-        .crypto-session-lock button { background: #0f172a; color: #fff; border: 0; padding: 11px 22px; border-radius: 11px; font-size: 12px; font-weight: 700; cursor: pointer; }
 
         .crypto-workspace-container { display: flex; flex-direction: column; width: 100%; box-sizing: border-box; }
         .crypto-dashboard-inner { display: flex; flex-direction: column; gap: 20px; width: 100%; }

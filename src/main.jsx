@@ -1,3 +1,4 @@
+// main.jsx
 import React, { useState, useEffect, useCallback, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
@@ -11,6 +12,7 @@ const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
 const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
 const LAST_SIGNED_IN_STORAGE_KEY = "cardnext_last_signed_in_at";
 const ACTIVE_PAGE_STORAGE_KEY = "cardnext_active_page";
+const GUEST_BILL_TAB_STORAGE_KEY = "cardnext_guest_bill_tab";
 
 const SUB_PAGES = [
   "Dashboard",
@@ -90,16 +92,123 @@ function resolveInitialView(hasPersistedUser) {
   }
 
   const savedPage = readPersistedPage();
-  if (savedPage && savedPage !== "CardGod") {
+  if (savedPage) {
     if (savedPage === "Auth") return "Auth";
-    return hasPersistedUser ? "Dashboard" : "CardGod";
+    if (savedPage === "CardGod") return "CardGod";
+    return "Dashboard";
   }
 
   if (Object.prototype.hasOwnProperty.call(SLUG_TO_PAGE, pathname)) {
     return hasPersistedUser ? "Dashboard" : "CardGod";
   }
 
-  return savedPage || "CardGod";
+  return "CardGod";
+}
+
+function GuestAuthPromptModal({ productLabel, onClose, onGoAuth }) {
+  if (!productLabel) return null;
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 9999,
+        background: "rgba(23, 19, 15, 0.62)",
+        backdropFilter: "blur(5px)",
+        display: "grid",
+        placeItems: "center",
+        padding: "16px",
+      }}
+      onClick={onClose}
+    >
+      <div
+        style={{
+          width: "100%",
+          maxWidth: "420px",
+          background: "#ffffff",
+          border: "1px solid #e8e3d9",
+          borderRadius: "20px",
+          padding: "24px",
+          boxShadow: "0 24px 56px rgba(23, 19, 15, 0.24)",
+          color: "#202633",
+          fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          style={{
+            fontSize: "10.5px",
+            fontWeight: 800,
+            letterSpacing: "0.9px",
+            textTransform: "uppercase",
+            color: "#713b17",
+            marginBottom: "6px",
+          }}
+        >
+          Account Required
+        </div>
+        <h3
+          style={{
+            margin: "0 0 8px",
+            fontSize: "20px",
+            fontWeight: 900,
+            color: "#3d1f10",
+          }}
+        >
+          Sign In or Sign Up to Continue
+        </h3>
+        <p
+          style={{
+            margin: "0 0 20px",
+            fontSize: "13px",
+            lineHeight: 1.6,
+            color: "#6f7582",
+          }}
+        >
+          You are viewing <strong>{productLabel}</strong> in preview mode. Please sign in
+          or sign up to use this feature and complete transactions.
+        </p>
+
+        <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              height: "40px",
+              padding: "0 16px",
+              borderRadius: "11px",
+              border: "1px solid #e8e3d9",
+              background: "#fbf9f5",
+              color: "#3d1f10",
+              fontSize: "12.5px",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            Keep Browsing
+          </button>
+          <button
+            type="button"
+            onClick={onGoAuth}
+            style={{
+              height: "40px",
+              padding: "0 18px",
+              borderRadius: "11px",
+              border: 0,
+              background: "linear-gradient(145deg, #8c522b 0%, #713b17 55%, #3d1f10 100%)",
+              color: "#ffffff",
+              fontSize: "12.5px",
+              fontWeight: 800,
+              cursor: "pointer",
+            }}
+          >
+            Sign In / Sign Up
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function RootApp() {
@@ -108,6 +217,8 @@ function RootApp() {
   const [publicView, setPublicView] = useState(() =>
     resolveInitialView(Boolean(readPersistedUser()))
   );
+
+  const [guestPromptFeature, setGuestPromptFeature] = useState("");
 
   useEffect(() => {
     const handlePopState = () => {
@@ -129,13 +240,33 @@ function RootApp() {
         localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
       } else if (publicView === "Auth") {
         localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Auth");
-      } else if (user && (!existingPage || existingPage === "CardGod" || existingPage === "Auth")) {
+      } else if (
+        publicView === "Dashboard" &&
+        (!existingPage || existingPage === "CardGod" || existingPage === "Auth")
+      ) {
         localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Dashboard");
       }
     } catch {
       // Ignore storage quota or private-mode errors
     }
   }, [user, publicView]);
+
+  const handleOpenProductPage = useCallback((pageName, meta = {}) => {
+    const resolvedPage = SUB_PAGES.includes(pageName) ? pageName : "Dashboard";
+    try {
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, resolvedPage);
+      if (meta && meta.billTab) {
+        localStorage.setItem(GUEST_BILL_TAB_STORAGE_KEY, String(meta.billTab));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setPublicView("Dashboard");
+  }, []);
+
+  const handleGuestBlockedAction = useCallback((actionLabel = "this feature") => {
+    setGuestPromptFeature(actionLabel);
+  }, []);
 
   const handleLoginSuccess = (userData) => {
     const normalizedUser =
@@ -148,6 +279,7 @@ function RootApp() {
         : null;
 
     setUser(normalizedUser);
+    setGuestPromptFeature("");
     setPublicView("Dashboard");
 
     try {
@@ -170,9 +302,10 @@ function RootApp() {
       localStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
       localStorage.setItem(LAST_SIGNED_IN_STORAGE_KEY, String(Date.now()));
       const currentSaved = readPersistedPage();
-      const targetPage = currentSaved && currentSaved !== "CardGod" && currentSaved !== "Auth"
-        ? currentSaved
-        : "Dashboard";
+      const targetPage =
+        currentSaved && currentSaved !== "CardGod" && currentSaved !== "Auth"
+          ? currentSaved
+          : "Dashboard";
       localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, targetPage);
     } catch {
       // Ignore storage quota or private-mode errors
@@ -181,6 +314,7 @@ function RootApp() {
 
   const handleLogout = () => {
     setUser(null);
+    setGuestPromptFeature("");
     setPublicView("CardGod");
     try {
       localStorage.removeItem(USER_STORAGE_KEY);
@@ -191,6 +325,7 @@ function RootApp() {
       localStorage.removeItem("userId");
       localStorage.removeItem("cardnext_user_email");
       localStorage.removeItem("cardnext_user_name");
+      localStorage.removeItem(GUEST_BILL_TAB_STORAGE_KEY);
       localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
       sessionStorage.removeItem(SESSION_ACTIVE_STORAGE_KEY);
       sessionStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
@@ -208,9 +343,10 @@ function RootApp() {
       setPublicView("Dashboard");
       try {
         const currentSaved = readPersistedPage();
-        const targetPage = currentSaved && currentSaved !== "CardGod" && currentSaved !== "Auth"
-          ? currentSaved
-          : "Dashboard";
+        const targetPage =
+          currentSaved && currentSaved !== "CardGod" && currentSaved !== "Auth"
+            ? currentSaved
+            : "Dashboard";
         localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, targetPage);
         localStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
       } catch {
@@ -231,40 +367,84 @@ function RootApp() {
     (page) => {
       if (page === "Auth") {
         handleCardGodSignIn();
-      } else if (page === "Dashboard" && (user || readPersistedUser())) {
-        setPublicView("Dashboard");
+      } else if (SUB_PAGES.includes(page)) {
+        handleOpenProductPage(page);
       }
     },
-    [handleCardGodSignIn, user]
+    [handleCardGodSignIn, handleOpenProductPage]
   );
 
-  if (publicView === "CardGod") {
+  const renderContent = () => {
+    if (publicView === "CardGod") {
+      return (
+        <CardGod
+          setActivePage={handleSetPageFromCardGod}
+          onNavigateAuth={handleCardGodSignIn}
+          onOpenProductPage={handleOpenProductPage}
+        />
+      );
+    }
+
+    if (user) {
+      return <Dashboard currentUser={user} onLogout={handleLogout} />;
+    }
+
+    if (publicView === "Auth") {
+      return (
+        <AuthPage
+          onLoginSuccess={handleLoginSuccess}
+          onBackToCardGod={() => {
+            try {
+              localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
+            } catch {
+              // Ignore storage errors
+            }
+            setPublicView("CardGod");
+          }}
+        />
+      );
+    }
+
+    if (publicView === "Dashboard") {
+      return (
+        <Dashboard
+          currentUser={null}
+          isGuestPreview={true}
+          onGuestAction={handleGuestBlockedAction}
+          onRequireAuth={handleCardGodSignIn}
+          onLogout={() => {
+            try {
+              localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
+            } catch {
+              // Ignore storage errors
+            }
+            setPublicView("CardGod");
+          }}
+        />
+      );
+    }
+
     return (
       <CardGod
         setActivePage={handleSetPageFromCardGod}
         onNavigateAuth={handleCardGodSignIn}
+        onOpenProductPage={handleOpenProductPage}
       />
     );
-  }
-
-  if (user) {
-    return <Dashboard currentUser={user} onLogout={handleLogout} />;
-  }
-
-  if (publicView === "Auth") {
-    return (
-      <AuthPage
-        onLoginSuccess={handleLoginSuccess}
-        onBackToCardGod={() => setPublicView("CardGod")}
-      />
-    );
-  }
+  };
 
   return (
-    <CardGod
-      setActivePage={handleSetPageFromCardGod}
-      onNavigateAuth={handleCardGodSignIn}
-    />
+    <>
+      {renderContent()}
+      <GuestAuthPromptModal
+        productLabel={guestPromptFeature}
+        onClose={() => setGuestPromptFeature("")}
+        onGoAuth={() => {
+          setGuestPromptFeature("");
+          handleCardGodSignIn();
+        }}
+      />
+    </>
   );
 }
 

@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Zap, Tv, Wifi, Smartphone, ShieldCheck,
   Check, X, ArrowRight, History, AlertCircle, CheckCircle2,
-  Ticket, Trophy, GraduationCap, Loader2, Lock, FileText, Download, RefreshCw, ChevronDown
+  Ticket, Trophy, GraduationCap, Loader2, FileText, Download, RefreshCw, ChevronDown
 } from "lucide-react";
 
 const resolveApiBase = () => {
@@ -201,6 +201,19 @@ function getTxKey(tx, idx) {
   return String(tx?.id ?? tx?.reference ?? tx?.ref ?? `bill-${idx}`);
 }
 
+function readStoredUserId(currentUser) {
+  if (currentUser?.id) return String(currentUser.id);
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.id) return String(parsed.id);
+    }
+  } catch {}
+  const id = localStorage.getItem("userId");
+  return id && id !== "null" && id !== "undefined" ? id : null;
+}
+
 function syncWalletBalanceCache(nextBalance) {
   const numeric = Number(nextBalance);
   if (!Number.isFinite(numeric)) return;
@@ -231,11 +244,16 @@ function syncWalletBalanceCache(nextBalance) {
   } catch {}
 }
 
-export default function BillsPage() {
-  const [userId, setUserId] = useState(() => {
-    const id = localStorage.getItem("userId");
-    return id && id !== "null" && id !== "undefined" ? id : null;
-  });
+export default function BillsPage({
+  currentUser = null,
+  isGuestPreview = false,
+  onGuestAction,
+  onRequireAuth
+}) {
+  const isGuest = Boolean(isGuestPreview || !currentUser);
+  const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
+
+  const [userId, setUserId] = useState(() => (isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)));
   const [selectedCategory, setSelectedCategory] = useState("airtime");
   const [activeCategoryObj, setActiveCategoryObj] = useState(billCategories[0]);
   const [selectedProvider, setSelectedProvider] = useState(billCategories[0].providers[0]);
@@ -262,8 +280,22 @@ export default function BillsPage() {
 
   const verifySeqRef = useRef(0);
 
+  const triggerAuthPrompt = useCallback(
+    (actionLabel = "bill payments") => {
+      if (typeof onGuestAction === "function") {
+        onGuestAction(actionLabel);
+        return;
+      }
+      if (typeof onRequireAuth === "function") {
+        onRequireAuth();
+      }
+    },
+    [onGuestAction, onRequireAuth]
+  );
+
   const fetchWalletAndTransactions = useCallback(async (targetUserId, signal) => {
-    const activeId = targetUserId || userId;
+    if (isGuest) return;
+    const activeId = targetUserId || resolvedUserId || userId;
     if (!activeId) return;
 
     setIsSyncingLedger(true);
@@ -298,11 +330,20 @@ export default function BillsPage() {
     } finally {
       setIsSyncingLedger(false);
     }
-  }, [userId]);
+  }, [userId, resolvedUserId, isGuest]);
 
   useEffect(() => {
-    const activeUserId = localStorage.getItem("userId");
-    if (!activeUserId || activeUserId === "null" || activeUserId === "undefined") {
+    if (isGuest) {
+      setUserId(null);
+      setWalletBalance(0);
+      setRecentBills([]);
+      setPaymentSuccess(false);
+      setLastSettledTx(null);
+      return;
+    }
+
+    const activeUserId = resolvedUserId;
+    if (!activeUserId) {
       setUserId(null);
       return;
     }
@@ -311,7 +352,7 @@ export default function BillsPage() {
     const controller = new AbortController();
     fetchWalletAndTransactions(activeUserId, controller.signal);
     return () => controller.abort();
-  }, [fetchWalletAndTransactions]);
+  }, [isGuest, resolvedUserId, fetchWalletAndTransactions]);
 
   useEffect(() => {
     if (!activeCategoryObj.requiresCustomerRef) {
@@ -394,8 +435,8 @@ export default function BillsPage() {
   };
 
   const handlePayment = async () => {
-    if (!userId || userId === "null" || userId === "undefined") {
-      setErrorMessage("Active session required. Please log in.");
+    if (isGuest || !userId || userId === "null" || userId === "undefined") {
+      triggerAuthPrompt(`Pay ${selectedProvider.name}`);
       return;
     }
     const numericAmt = Number(amount);
@@ -485,6 +526,10 @@ export default function BillsPage() {
   };
 
   const handleDownloadBillInvoice = (tx, txKey) => {
+    if (isGuest) {
+      triggerAuthPrompt("Download Bill Invoice");
+      return;
+    }
     if (!tx) return;
     const meta = parseTxMetadata(tx.metadata);
     const title = formatBillTitle(tx);
@@ -727,6 +772,14 @@ export default function BillsPage() {
     }, 2500);
   };
 
+  const handleSyncClick = () => {
+    if (isGuest) {
+      triggerAuthPrompt("Sync Bill History");
+      return;
+    }
+    fetchWalletAndTransactions(userId);
+  };
+
   const closeModal = () => {
     setPaymentSuccess(false);
     setLastSettledTx(null);
@@ -736,22 +789,10 @@ export default function BillsPage() {
     setErrorMessage("");
   };
 
-  if (!userId) {
-    return (
-      <div className="bills-session-lock animate-fade-in">
-        <Lock size={30} style={{ color: "#d97706", marginBottom: "10px" }} />
-        <h2>Session Required</h2>
-        <p>Please log in to your account to access bills and utility payments.</p>
-        <button type="button" onClick={() => { window.location.href = "/login"; }}>
-          Go to Login
-        </button>
-      </div>
-    );
-  }
-
+  const displayedBalance = isGuest ? 0 : Number(walletBalance || 0);
   const numericAmount = Number(amount || 0);
   const settledAmount = lastSettledTx ? Number(lastSettledTx.amount || numericAmount) : numericAmount;
-  const filteredBillHistory = recentBills.filter(isBillsPageTransaction);
+  const filteredBillHistory = isGuest ? [] : recentBills.filter(isBillsPageTransaction);
   const isFormInvalid =
     (activeCategoryObj.requiresCustomerRef && !customerRef.trim()) ||
     Boolean(verificationError) ||
@@ -764,11 +805,11 @@ export default function BillsPage() {
       <section className="bills-banner">
         <div className="bills-banner-glow" />
         <div className="bills-banner-text">
-          <h2>Bills &amp; Utilities</h2>
+          <h2>Bills &amp; Utilities{isGuest ? " · Preview" : ""}</h2>
         </div>
         <div className="banner-wallet-preview">
-          <small>Wallet Balance</small>
-          <h3>₦{Number(walletBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
+          <small>{isGuest ? "Preview Balance" : "Wallet Balance"}</small>
+          <h3>₦{displayedBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
         </div>
       </section>
 
@@ -958,7 +999,7 @@ export default function BillsPage() {
             <button
               type="button"
               className="sync-ledger-btn"
-              onClick={() => fetchWalletAndTransactions(userId)}
+              onClick={handleSyncClick}
               disabled={isSyncingLedger}
               title="Sync wallet and bill history"
             >
@@ -1038,7 +1079,7 @@ export default function BillsPage() {
                   })
                 ) : (
                   <div className="empty-bills-state">
-                    No recent utility transactions.
+                    {isGuest ? "Sign in to view your utility payment history." : "No recent utility transactions."}
                   </div>
                 )}
               </div>
@@ -1047,7 +1088,7 @@ export default function BillsPage() {
         </div>
       </div>
 
-      {paymentSuccess && (
+      {!isGuest && paymentSuccess && (
         <div className="modal-overlay animate-fade-in" onClick={closeModal}>
           <div className="modal luxury-modal animate-scale-up" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
@@ -1110,11 +1151,6 @@ export default function BillsPage() {
         .animate-scale-up { animation: scaleUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .animate-pop { animation: popIn 0.18s ease-out forwards; }
         .spinning-loader { animation: spin 1s linear infinite; color: #5d3513; }
-
-        .bills-session-lock { padding: 48px 20px; text-align: center; background: #fdfbf7; border-radius: 20px; border: 1px solid #eae5de; }
-        .bills-session-lock h2 { font-size: 18px; font-weight: 900; color: #111827; margin: 0 0 6px; }
-        .bills-session-lock p { font-size: 12px; color: #6b7280; max-width: 360px; margin: 0 auto 18px; }
-        .bills-session-lock button { background: #0f172a; color: #fff; border: 0; padding: 11px 22px; border-radius: 11px; font-size: 12px; font-weight: 700; cursor: pointer; }
 
         .bills-page-container { display: flex; flex-direction: column; gap: 20px; width: 100%; box-sizing: border-box; }
 

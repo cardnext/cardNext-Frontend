@@ -119,6 +119,17 @@ function readWalletCache() {
   }
 }
 
+function readStoredUserId(propUserId, currentUser) {
+  if (propUserId) return propUserId;
+  if (currentUser?.id) return currentUser.id;
+  try {
+    const u = JSON.parse(localStorage.getItem("cardnext_user") || "null");
+    if (u?.id) return u.id;
+  } catch {}
+  const id = localStorage.getItem("userId");
+  return id && id !== "null" && id !== "undefined" ? id : null;
+}
+
 async function readJsonIfOk(response) {
   if (!response || !response.ok) return null;
   try {
@@ -1084,6 +1095,10 @@ export function AdvancedCalculator({
 export default function ToolsPage({
   setActivePage,
   userId,
+  currentUser = null,
+  isGuestPreview = false,
+  onGuestAction,
+  onRequireAuth,
   globalCurrency: propCurrency,
   cryptoBalance: propCryptoBalance,
   balanceVisible: propBalanceVisible = true,
@@ -1091,22 +1106,14 @@ export default function ToolsPage({
   cryptoRates: propCryptoRates,
   giftCardRates: propGiftCardRates
 }) {
-  const initialCache = readWalletCache();
-
-  const resolvedUserId =
-    userId ||
-    (() => {
-      try {
-        const u = JSON.parse(localStorage.getItem("cardnext_user") || "null");
-        return u?.id || 1;
-      } catch {
-        return 1;
-      }
-    })();
+  const isGuest = Boolean(isGuestPreview || !currentUser);
+  const initialCache = isGuest ? null : readWalletCache();
+  const resolvedUserId = isGuest ? null : readStoredUserId(userId, currentUser);
 
   const activeCurrency = propCurrency || TOOL_CURRENCIES[0];
 
   const [cryptoBalance, setCryptoBalance] = useState(() => {
+    if (isGuest) return 0;
     if (propCryptoBalance !== undefined) return Number(propCryptoBalance) || 0;
     const cached =
       initialCache?.balanceData?.cryptoBalance ??
@@ -1116,7 +1123,9 @@ export default function ToolsPage({
   });
 
   const [activeEsims, setActiveEsims] = useState(() =>
-    Array.isArray(propActiveEsims)
+    isGuest
+      ? []
+      : Array.isArray(propActiveEsims)
       ? propActiveEsims
       : Array.isArray(initialCache?.activeEsims)
       ? initialCache.activeEsims
@@ -1135,14 +1144,23 @@ export default function ToolsPage({
   );
 
   useEffect(() => {
+    if (isGuest) {
+      setCryptoBalance(0);
+      setActiveEsims([]);
+      return;
+    }
     if (propCryptoBalance !== undefined) {
       setCryptoBalance(Number(propCryptoBalance) || 0);
     }
-  }, [propCryptoBalance]);
+  }, [isGuest, propCryptoBalance]);
 
   useEffect(() => {
+    if (isGuest) {
+      setActiveEsims([]);
+      return;
+    }
     if (Array.isArray(propActiveEsims)) setActiveEsims(propActiveEsims);
-  }, [propActiveEsims]);
+  }, [isGuest, propActiveEsims]);
 
   useEffect(() => {
     if (Array.isArray(propCryptoRates) && propCryptoRates.length > 0) {
@@ -1158,6 +1176,7 @@ export default function ToolsPage({
   }, [propGiftCardRates]);
 
   const fetchActiveEsims = useCallback(async (targetUserId, signal = undefined) => {
+    if (isGuest) return;
     const numericId = Number(targetUserId);
     if (!Number.isInteger(numericId) || numericId <= 0) return;
 
@@ -1187,7 +1206,7 @@ export default function ToolsPage({
     } finally {
       if (!signal?.aborted) setIsLoadingEsims(false);
     }
-  }, []);
+  }, [isGuest]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1259,6 +1278,7 @@ export default function ToolsPage({
     };
 
     const syncCryptoVault = async () => {
+      if (isGuest) return;
       const numericId = Number(resolvedUserId);
       if (!Number.isInteger(numericId) || numericId <= 0) return;
       try {
@@ -1275,13 +1295,18 @@ export default function ToolsPage({
     };
 
     loadMarket();
-    syncCryptoVault();
-    fetchActiveEsims(resolvedUserId, signal);
+
+    if (!isGuest && resolvedUserId) {
+      syncCryptoVault();
+      fetchActiveEsims(resolvedUserId, signal);
+    }
 
     return () => controller.abort();
-  }, [resolvedUserId, fetchActiveEsims]);
+  }, [isGuest, resolvedUserId, fetchActiveEsims]);
 
   useEffect(() => {
+    if (isGuest) return;
+
     const onWalletUpdated = (event) => {
       const detail = event?.detail || readWalletCache();
       if (!detail) return;
@@ -1296,12 +1321,18 @@ export default function ToolsPage({
       if (Array.isArray(detail?.activeEsims)) {
         setActiveEsims(detail.activeEsims);
       }
-      fetchActiveEsims(resolvedUserId);
+      if (resolvedUserId) {
+        fetchActiveEsims(resolvedUserId);
+      }
     };
 
     window.addEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
     return () => window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
-  }, [fetchActiveEsims, resolvedUserId]);
+  }, [isGuest, fetchActiveEsims, resolvedUserId]);
+
+  const displayedCryptoBalance = isGuest ? 0 : cryptoBalance;
+  const displayedEsims = isGuest ? [] : activeEsims;
+  const displayedLoadingEsims = isGuest ? false : isLoadingEsims;
 
   return (
     <div className="tools-page-wrap pane-fade-in">
@@ -1312,7 +1343,7 @@ export default function ToolsPage({
           </span>
           <div className="tools-header-copy">
             <span className="section-kicker compact-kicker">CARDNEXT UTILITIES</span>
-            <h2 className="tools-page-title">Tools & Live Feeds</h2>
+            <h2 className="tools-page-title">Tools &amp; Live Feeds</h2>
           </div>
         </div>
 
@@ -1340,12 +1371,12 @@ export default function ToolsPage({
             giftCardRates={giftCardRates}
             loadingMarket={loadingMarket}
             globalCurrency={activeCurrency}
-            cryptoBalance={cryptoBalance}
-            balanceVisible={propBalanceVisible}
+            cryptoBalance={displayedCryptoBalance}
+            balanceVisible={isGuest ? true : propBalanceVisible}
           />
           <ActiveEsimWidget
-            activeEsims={activeEsims}
-            isLoadingEsims={isLoadingEsims}
+            activeEsims={displayedEsims}
+            isLoadingEsims={displayedLoadingEsims}
             setActivePage={setActivePage}
           />
         </div>
