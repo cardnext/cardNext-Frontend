@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Settings,
   CircleHelp,
@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
+  LogIn,
   ShieldCheck,
   LayoutDashboard,
   WalletCards,
@@ -19,6 +20,11 @@ import {
 } from "lucide-react";
 import cardNextLogo from "./assets/cardnext.png";
 
+const USER_STORAGE_KEY = "cardnext_user";
+const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
+const TOKEN_STORAGE_KEY = "cardnext_token";
+const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
+
 const navigation = [
   { label: "Dashboard", icon: LayoutDashboard },
   { label: "Wallet & Cards", icon: WalletCards },
@@ -30,6 +36,105 @@ const navigation = [
   { label: "Travel & Flights", icon: Plane },
 ];
 
+function readSessionState(propUser = null) {
+  let hasSessionFlag = false;
+  let hasToken = false;
+  let storedUser = null;
+
+  try {
+    hasSessionFlag =
+      localStorage.getItem(SESSION_ACTIVE_STORAGE_KEY) === "true" ||
+      sessionStorage.getItem(SESSION_ACTIVE_STORAGE_KEY) === "true";
+  } catch {
+    hasSessionFlag = false;
+  }
+
+  try {
+    const t1 = localStorage.getItem(SESSION_TOKEN_STORAGE_KEY);
+    const t2 = localStorage.getItem(TOKEN_STORAGE_KEY);
+    hasToken = Boolean(
+      (t1 && t1 !== "null" && t1 !== "undefined") ||
+        (t2 && t2 !== "null" && t2 !== "undefined")
+    );
+  } catch {
+    hasToken = false;
+  }
+
+  try {
+    const rawUser = localStorage.getItem(USER_STORAGE_KEY);
+    if (rawUser && rawUser !== "null" && rawUser !== "undefined") {
+      const parsed = JSON.parse(rawUser);
+      if (parsed && typeof parsed === "object") {
+        storedUser = parsed.user && typeof parsed.user === "object" ? parsed.user : parsed;
+      }
+    }
+  } catch {
+    storedUser = null;
+  }
+
+  const candidate =
+    propUser && typeof propUser === "object"
+      ? (propUser.user && typeof propUser.user === "object" ? propUser.user : propUser)
+      : storedUser;
+
+  const hasValidIdentity = Boolean(
+    candidate &&
+      typeof candidate === "object" &&
+      (candidate.id || candidate.email || candidate.name || candidate.fullName)
+  );
+
+  const isSignedIn = Boolean(hasValidIdentity && (hasSessionFlag || hasToken || propUser));
+
+  if (!isSignedIn) {
+    return {
+      isSignedIn: false,
+      fullName: "Guest Preview",
+      email: "",
+      initials: "GP",
+      tierLabel: "Preview Mode",
+    };
+  }
+
+  let email = candidate.email || "";
+  try {
+    if (!email) {
+      email = localStorage.getItem("cardnext_user_email") || "";
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  let resolvedName = candidate.name || candidate.fullName || "";
+  try {
+    if (!resolvedName) {
+      resolvedName = localStorage.getItem("cardnext_user_name") || "";
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  if (!resolvedName) {
+    resolvedName = email ? email.split("@")[0] : "Member";
+  }
+
+  const initials =
+    resolvedName
+      .split(" ")
+      .filter(Boolean)
+      .map((n) => n[0])
+      .join("")
+      .substring(0, 2)
+      .toUpperCase() || "CN";
+
+  return {
+    isSignedIn: true,
+    fullName: resolvedName,
+    email,
+    initials,
+    tierLabel: "Premium Tier 3",
+  };
+}
+
 export default function Sidebar({
   activePage,
   setActivePage,
@@ -39,23 +144,34 @@ export default function Sidebar({
   collapsed,
   setCollapsed,
   onSignOut,
+  currentUser = null,
+  onRequireAuth,
 }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [sessionInfo, setSessionInfo] = useState(() => readSessionState(currentUser));
   const popoverRef = useRef(null);
 
-  const userEmail =
-    localStorage.getItem("cardnext_user_email") || "john.doe@cardnext.io";
-  const fullName =
-    localStorage.getItem("cardnext_user_name") || "CardNext User";
+  const refreshSession = useCallback(() => {
+    setSessionInfo(readSessionState(currentUser));
+  }, [currentUser]);
 
-  const initials =
-    fullName
-      .split(" ")
-      .filter(Boolean)
-      .map((n) => n[0])
-      .join("")
-      .substring(0, 2)
-      .toUpperCase() || "CN";
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession, activePage]);
+
+  useEffect(() => {
+    const handleStorageChange = () => {
+      refreshSession();
+    };
+    window.addEventListener("storage", handleStorageChange);
+    window.addEventListener("cardnext:signin", handleStorageChange);
+    window.addEventListener("cardnext:sign-out", handleStorageChange);
+    return () => {
+      window.removeEventListener("storage", handleStorageChange);
+      window.removeEventListener("cardnext:signin", handleStorageChange);
+      window.removeEventListener("cardnext:sign-out", handleStorageChange);
+    };
+  }, [refreshSession]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -106,6 +222,25 @@ export default function Sidebar({
           detail: { from: activePage, target: "Dashboard" },
         })
       );
+    }
+  };
+
+  const handleAuthAction = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setProfileMenuOpen(false);
+    if (typeof closeMobile === "function") {
+      closeMobile();
+    }
+    if (typeof onRequireAuth === "function") {
+      onRequireAuth();
+      return;
+    }
+    if (typeof setActivePage === "function") {
+      setActivePage("Auth");
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("cardnext:navigate-auth"));
     }
   };
 
@@ -237,20 +372,36 @@ export default function Sidebar({
             {profileMenuOpen && (
               <div className="profile-popover">
                 <div className="popover-user-info">
-                  <strong>{fullName}</strong>
-                  <span>{userEmail}</span>
-                  <span className="popover-badge">
-                    <ShieldCheck size={12} /> Premium Tier 3
-                  </span>
+                  <strong>{sessionInfo.fullName}</strong>
+                  {sessionInfo.isSignedIn ? (
+                    <>
+                      {sessionInfo.email && <span>{sessionInfo.email}</span>}
+                      <span className="popover-badge">
+                        <ShieldCheck size={12} /> {sessionInfo.tierLabel}
+                      </span>
+                    </>
+                  ) : (
+                    <span>Sign in to access your account</span>
+                  )}
                 </div>
                 <div className="popover-divider" />
-                <button
-                  type="button"
-                  className="popover-action-btn logout"
-                  onClick={handleSignOut}
-                >
-                  <LogOut size={15} /> Sign Out
-                </button>
+                {sessionInfo.isSignedIn ? (
+                  <button
+                    type="button"
+                    className="popover-action-btn logout"
+                    onClick={handleSignOut}
+                  >
+                    <LogOut size={15} /> Sign Out
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="popover-action-btn signin"
+                    onClick={handleAuthAction}
+                  >
+                    <LogIn size={15} /> Sign In / Sign Up
+                  </button>
+                )}
               </div>
             )}
 
@@ -267,16 +418,18 @@ export default function Sidebar({
                   setProfileMenuOpen((prev) => !prev);
                 }
               }}
-              title="Account Menu"
+              title={sessionInfo.isSignedIn ? "Account Menu" : "Guest Preview"}
               role="button"
               tabIndex={0}
             >
-              <div className="profile-image">{initials}</div>
+              <div className="profile-image">{sessionInfo.initials}</div>
               {!collapsed && (
                 <>
                   <div className="profile-details">
-                    <strong>{fullName}</strong>
-                    <span className="premium-label">Premium Member</span>
+                    <strong>{sessionInfo.fullName}</strong>
+                    <span className="premium-label">
+                      {sessionInfo.isSignedIn ? "Premium Member" : "Guest Preview"}
+                    </span>
                   </div>
                   <MoreHorizontal size={17} className="profile-more" />
                 </>
@@ -601,20 +754,30 @@ export default function Sidebar({
           gap: 8px;
           width: 100%;
           padding: 10px 12px;
-          background: #fff4f3;
-          color: #c53030;
           font-size: 12px;
           font-weight: 700;
           border-radius: 8px;
           cursor: pointer;
           transition: background 0.15s;
           text-align: left;
-          border: 1px solid #f7d6d3;
           outline: none;
           pointer-events: auto !important;
         }
-        .popover-action-btn:hover {
+        .popover-action-btn.logout {
+          background: #fff4f3;
+          color: #c53030;
+          border: 1px solid #f7d6d3;
+        }
+        .popover-action-btn.logout:hover {
           background: #ffe5e2;
+        }
+        .popover-action-btn.signin {
+          background: #713b17;
+          color: #ffffff;
+          border: 1px solid #5c2f12;
+        }
+        .popover-action-btn.signin:hover {
+          background: #542a12;
         }
 
         .mobile-close {
