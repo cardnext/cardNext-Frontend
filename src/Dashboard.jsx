@@ -281,19 +281,20 @@ function resolveInitialPage() {
     return "Auth";
   }
 
+  const locPage = pageFromLocation();
+  if (locPage && VALID_PAGES.has(locPage)) {
+    persistPage(locPage);
+    return locPage;
+  }
+
   const savedPage = readPersistedPage();
   if (savedPage && VALID_PAGES.has(savedPage) && savedPage !== "Auth") {
     return savedPage;
   }
 
-  const locPage = pageFromLocation();
-  if (locPage && VALID_PAGES.has(locPage) && locPage !== "Auth") {
-    persistPage(locPage);
-    return locPage;
-  }
-
-  persistPage("CardGod");
-  return "CardGod";
+  const defaultLanding = hasRegisteredSession() ? "Dashboard" : "CardGod";
+  persistPage(defaultLanding);
+  return defaultLanding;
 }
 
 class DashboardErrorBoundary extends React.Component {
@@ -314,8 +315,10 @@ class DashboardErrorBoundary extends React.Component {
   }
 
   handleReset = () => {
+    const locPage = pageFromLocation();
     const persisted = readPersistedPage();
     const fallbackPage =
+      (locPage && VALID_PAGES.has(locPage) ? locPage : null) ||
       (persisted && persisted !== "Auth" ? persisted : null) ||
       (hasRegisteredSession() ? "Dashboard" : "CardGod");
     try {
@@ -1651,14 +1654,14 @@ export default function Dashboard() {
 
     const handlePopState = (event) => {
       isPopstateRef.current = true;
+      const locPage = pageFromLocation();
       const rawStatePage = event?.state?.page;
       const persisted = readPersistedPage();
       const nextPage =
-        rawStatePage && VALID_PAGES.has(rawStatePage)
-          ? rawStatePage
-          : ((pageFromLocation() && pageFromLocation() !== "Auth" ? pageFromLocation() : null) ||
-             (persisted && persisted !== "Auth" ? persisted : null) ||
-             activePageRef.current);
+        (locPage && VALID_PAGES.has(locPage) ? locPage : null) ||
+        (rawStatePage && VALID_PAGES.has(rawStatePage) ? rawStatePage : null) ||
+        (persisted && persisted !== "Auth" ? persisted : null) ||
+        activePageRef.current;
 
       persistPage(nextPage);
       try {
