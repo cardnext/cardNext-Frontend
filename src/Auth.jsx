@@ -2361,7 +2361,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           outline: 0;
           background: transparent;
           font-family: inherit;
-          font-size: 14px;
+          font-size: 16px;
           font-weight: 500;
           color: #18120e;
         }
@@ -2498,7 +2498,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           outline: 0;
           background: transparent;
           font-family: inherit;
-          font-size: 14px;
+          font-size: 16px;
           font-weight: 500;
           color: #18120e;
         }
