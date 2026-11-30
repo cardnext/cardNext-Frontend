@@ -67,6 +67,7 @@ const FEATURE_BLOCKS = [
   },
   {
     id: "bills",
+    anchorId: "bills-and-esim",
     kicker: "BILLS & UTILITIES",
     title: "Pay Bills & Metered Utilities Fast",
     description:
@@ -2161,9 +2162,9 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
               </button>
 
               <a
-                href="#features"
+                href="#bills-and-esim"
                 className="cg-btn-ghost cg-hero-cta-lg"
-                onClick={(e) => handleNavClick(e, "features")}
+                onClick={(e) => handleNavClick(e, "bills-and-esim")}
               >
                 <span>Explore Features</span>
               </a>
@@ -2205,7 +2206,11 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
             <div className="cg-features-list">
               {FEATURE_BLOCKS.map((block, index) => (
-                <DropPane key={block.id} delayMs={(index % 2) * 80}>
+                <DropPane
+                  key={block.id}
+                  id={block.anchorId}
+                  delayMs={(index % 2) * 80}
+                >
                   <article
                     className={`cg-feature-row ${block.reverse ? "is-reverse" : ""}`}
                   >
