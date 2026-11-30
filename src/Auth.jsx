@@ -459,6 +459,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
   const [codeSecondsLeft, setCodeSecondsLeft] = useState(SIGNUP_CODE_TTL_SECONDS);
   const [verifiedResetCode, setVerifiedResetCode] = useState("");
   const [liveTime, setLiveTime] = useState(() => formatLocalClock(new Date()));
+  const [motionReady, setMotionReady] = useState(false);
 
   const [selectedCountryIso, setSelectedCountryIso] = useState("NG");
   const [countryMenuOpen, setCountryMenuOpen] = useState(false);
@@ -491,6 +492,14 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
   const [errors, setErrors] = useState({});
   const [successMessage, setSuccessMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Enable interactive motion only after first paint so initial appearance is immediate
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => {
+      setMotionReady(true);
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, []);
 
   const selectedCountry = useMemo(
     () =>
@@ -597,6 +606,8 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
   }, [viewState, codeSecondsLeft]);
 
   useEffect(() => {
+    if (!motionReady) return;
+
     const prefersReduced =
       typeof window !== "undefined" &&
       window.matchMedia &&
@@ -691,7 +702,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, []);
+  }, [motionReady]);
 
   const enterOtpView = useCallback((targetView) => {
     lastAutoSubmittedOtpRef.current = "";
@@ -1385,7 +1396,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
     viewState !== "form" || isSignUp || typeof onBackToCardGod === "function";
 
   return (
-    <div className="cn-auth-shell">
+    <div className="cn-auth-shell" data-hydrated={motionReady ? "true" : "false"}>
       <div
         ref={phoneCardRef}
         className="cn-phone-card"
@@ -2015,8 +2026,6 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
       </div>
 
       <style>{`
-        @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
-
         .cn-auth-shell,
         .cn-auth-shell * {
           box-sizing: border-box;
@@ -2167,12 +2176,12 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           padding-top: 24px;
         }
 
-        .cn-view-fade {
-          animation: cnFadeIn 0.22s ease-out;
+        .cn-auth-shell[data-hydrated="true"] .cn-view-fade {
+          animation: cnFadeIn 0.18s ease-out;
         }
 
         @keyframes cnFadeIn {
-          from { opacity: 0; transform: translateY(6px); }
+          from { opacity: 0.7; transform: translateY(3px); }
           to { opacity: 1; transform: translateY(0); }
         }
 
