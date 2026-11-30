@@ -12,6 +12,19 @@ const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
 const LAST_SIGNED_IN_STORAGE_KEY = "cardnext_last_signed_in_at";
 const ACTIVE_PAGE_STORAGE_KEY = "cardnext_active_page";
 
+const DASHBOARD_PATHS = new Set([
+  "/dashboard",
+  "/wallet",
+  "/cards",
+  "/bills",
+  "/crypto",
+  "/esim",
+  "/flights",
+  "/transactions",
+  "/settings",
+  "/profile"
+]);
+
 function readPersistedUser() {
   try {
     const savedUser = localStorage.getItem(USER_STORAGE_KEY);
@@ -28,19 +41,57 @@ function readPersistedUser() {
   }
 }
 
+function resolveInitialView(hasPersistedUser) {
+  let pathname = "/";
+  try {
+    if (typeof window !== "undefined" && window.location) {
+      pathname = (window.location.pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";
+    }
+  } catch {
+    pathname = "/";
+  }
+
+  if (pathname === "/auth" || pathname === "/login" || pathname === "/signup") {
+    return "Auth";
+  }
+
+  if (pathname === "/cardgod") {
+    return "CardGod";
+  }
+
+  if (DASHBOARD_PATHS.has(pathname)) {
+    return hasPersistedUser ? "Dashboard" : "Auth";
+  }
+
+  try {
+    const savedPage = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+    if (savedPage === "Auth") return "Auth";
+    if (savedPage === "Dashboard" && hasPersistedUser) return "Dashboard";
+    return "CardGod";
+  } catch {
+    return "CardGod";
+  }
+}
+
 function RootApp() {
   const [user, setUser] = useState(() => readPersistedUser());
 
-  const [publicView, setPublicView] = useState(() => {
-    try {
-      const savedPage = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
-      if (savedPage === "Auth") return "Auth";
-      if (savedPage === "Dashboard") return "Dashboard";
-      return "CardGod";
-    } catch {
-      return "CardGod";
-    }
-  });
+  const [publicView, setPublicView] = useState(() =>
+    resolveInitialView(Boolean(readPersistedUser()))
+  );
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const currentUser = user || readPersistedUser();
+      if (currentUser && !user) {
+        setUser(currentUser);
+      }
+      setPublicView(resolveInitialView(Boolean(currentUser)));
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [user]);
 
   useEffect(() => {
     try {

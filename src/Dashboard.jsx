@@ -68,6 +68,34 @@ const PAGE_ICONS = NAV_ITEMS.reduce((acc, item) => {
   return acc;
 }, {});
 
+function toSlug(value = "") {
+  return String(value)
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function resolvePageFromSlug(slugValue = "") {
+  const clean = String(slugValue || "").trim().toLowerCase();
+  if (!clean) return null;
+  if (clean === CARDGOD_URL_SLUG.toLowerCase() || clean === "cardgod") {
+    return "CardGod";
+  }
+  if (clean === SIGNUP_URL_SLUG.toLowerCase() || clean === "sign-up" || clean === "auth") {
+    return "Auth";
+  }
+  if (clean === "dashboard") {
+    return "Dashboard";
+  }
+  for (const item of NAV_ITEMS) {
+    if (toSlug(item.key) === clean) {
+      return item.key;
+    }
+  }
+  return null;
+}
+
 function readStoredUser() {
   try {
     const raw = localStorage.getItem(USER_STORAGE_KEY);
@@ -171,35 +199,35 @@ function isSharedSignupLink() {
   return false;
 }
 
-function pageFromPathname() {
+function pageFromLocation() {
   if (typeof window === "undefined") return null;
   try {
+    const params = new URLSearchParams(window.location.search || "");
+    const rawParam = params.get("page") || params.get("view") || "";
+    if (rawParam) {
+      if (VALID_PAGES.has(rawParam)) return rawParam;
+      const byParamSlug = resolvePageFromSlug(rawParam);
+      if (byParamSlug) return byParamSlug;
+    }
+
     const segments = String(window.location.pathname || "")
       .split("/")
       .filter(Boolean);
     const lastRaw = segments[segments.length - 1] || "";
-    const lastLower = lastRaw.toLowerCase();
-
-    if (!lastRaw) return null;
-    if (lastLower === CARDGOD_URL_SLUG.toLowerCase() || lastLower === "cardgod") {
-      return "CardGod";
-    }
-    if (lastLower === SIGNUP_URL_SLUG.toLowerCase() || lastLower === "sign-up" || lastLower === "auth") {
-      return "Auth";
-    }
-    if (lastLower === "dashboard") {
-      return "Dashboard";
+    if (lastRaw) {
+      const fromPath = resolvePageFromSlug(lastRaw);
+      if (fromPath) return fromPath;
     }
 
-    for (const item of NAV_ITEMS) {
-      const slug = item.key
-        .toLowerCase()
-        .replace(/&/g, "and")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "");
-      if (slug === lastLower) {
-        return item.key;
-      }
+    const hashSegments = String(window.location.hash || "")
+      .replace(/^#\/?/, "")
+      .split("?")[0]
+      .split("/")
+      .filter(Boolean);
+    const lastHash = hashSegments[hashSegments.length - 1] || "";
+    if (lastHash) {
+      const fromHash = resolvePageFromSlug(lastHash);
+      if (fromHash) return fromHash;
     }
   } catch {}
   return null;
@@ -209,11 +237,7 @@ function getPageSlug(page) {
   if (page === "CardGod") return `/${CARDGOD_URL_SLUG}`;
   if (page === "Auth") return `/${SIGNUP_URL_SLUG}`;
   if (page === "Dashboard") return "/";
-  const slug = String(page || "Dashboard")
-    .toLowerCase()
-    .replace(/&/g, "and")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  const slug = toSlug(page || "Dashboard");
   return `/${slug || "dashboard"}`;
 }
 
@@ -243,11 +267,17 @@ function readPersistedPage() {
   return null;
 }
 
+function persistPage(page) {
+  if (!VALID_PAGES.has(page)) return;
+  try {
+    localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
+    sessionStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
+  } catch {}
+}
+
 function resolveInitialPage() {
   if (isSharedSignupLink()) {
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Auth");
-    } catch {}
+    persistPage("Auth");
     return "Auth";
   }
 
@@ -256,17 +286,13 @@ function resolveInitialPage() {
     return savedPage;
   }
 
-  const pathPage = pageFromPathname();
-  if (pathPage && VALID_PAGES.has(pathPage) && pathPage !== "Auth") {
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, pathPage);
-    } catch {}
-    return pathPage;
+  const locPage = pageFromLocation();
+  if (locPage && VALID_PAGES.has(locPage) && locPage !== "Auth") {
+    persistPage(locPage);
+    return locPage;
   }
 
-  try {
-    localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
-  } catch {}
+  persistPage("CardGod");
   return "CardGod";
 }
 
@@ -293,7 +319,7 @@ class DashboardErrorBoundary extends React.Component {
       (persisted && persisted !== "Auth" ? persisted : null) ||
       (hasRegisteredSession() ? "Dashboard" : "CardGod");
     try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, fallbackPage);
+      persistPage(fallbackPage);
       if (typeof window !== "undefined" && window.history) {
         window.history.replaceState(
           { ...(window.history.state || {}), page: fallbackPage },
@@ -443,6 +469,7 @@ function clearAllSessionAndCaches() {
     localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
     sessionStorage.removeItem(SESSION_ACTIVE_STORAGE_KEY);
     sessionStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
+    sessionStorage.removeItem(ACTIVE_PAGE_STORAGE_KEY);
     sessionStorage.removeItem(MARKET_SESSION_CACHE_KEY);
   } catch {}
 }
@@ -1412,10 +1439,7 @@ export default function Dashboard() {
     const previousPage = activePageRef.current;
     setActivePage(resolvedTarget);
     activePageRef.current = resolvedTarget;
-
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, resolvedTarget);
-    } catch {}
+    persistPage(resolvedTarget);
 
     if (typeof window === "undefined" || !window.history || fromPopstate) {
       return;
@@ -1503,9 +1527,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     const currentLockedPage = activePageRef.current;
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, currentLockedPage);
-    } catch {}
+    persistPage(currentLockedPage);
 
     if (typeof window !== "undefined" && window.history) {
       try {
@@ -1524,12 +1546,12 @@ export default function Dashboard() {
       const nextPage =
         rawStatePage && VALID_PAGES.has(rawStatePage)
           ? rawStatePage
-          : ((persisted && persisted !== "Auth" ? persisted : null) ||
-             (pageFromPathname() && pageFromPathname() !== "Auth" ? pageFromPathname() : null) ||
+          : ((pageFromLocation() && pageFromLocation() !== "Auth" ? pageFromLocation() : null) ||
+             (persisted && persisted !== "Auth" ? persisted : null) ||
              activePageRef.current);
 
+      persistPage(nextPage);
       try {
-        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, nextPage);
         if (typeof window !== "undefined" && window.history) {
           window.history.replaceState(
             { ...(event?.state || {}), page: nextPage },
@@ -1660,9 +1682,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (isPopstateRef.current) return;
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, activePage);
-    } catch {}
+    persistPage(activePage);
   }, [activePage]);
 
   useEffect(() => {
