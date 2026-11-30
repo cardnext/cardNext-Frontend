@@ -1909,8 +1909,6 @@ export default function Dashboard() {
     <DashboardErrorBoundary onResetPage={(page) => setActivePage(page)}>
       <>
         <style>{`
-          @import url("https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Inter:wght@400;500;600;700;800;900&display=swap");
-
           :root {
             font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             color: #202633; background: #f7f6f3; font-synthesis: none; text-rendering: optimizeLegibility;
@@ -1941,8 +1939,8 @@ export default function Dashboard() {
             }
           }
 
-          @keyframes paneFadeIn { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
-          .pane-fade-in { animation: paneFadeIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+          @keyframes paneFadeIn { from { transform: translateY(8px) scale(0.99); } to { transform: translateY(0) scale(1); } }
+          .pane-fade-in { animation: paneFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
           @keyframes spinSwap { 0% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(180deg) scale(1.1); } 100% { transform: rotate(360deg) scale(1); } }
           .swap-invert-btn { width: 32px; height: 32px; border-radius: 50%; background: #f3ece3; color: var(--brown); display: grid; place-items: center; border: 1px solid #e5dcd0; cursor: pointer; transition: background 0.2s, transform 0.2s; z-index: 2; }
@@ -2113,6 +2111,8 @@ export default function Dashboard() {
               padding: 8px 6px 18px 2px !important;
             }
             .desktop-only { display: none !important; }
+            .textured-balance-num, .naked-glow-arrow { animation: none !important; }
+            .modal-overlay { backdrop-filter: none !important; }
 
             .top-header { margin-bottom: 8px !important; padding-bottom: 7px !important; }
             .header-inner-wrap { gap: 4px !important; }
@@ -2120,6 +2120,7 @@ export default function Dashboard() {
             .sleek-page-icon { width: 19px !important; height: 19px !important; }
 
             .dashboard-grid { gap: 8px !important; }
+            .dashboard-balance-row, .dashboard-sub-grid { gap: 8px !important; }
             .left-column, .right-column { gap: 8px !important; }
 
             .luxury-vault-card { padding: 13px !important; border-radius: 13px !important; }
@@ -2241,12 +2242,12 @@ export default function Dashboard() {
           }
           .header-inner-wrap { display: flex; align-items: center; justify-content: space-between; gap: 20px; width: 100%; position: relative; z-index: 250; }
           .header-left-cluster { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+          .header-right-cluster { display: flex; align-items: center; gap: 10px; flex-shrink: 0; position: relative; z-index: 260; }
           @media (max-width: 768px) {
             .header-right-cluster { justify-content: flex-end; width: auto; }
           }
 
           .header-title-block { display: flex; align-items: center; min-width: 0; flex: 1; }
-          .header-right-cluster { display: flex; align-items: center; gap: 10px; flex-shrink: 0; position: relative; z-index: 260; }
 
           .header-wallet-badge { display: flex; align-items: center; gap: 6px; padding: 9px 14px; background: #fff; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; font-weight: 750; color: var(--brown); box-shadow: var(--shadow); white-space: nowrap; cursor: pointer; }
           .header-wallet-badge:hover { border-color: #c9b097; }
@@ -2550,10 +2551,9 @@ export default function Dashboard() {
           .tx-collapse {
             display: grid;
             grid-template-rows: 0fr;
-            opacity: 0;
+            opacity: 1;
             transition:
-              grid-template-rows 0.36s cubic-bezier(0.22, 1, 0.36, 1),
-              opacity 0.26s ease;
+              grid-template-rows 0.36s cubic-bezier(0.22, 1, 0.36, 1);
           }
           .tx-collapse.is-open {
             grid-template-rows: 1fr;
@@ -2568,10 +2568,9 @@ export default function Dashboard() {
 
           .transactions-list { display: flex; flex-direction: column; gap: 2px; }
           .tx-stagger-item {
-            opacity: 0;
-            transform: translateY(-6px);
+            opacity: 1;
+            transform: translateY(-4px);
             transition:
-              opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
               transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
               background 0.14s ease;
           }

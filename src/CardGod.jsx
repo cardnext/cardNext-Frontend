@@ -124,13 +124,13 @@ const SECURITY_PILLARS = [
 
 const INITIAL_BUBBLES = [
   { id: 1, left: 8, top: 18, size: 46, dur: 9.5, delay: 0, dx: 22, dy: -26, tint: "gold" },
-  { id: 2, left: 86, top: 15, size: 58, dur: 11.2, delay: -2.4, dx: -26, dy: 24, tint: "brown" },
-  { id: 3, left: 16, top: 44, size: 36, dur: 8.4, delay: -4.1, dx: 28, dy: 18, tint: "cream" },
-  { id: 4, left: 78, top: 42, size: 48, dur: 10.6, delay: -1.5, dx: -20, dy: -24, tint: "gold" },
-  { id: 5, left: 11, top: 72, size: 54, dur: 12.0, delay: -3.2, dx: 24, dy: -20, tint: "brown" },
-  { id: 6, left: 88, top: 68, size: 40, dur: 9.0, delay: -5.0, dx: -24, dy: -22, tint: "gold" },
-  { id: 7, left: 24, top: 88, size: 44, dur: 10.2, delay: -2.8, dx: 18, dy: -28, tint: "cream" },
-  { id: 8, left: 74, top: 86, size: 52, dur: 11.6, delay: -0.9, dx: -22, dy: -18, tint: "brown" },
+  { id: 2, left: 88, top: 15, size: 58, dur: 11.2, delay: -2.4, dx: -26, dy: 24, tint: "brown" },
+  { id: 3, left: 12, top: 44, size: 36, dur: 8.4, delay: -4.1, dx: 28, dy: 18, tint: "cream" },
+  { id: 4, left: 84, top: 42, size: 48, dur: 10.6, delay: -1.5, dx: -20, dy: -24, tint: "gold" },
+  { id: 5, left: 9, top: 72, size: 54, dur: 12.0, delay: -3.2, dx: 24, dy: -20, tint: "brown" },
+  { id: 6, left: 90, top: 68, size: 40, dur: 9.0, delay: -5.0, dx: -24, dy: -22, tint: "gold" },
+  { id: 7, left: 18, top: 88, size: 44, dur: 10.2, delay: -2.8, dx: 18, dy: -28, tint: "cream" },
+  { id: 8, left: 80, top: 86, size: 52, dur: 11.6, delay: -0.9, dx: -22, dy: -18, tint: "brown" },
 ];
 
 const POP_PARTICLES = [
@@ -160,12 +160,16 @@ function easeInOutCubic(t) {
 function useSmoothSectionScroll(headerRef) {
   const rafRef = useRef(null);
 
+  const cancelScroll = useCallback(() => {
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
   const scrollToSection = useCallback(
     (sectionId) => {
-      if (rafRef.current) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+      cancelScroll();
 
       const targetEl =
         sectionId === "top" ? document.body : document.getElementById(sectionId);
@@ -174,7 +178,7 @@ function useSmoothSectionScroll(headerRef) {
       const headerHeight = headerRef.current
         ? headerRef.current.getBoundingClientRect().height
         : 54;
-      const offset = sectionId === "top" ? 0 : headerHeight + 20;
+      const offset = sectionId === "top" ? 0 : headerHeight + 16;
 
       const startY = window.scrollY || window.pageYOffset || 0;
       const targetRectTop = targetEl.getBoundingClientRect().top + startY;
@@ -198,7 +202,7 @@ function useSmoothSectionScroll(headerRef) {
         return;
       }
 
-      const duration = Math.min(1150, Math.max(520, Math.abs(distance) * 0.42));
+      const duration = Math.min(1050, Math.max(460, Math.abs(distance) * 0.4));
       const startTime = performance.now();
 
       const step = (now) => {
@@ -217,21 +221,23 @@ function useSmoothSectionScroll(headerRef) {
 
       rafRef.current = window.requestAnimationFrame(step);
     },
-    [headerRef]
+    [headerRef, cancelScroll]
   );
 
   useEffect(() => {
+    window.addEventListener("touchstart", cancelScroll, { passive: true });
+    window.addEventListener("wheel", cancelScroll, { passive: true });
     return () => {
-      if (rafRef.current) {
-        window.cancelAnimationFrame(rafRef.current);
-      }
+      cancelScroll();
+      window.removeEventListener("touchstart", cancelScroll);
+      window.removeEventListener("wheel", cancelScroll);
     };
-  }, []);
+  }, [cancelScroll]);
 
   return scrollToSection;
 }
 
-function useDropInView(threshold = 0.14) {
+function useDropInView(threshold = 0.12) {
   const ref = useRef(null);
   const [droppedIn, setDroppedIn] = useState(false);
 
@@ -240,7 +246,7 @@ function useDropInView(threshold = 0.14) {
     if (!node) return;
 
     const rect = node.getBoundingClientRect();
-    if (rect.top < window.innerHeight * 0.92) {
+    if (rect.top < window.innerHeight * 0.94) {
       setDroppedIn(true);
       return;
     }
@@ -259,7 +265,7 @@ function useDropInView(threshold = 0.14) {
       },
       {
         threshold,
-        rootMargin: "0px 0px -40px 0px",
+        rootMargin: "0px 0px -30px 0px",
       }
     );
 
@@ -304,12 +310,15 @@ function PlayfulBubblesLayer() {
 
     const respawnTimer = window.setTimeout(() => {
       const tints = ["gold", "brown", "cream"];
-      const nextLeft = Math.floor(6 + Math.random() * 86);
-      const nextTop = Math.floor(12 + Math.random() * 78);
-      const nextSize = Math.floor(36 + Math.random() * 24);
+      const isLeftSide = Math.random() < 0.5;
+      const nextLeft = isLeftSide
+        ? Math.floor(6 + Math.random() * 14)
+        : Math.floor(80 + Math.random() * 14);
+      const nextTop = Math.floor(14 + Math.random() * 76);
+      const nextSize = Math.floor(34 + Math.random() * 22);
       const nextDur = Number((8.2 + Math.random() * 4.2).toFixed(1));
-      const nextDx = Math.round((Math.random() - 0.5) * 52);
-      const nextDy = Math.round((Math.random() - 0.5) * 48);
+      const nextDx = Math.round((Math.random() - 0.5) * 44);
+      const nextDy = Math.round((Math.random() - 0.5) * 42);
       const nextTint = tints[Math.floor(Math.random() * tints.length)];
 
       setBubbles((prev) => [
@@ -390,7 +399,7 @@ function PlayfulBubblesLayer() {
 }
 
 function DropPane({ id, className = "", delayMs = 0, children }) {
-  const [ref, droppedIn] = useDropInView(0.14);
+  const [ref, droppedIn] = useDropInView(0.12);
 
   return (
     <div
@@ -543,19 +552,13 @@ function FeatureArtwork({ kind, tone }) {
 }
 
 export default function CardGod({ setActivePage, onNavigateAuth }) {
-  const [mounted, setMounted] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuRef = useRef(null);
   const headerWrapRef = useRef(null);
   const scrollToSection = useSmoothSectionScroll(headerWrapRef);
 
   useEffect(() => {
-    const raf = window.requestAnimationFrame(() => setMounted(true));
-    return () => window.cancelAnimationFrame(raf);
-  }, []);
-
-  useEffect(() => {
-    const handleOutsideClick = (event) => {
+    const handleOutsidePointer = (event) => {
       if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target)) {
         setMobileMenuOpen(false);
       }
@@ -565,10 +568,10 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         setMobileMenuOpen(false);
       }
     };
-    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("pointerdown", handleOutsidePointer);
     document.addEventListener("keydown", handleEscape);
     return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("pointerdown", handleOutsidePointer);
       document.removeEventListener("keydown", handleEscape);
     };
   }, []);
@@ -593,12 +596,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
   return (
     <>
       <style>{`
-        @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap");
-
-        html {
-          scroll-behavior: smooth;
-        }
-
         .cg-god-root {
           --bg: #f7f6f3;
           --surface: #ffffff;
@@ -617,6 +614,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
           position: relative;
           min-height: 100vh;
+          min-height: 100dvh;
           width: 100%;
           background:
             radial-gradient(circle at 50% 0%, rgba(243, 199, 124, 0.26), transparent 42%),
@@ -624,9 +622,10 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
             var(--bg);
           color: var(--ink);
           font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-          padding: 0 0 0;
+          padding: 0;
           box-sizing: border-box;
           overflow-x: clip;
+          -webkit-text-size-adjust: 100%;
         }
 
         .cg-god-root * {
@@ -653,16 +652,22 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
         @media (max-width: 768px) {
           .cg-top-logo {
-            --logo-h: 78px;
-            --logo-max-w: 310px;
-            margin: -10px 0;
+            --logo-h: 68px;
+            --logo-max-w: min(240px, 64vw);
+            margin: -6px 0;
           }
         }
 
         /* FOOTER LOGO SIZE */
         .cg-footer-logo {
           --logo-h: 104px;
-          --logo-max-w: 410px;
+          --logo-max-w: min(360px, 72vw);
+        }
+
+        @media (max-width: 768px) {
+          .cg-footer-logo {
+            --logo-h: 76px;
+          }
         }
 
         /* Playful Floating & Popping Bubbles */
@@ -680,12 +685,20 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           border-radius: 50%;
           padding: 0;
           cursor: pointer;
+          touch-action: manipulation;
+          -webkit-tap-highlight-color: transparent;
           border: 1.5px solid rgba(255, 255, 255, 0.78);
           outline: none;
           transform: translate(-50%, -50%);
           animation: cgBubbleDrift var(--b-dur, 10s) ease-in-out var(--b-delay, 0s) infinite alternate;
           transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
           will-change: transform;
+        }
+
+        @media (max-width: 640px) {
+          .cg-bubble {
+            opacity: 0.78;
+          }
         }
 
         .cg-bubble:hover {
@@ -793,11 +806,9 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
         @keyframes cgHeroDropIn {
           0% {
-            opacity: 0;
-            transform: translateY(-24px) scale(0.985);
+            transform: translateY(-14px) scale(0.99);
           }
           100% {
-            opacity: 1;
             transform: translateY(0) scale(1);
           }
         }
@@ -852,17 +863,16 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         }
 
         .cg-hero-anim {
-          opacity: 0;
-          animation: cgHeroDropIn 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          opacity: 1;
+          animation: cgHeroDropIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
 
         .cg-drop-pane {
-          opacity: 0;
-          transform: translateY(-38px) scale(0.975);
+          opacity: 1;
+          transform: translateY(-14px) scale(0.992);
           transition:
-            opacity 0.72s cubic-bezier(0.16, 1, 0.3, 1) var(--drop-delay, 0ms),
-            transform 0.78s cubic-bezier(0.16, 1, 0.3, 1) var(--drop-delay, 0ms);
-          will-change: transform, opacity;
+            transform 0.55s cubic-bezier(0.16, 1, 0.3, 1) var(--drop-delay, 0ms);
+          will-change: transform;
         }
 
         .cg-drop-pane.is-dropped {
@@ -886,7 +896,8 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           right: 0;
           width: 100%;
           z-index: 60;
-          background: rgba(255, 255, 255, 0.92);
+          padding-top: env(safe-area-inset-top, 0px);
+          background: rgba(255, 255, 255, 0.94);
           backdrop-filter: blur(14px);
           -webkit-backdrop-filter: blur(14px);
           border-bottom: 1px solid rgba(232, 227, 217, 0.95);
@@ -898,18 +909,19 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           width: 100%;
           min-height: 52px;
           margin: 0 auto;
-          padding: 4px clamp(16px, 4vw, 36px);
+          padding: 4px clamp(14px, 4vw, 36px);
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 16px;
+          gap: 12px;
         }
 
         .cg-brand {
           display: inline-flex;
           align-items: center;
           text-decoration: none;
-          flex-shrink: 0;
+          min-width: 0;
+          flex-shrink: 1;
           transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
@@ -958,6 +970,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           font-size: 12px;
           font-weight: 800;
           cursor: pointer;
+          touch-action: manipulation;
           box-shadow: 0 8px 18px rgba(113, 59, 23, 0.2);
           transition:
             transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
@@ -997,6 +1010,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           color: var(--brown-dark);
           font-size: 12.5px;
           font-weight: 750;
+          touch-action: manipulation;
           transition: background 0.18s ease, border-color 0.18s ease;
         }
 
@@ -1009,11 +1023,12 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-mobile-nav {
           display: none;
           position: relative;
+          flex-shrink: 0;
         }
 
         .cg-hamburger {
-          width: 36px;
-          height: 36px;
+          width: 38px;
+          height: 38px;
           border-radius: 10px;
           background: var(--surface-warm);
           border: 1px solid var(--border);
@@ -1021,6 +1036,8 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           display: grid;
           place-items: center;
           cursor: pointer;
+          touch-action: manipulation;
+          -webkit-tap-highlight-color: transparent;
           transition: background 0.18s ease, border-color 0.18s ease;
         }
 
@@ -1035,7 +1052,8 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           position: absolute;
           top: calc(100% + 10px);
           right: 0;
-          width: 215px;
+          width: 220px;
+          max-width: calc(100vw - 24px);
           padding: 10px;
           border-radius: 16px;
           background: var(--surface);
@@ -1052,11 +1070,11 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding: 8px 10px;
+          padding: 10px 11px;
           border-radius: 9px;
           text-decoration: none;
           color: var(--brown-dark);
-          font-size: 12px;
+          font-size: 13px;
           font-weight: 650;
           transition: background 0.15s ease;
         }
@@ -1077,14 +1095,15 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           justify-content: center;
           gap: 7px;
           width: 100%;
-          height: 40px;
+          height: 42px;
           border-radius: 10px;
           border: 0;
           background: linear-gradient(145deg, var(--brown-mid), var(--brown));
           color: #ffffff;
-          font-size: 12.5px;
+          font-size: 13px;
           font-weight: 800;
           cursor: pointer;
+          touch-action: manipulation;
         }
 
         @media (max-width: 768px) {
@@ -1102,10 +1121,10 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           z-index: 30;
           max-width: 1080px;
           margin: 0 auto;
-          padding: clamp(32px, 5vw, 56px) clamp(14px, 4vw, 48px) 0;
+          padding: clamp(28px, 5vw, 56px) clamp(14px, 4vw, 48px) 0;
           display: flex;
           flex-direction: column;
-          gap: clamp(52px, 7.5vw, 88px);
+          gap: clamp(44px, 7.5vw, 88px);
         }
 
         /* Hero Section */
@@ -1117,10 +1136,10 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
         .cg-hero-h1 {
           margin: 4px 0 14px;
-          font-size: clamp(32px, 5.4vw, 54px);
+          font-size: clamp(28px, 5.4vw, 54px);
           font-weight: 900;
-          letter-spacing: -1.6px;
-          line-height: 1.08;
+          letter-spacing: -1.3px;
+          line-height: 1.1;
           color: var(--brown-dark);
         }
 
@@ -1142,20 +1161,30 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           display: flex;
           align-items: center;
           justify-content: center;
-          gap: 12px;
+          gap: 10px;
           flex-wrap: wrap;
         }
 
         .cg-hero-cta-lg {
           height: 46px;
-          padding: 0 26px;
+          padding: 0 24px;
           font-size: 13.5px;
           border-radius: 13px;
         }
 
+        @media (max-width: 420px) {
+          .cg-hero-actions {
+            flex-direction: column;
+            width: 100%;
+          }
+          .cg-hero-cta-lg {
+            width: 100%;
+          }
+        }
+
         /* Stats Strip */
         .cg-stats-bar {
-          margin: 34px auto 0;
+          margin: 30px auto 0;
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
           background: var(--surface);
@@ -1209,7 +1238,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-section-head {
           text-align: center;
           max-width: 560px;
-          margin: 0 auto 26px;
+          margin: 0 auto 24px;
         }
 
         .cg-section-head small {
@@ -1224,9 +1253,9 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
         .cg-section-head h2 {
           margin: 0 0 8px;
-          font-size: clamp(24px, 3.6vw, 34px);
+          font-size: clamp(22px, 3.6vw, 34px);
           font-weight: 900;
-          letter-spacing: -0.9px;
+          letter-spacing: -0.8px;
           color: var(--brown-dark);
         }
 
@@ -1244,6 +1273,12 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           padding: 12px;
         }
 
+        @media (max-width: 640px) {
+          .cg-cmd-stage {
+            padding: 0;
+          }
+        }
+
         .cg-cmd-window {
           background: var(--surface);
           border: 1px solid var(--border);
@@ -1256,16 +1291,24 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding: 11px 16px;
+          gap: 8px;
+          padding: 11px 14px;
           background: var(--surface-warm);
           border-bottom: 1px solid var(--border);
           font-size: 11px;
           color: var(--muted);
         }
 
+        .cg-cmd-url {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
         .cg-cmd-dots {
           display: inline-flex;
-          gap: 6px;
+          gap: 5px;
+          flex-shrink: 0;
         }
 
         .cg-cmd-dots i {
@@ -1282,6 +1325,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           gap: 5px;
           font-weight: 750;
           color: var(--brown);
+          flex-shrink: 0;
         }
 
         .cg-pulse-dot {
@@ -1317,9 +1361,14 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           .cg-cmd-sidebar {
             flex-direction: row;
             overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
             border-right: 0;
             border-bottom: 1px solid var(--border);
             padding: 10px 12px;
+          }
+          .cg-cmd-sidebar::-webkit-scrollbar {
+            display: none;
           }
         }
 
@@ -1379,6 +1428,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           color: var(--gold);
           font-size: 11px;
           font-weight: 800;
+          flex-shrink: 0;
         }
 
         .cg-cmd-mini-grid {
@@ -1456,18 +1506,18 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-features-list {
           display: flex;
           flex-direction: column;
-          gap: 24px;
+          gap: 20px;
         }
 
         .cg-feature-row {
           display: grid;
           grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
-          gap: clamp(24px, 4vw, 48px);
+          gap: clamp(20px, 4vw, 48px);
           align-items: center;
           background: var(--surface);
           border: 1px solid var(--border);
           border-radius: 24px;
-          padding: clamp(20px, 3.5vw, 36px);
+          padding: clamp(18px, 3.5vw, 36px);
           box-shadow: var(--shadow-sm);
         }
 
@@ -1487,14 +1537,14 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
         .cg-art-frame {
           position: relative;
-          min-height: 220px;
+          min-height: 210px;
           border-radius: 18px;
           border: 1px solid var(--border);
           background: var(--surface-warm);
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 20px;
+          padding: 18px;
           overflow: hidden;
         }
 
@@ -1519,6 +1569,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-token-cluster {
           position: relative;
           width: 210px;
+          max-width: 100%;
           height: 170px;
           display: grid;
           place-items: center;
@@ -1643,7 +1694,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         }
 
         .cg-bill-tile {
-          padding: 10px 8px;
+          padding: 10px 6px;
           border-radius: 11px;
           background: var(--surface);
           border: 1px solid var(--border);
@@ -1676,7 +1727,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
         .cg-gift-card {
           position: absolute;
-          width: 215px;
+          width: min(215px, 84%);
           border-radius: 15px;
           padding: 14px 16px;
           border: 1px solid var(--border);
@@ -1758,7 +1809,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
         .cg-check-list li {
           display: flex;
-          align-items: center;
+          align-items: flex-start;
           gap: 8px;
           font-size: 12px;
           font-weight: 650;
@@ -1768,6 +1819,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-check-icon {
           width: 18px;
           height: 18px;
+          margin-top: 1px;
           border-radius: 50%;
           background: var(--gold-wash);
           color: var(--brown);
@@ -1780,13 +1832,14 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           display: inline-flex;
           align-items: center;
           gap: 6px;
-          padding: 0;
+          padding: 4px 0;
           background: transparent;
           border: 0;
           color: var(--brown);
           font-size: 12.5px;
           font-weight: 800;
           cursor: pointer;
+          touch-action: manipulation;
         }
 
         .cg-inline-link:hover {
@@ -1811,7 +1864,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           background: var(--surface);
           border: 1px solid var(--border);
           border-radius: 20px;
-          padding: 22px;
+          padding: 20px;
           box-shadow: var(--shadow-sm);
         }
 
@@ -1847,7 +1900,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           background: linear-gradient(135deg, #1d1009 0%, var(--brown-dark) 52%, var(--brown) 100%);
           border: 1px solid rgba(243, 199, 124, 0.3);
           border-radius: 24px;
-          padding: clamp(24px, 4vw, 38px);
+          padding: clamp(22px, 4vw, 38px);
           color: #ffffff;
           text-align: center;
           box-shadow: var(--shadow-lg);
@@ -1855,7 +1908,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
 
         .cg-security-banner h2 {
           margin: 0 0 8px;
-          font-size: clamp(22px, 3.4vw, 30px);
+          font-size: clamp(21px, 3.4vw, 30px);
           font-weight: 900;
           letter-spacing: -0.7px;
         }
@@ -1902,12 +1955,12 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-dev-card {
           display: grid;
           grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-          gap: 28px;
+          gap: 24px;
           align-items: center;
           background: var(--surface);
           border: 1px solid var(--border);
           border-radius: 24px;
-          padding: clamp(22px, 4vw, 38px);
+          padding: clamp(20px, 4vw, 38px);
           box-shadow: var(--shadow-sm);
         }
 
@@ -1918,15 +1971,19 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         }
 
         .cg-code-window {
+          width: 100%;
+          max-width: 100%;
+          margin: 0;
           background: #170e08;
           border: 1px solid rgba(243, 199, 124, 0.25);
           border-radius: 16px;
-          padding: 16px;
+          padding: 14px;
           color: #f6ead6;
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           font-size: 11.5px;
           line-height: 1.65;
           overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
           box-shadow: 0 14px 32px rgba(23, 14, 8, 0.18);
         }
 
@@ -1938,11 +1995,11 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         .cg-footer {
           position: relative;
           z-index: 30;
-          margin-top: clamp(52px, 7.5vw, 84px);
+          margin-top: clamp(44px, 7.5vw, 84px);
           background: #1b0f09;
           color: #d8c7b4;
           border-top: 1px solid rgba(243, 199, 124, 0.2);
-          padding: 32px clamp(18px, 4vw, 48px) 26px;
+          padding: 28px clamp(16px, 4vw, 48px) calc(24px + env(safe-area-inset-bottom, 0px));
         }
 
         .cg-footer-inner {
@@ -1951,8 +2008,16 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 16px;
+          gap: 14px;
           flex-wrap: wrap;
+        }
+
+        @media (max-width: 520px) {
+          .cg-footer-inner {
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+          }
         }
 
         .cg-footer-brand {
@@ -1972,9 +2037,6 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         }
 
         @media (prefers-reduced-motion: reduce) {
-          html {
-            scroll-behavior: auto;
-          }
           .cg-bubble,
           .cg-burst-ring,
           .cg-burst-droplet,
@@ -2074,7 +2136,7 @@ export default function CardGod({ setActivePage, onNavigateAuth }) {
         <main className="cg-main">
           {/* Hero */}
           <section
-            className={`cg-hero ${mounted ? "cg-hero-anim" : ""}`}
+            className="cg-hero cg-hero-anim"
             aria-label="CardNext introduction"
           >
             <h1 className="cg-hero-h1">
