@@ -21,6 +21,9 @@ import {
 const SIGNUP_CODE_TTL_SECONDS = 300; // 5 minutes
 const USER_STORAGE_KEY = "cardnext_user";
 const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
+const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
+const LAST_SIGNED_IN_STORAGE_KEY = "cardnext_last_signed_in_at";
+const ACTIVE_PAGE_STORAGE_KEY = "cardnext_active_page";
 
 const COUNTRY_DIAL_CODES = [
   { code: "NG", name: "Nigeria", dial: "+234" },
@@ -372,8 +375,14 @@ const formatCountdown = (totalSeconds) => {
 
 function persistAuthenticatedSession(user, token) {
   if (!user) return;
+  const now = Date.now();
   try {
     localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    localStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
+    localStorage.setItem(LAST_SIGNED_IN_STORAGE_KEY, String(now));
+    localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Dashboard");
+    sessionStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
+    sessionStorage.setItem(LAST_SIGNED_IN_STORAGE_KEY, String(now));
     if (user.id !== undefined && user.id !== null) {
       localStorage.setItem("userId", String(user.id));
     }

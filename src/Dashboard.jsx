@@ -28,7 +28,13 @@ const ACTIVE_PAGE_STORAGE_KEY = "cardnext_active_page";
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const USER_STORAGE_KEY = "cardnext_user";
 const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
+const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
+const LAST_SIGNED_IN_STORAGE_KEY = "cardnext_last_signed_in_at";
+const RECENT_SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
+
+const CARDGOD_URL_SLUG = "cardNEXT";
+const SIGNUP_URL_SLUG = "signup";
 
 const FALLBACK_CURRENCIES = [
   { currency: "NGN", name: "Nigerian Naira", symbol: "₦", flagCode: "ng", rateToUSD: 1 / 1500 },
@@ -56,7 +62,6 @@ const NAV_ITEMS = [
 ];
 
 const VALID_PAGES = new Set([...NAV_ITEMS.map((item) => item.key), "Auth", "CardGod"]);
-const PUBLIC_PAGES = new Set(["CardGod", "Auth"]);
 
 const PAGE_ICONS = NAV_ITEMS.reduce((acc, item) => {
   acc[item.key] = item.icon;
@@ -76,7 +81,189 @@ function readStoredUser() {
   }
 }
 
+function readSessionToken() {
+  try {
+    const token = localStorage.getItem(SESSION_TOKEN_STORAGE_KEY);
+    if (!token || token === "null" || token === "undefined") return "";
+    return String(token);
+  } catch {
+    return "";
+  }
+}
+
+function markSessionRegistered(userObj = null, token = "") {
+  const now = Date.now();
+  try {
+    localStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
+    localStorage.setItem(LAST_SIGNED_IN_STORAGE_KEY, String(now));
+    sessionStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
+    sessionStorage.setItem(LAST_SIGNED_IN_STORAGE_KEY, String(now));
+    if (userObj && typeof userObj === "object") {
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(userObj));
+    }
+    if (token) {
+      localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, String(token));
+    }
+  } catch {}
+}
+
+function hasRegisteredSession() {
+  try {
+    const activeFlag =
+      localStorage.getItem(SESSION_ACTIVE_STORAGE_KEY) === "true" ||
+      sessionStorage.getItem(SESSION_ACTIVE_STORAGE_KEY) === "true";
+    const localTs = Number(localStorage.getItem(LAST_SIGNED_IN_STORAGE_KEY) || 0);
+    const sessionTs = Number(sessionStorage.getItem(LAST_SIGNED_IN_STORAGE_KEY) || 0);
+    const latestTs = Math.max(localTs, sessionTs);
+    const withinWindow = latestTs > 0 && Date.now() - latestTs <= RECENT_SESSION_WINDOW_MS;
+
+    if (activeFlag || withinWindow) {
+      return true;
+    }
+  } catch {}
+  return Boolean(readStoredUser() || readSessionToken());
+}
+
+function isSharedSignupLink() {
+  if (typeof window === "undefined") return false;
+  try {
+    const params = new URLSearchParams(window.location.search || "");
+    const queryFlag = (
+      params.get("signup") ||
+      params.get("auth") ||
+      params.get("page") ||
+      params.get("view") ||
+      ""
+    ).toLowerCase();
+
+    if (
+      queryFlag === "1" ||
+      queryFlag === "true" ||
+      queryFlag === "signup" ||
+      queryFlag === "sign-up" ||
+      queryFlag === "auth"
+    ) {
+      return true;
+    }
+
+    const hashClean = String(window.location.hash || "")
+      .replace(/^#\/?/, "")
+      .toLowerCase();
+    if (
+      hashClean === "signup" ||
+      hashClean === "sign-up" ||
+      hashClean === "auth" ||
+      hashClean.includes("signup=1") ||
+      hashClean.includes("page=auth")
+    ) {
+      return true;
+    }
+
+    const segments = String(window.location.pathname || "")
+      .split("/")
+      .filter(Boolean)
+      .map((s) => s.toLowerCase());
+    const lastSeg = segments[segments.length - 1] || "";
+    if (lastSeg === "signup" || lastSeg === "sign-up" || lastSeg === "auth") {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function pageFromPathname() {
+  if (typeof window === "undefined") return null;
+  try {
+    const segments = String(window.location.pathname || "")
+      .split("/")
+      .filter(Boolean);
+    const lastRaw = segments[segments.length - 1] || "";
+    const lastLower = lastRaw.toLowerCase();
+
+    if (!lastRaw) return null;
+    if (lastLower === CARDGOD_URL_SLUG.toLowerCase() || lastLower === "cardgod") {
+      return "CardGod";
+    }
+    if (lastLower === SIGNUP_URL_SLUG.toLowerCase() || lastLower === "sign-up" || lastLower === "auth") {
+      return "Auth";
+    }
+    if (lastLower === "dashboard") {
+      return "Dashboard";
+    }
+
+    for (const item of NAV_ITEMS) {
+      const slug = item.key
+        .toLowerCase()
+        .replace(/&/g, "and")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      if (slug === lastLower) {
+        return item.key;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function getPageSlug(page) {
+  if (page === "CardGod") return `/${CARDGOD_URL_SLUG}`;
+  if (page === "Auth") return `/${SIGNUP_URL_SLUG}`;
+  if (page === "Dashboard") return "/";
+  const slug = String(page || "Dashboard")
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `/${slug || "dashboard"}`;
+}
+
+function buildTargetUrl(page) {
+  if (typeof window === "undefined") return "/";
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("signup");
+    url.searchParams.delete("auth");
+    url.searchParams.delete("page");
+    url.searchParams.delete("view");
+    url.pathname = getPageSlug(page);
+    url.hash = "";
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return getPageSlug(page);
+  }
+}
+
+function readPersistedPage() {
+  try {
+    const saved = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+    if (saved && VALID_PAGES.has(saved)) {
+      return saved;
+    }
+  } catch {}
+  return null;
+}
+
 function resolveInitialPage() {
+  if (isSharedSignupLink()) {
+    try {
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Auth");
+    } catch {}
+    return "Auth";
+  }
+
+  const savedPage = readPersistedPage();
+  if (savedPage && VALID_PAGES.has(savedPage) && savedPage !== "Auth") {
+    return savedPage;
+  }
+
+  const pathPage = pageFromPathname();
+  if (pathPage && VALID_PAGES.has(pathPage) && pathPage !== "Auth") {
+    try {
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, pathPage);
+    } catch {}
+    return pathPage;
+  }
+
   try {
     localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
   } catch {}
@@ -101,14 +288,17 @@ class DashboardErrorBoundary extends React.Component {
   }
 
   handleReset = () => {
-    const fallbackPage = "CardGod";
+    const persisted = readPersistedPage();
+    const fallbackPage =
+      (persisted && persisted !== "Auth" ? persisted : null) ||
+      (hasRegisteredSession() ? "Dashboard" : "CardGod");
     try {
       localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, fallbackPage);
       if (typeof window !== "undefined" && window.history) {
         window.history.replaceState(
           { ...(window.history.state || {}), page: fallbackPage },
           "",
-          window.location.href
+          buildTargetUrl(fallbackPage)
         );
       }
     } catch {}
@@ -245,13 +435,14 @@ function readInitialWalletCache() {
 
 function clearAllSessionAndCaches() {
   try {
+    localStorage.removeItem(SESSION_ACTIVE_STORAGE_KEY);
     localStorage.removeItem(USER_STORAGE_KEY);
     localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
     localStorage.removeItem(WALLET_CACHE_KEY);
+    localStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
     localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
-  } catch {}
-
-  try {
+    sessionStorage.removeItem(SESSION_ACTIVE_STORAGE_KEY);
+    sessionStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
     sessionStorage.removeItem(MARKET_SESSION_CACHE_KEY);
   } catch {}
 }
@@ -1181,27 +1372,28 @@ export default function Dashboard() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [globalCurrency, setGlobalCurrency] = useState(ALL_CURRENCIES[0]);
 
-  const hasInitializedRef = useRef(false);
   const isPopstateRef = useRef(false);
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
   const activePageRef = useRef(activePage);
   activePageRef.current = activePage;
 
   const [walletBalance, setWalletBalance] = useState(() => {
-    if (!initialUser) return 0;
+    if (!initialUser && !hasRegisteredSession()) return 0;
     const cachedBal = initialCache?.balanceData?.walletBalance ?? initialCache?.walletBalance;
     return cachedBal !== undefined ? (parseFloat(cachedBal) || 0) : 0;
   });
   const [cryptoBalance, setCryptoBalance] = useState(() => {
-    if (!initialUser) return 0;
+    if (!initialUser && !hasRegisteredSession()) return 0;
     const cachedCrypto = initialCache?.balanceData?.cryptoBalance ?? initialCache?.balanceData?.crypto_balance ?? 0;
     return parseFloat(cachedCrypto) || 0;
   });
   const [transactions, setTransactions] = useState(() => {
-    if (!initialUser) return [];
+    if (!initialUser && !hasRegisteredSession()) return [];
     return Array.isArray(initialCache?.transactions) ? initialCache.transactions : [];
   });
   const [activeEsims, setActiveEsims] = useState(() => {
-    if (!initialUser) return [];
+    if (!initialUser && !hasRegisteredSession()) return [];
     return Array.isArray(initialCache?.activeEsims) ? initialCache.activeEsims : [];
   });
   const [cryptoRates, setCryptoRates] = useState([]);
@@ -1209,56 +1401,45 @@ export default function Dashboard() {
   const loggedInUserId = currentUser?.id ? Number(currentUser.id) : null;
   const userEmail = currentUser?.email || "";
 
-  const navigateSafe = useCallback(
-    (targetPage, options = {}) => {
-      const { replace = false, fromPopstate = false } = options;
-      const hasSessionUser = Boolean(currentUser || readStoredUser());
-      const fallbackPage = "CardGod";
+  const navigateSafe = useCallback((targetPage, options = {}) => {
+    const { replace = false, fromPopstate = false } = options;
+    const persisted = readPersistedPage();
+    const fallbackPage =
+      (persisted && persisted !== "Auth" ? persisted : null) ||
+      (hasRegisteredSession() ? "Dashboard" : "CardGod");
+    const resolvedTarget = VALID_PAGES.has(targetPage) ? targetPage : fallbackPage;
 
-      let resolvedTarget = VALID_PAGES.has(targetPage) ? targetPage : fallbackPage;
-      if (!hasSessionUser && !PUBLIC_PAGES.has(resolvedTarget)) {
-        resolvedTarget = "CardGod";
+    const previousPage = activePageRef.current;
+    setActivePage(resolvedTarget);
+    activePageRef.current = resolvedTarget;
+
+    try {
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, resolvedTarget);
+    } catch {}
+
+    if (typeof window === "undefined" || !window.history || fromPopstate) {
+      return;
+    }
+
+    try {
+      const targetUrl = buildTargetUrl(resolvedTarget);
+      const nextHistoryState = { ...(window.history.state || {}), page: resolvedTarget };
+
+      if (replace) {
+        window.history.replaceState(nextHistoryState, "", targetUrl);
+      } else if (previousPage !== resolvedTarget || window.history.state?.page !== resolvedTarget) {
+        window.history.pushState(nextHistoryState, "", targetUrl);
       }
-
-      const previousPage = activePageRef.current;
-      setActivePage(resolvedTarget);
-      activePageRef.current = resolvedTarget;
-
-      if (typeof window === "undefined" || !window.history || fromPopstate) {
-        return;
-      }
-
-      try {
-        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-
-        if (!replace && resolvedTarget === "Auth" && previousPage !== "CardGod") {
-          window.history.replaceState(
-            { ...(window.history.state || {}), page: "CardGod" },
-            "",
-            currentUrl
-          );
-          window.history.pushState(
-            { ...(window.history.state || {}), page: "Auth" },
-            "",
-            currentUrl
-          );
-          return;
-        }
-
-        const nextHistoryState = { ...(window.history.state || {}), page: resolvedTarget };
-
-        if (replace) {
-          window.history.replaceState(nextHistoryState, "", currentUrl);
-        } else if (previousPage !== resolvedTarget || window.history.state?.page !== resolvedTarget) {
-          window.history.pushState(nextHistoryState, "", currentUrl);
-        }
-      } catch {}
-    },
-    [currentUser]
-  );
+    } catch {}
+  }, []);
 
   const handleGoToCardGod = useCallback(() => {
     setMobileOpen(false);
+    const activeUser = currentUserRef.current || readStoredUser();
+    const token = readSessionToken();
+    if (activeUser || token || hasRegisteredSession()) {
+      markSessionRegistered(activeUser, token);
+    }
     navigateSafe("CardGod");
   }, [navigateSafe]);
 
@@ -1267,53 +1448,95 @@ export default function Dashboard() {
     navigateSafe("Auth");
   }, [navigateSafe]);
 
+  const revalidateAndEnterDashboard = useCallback(
+    async (incomingUser = null) => {
+      setMobileOpen(false);
+
+      let candidateUser = incomingUser?.user || incomingUser || currentUserRef.current || readStoredUser();
+      const token = incomingUser?.sessionToken || readSessionToken();
+
+      if (candidateUser || token || hasRegisteredSession()) {
+        markSessionRegistered(candidateUser, token);
+      }
+
+      if (candidateUser) {
+        currentUserRef.current = candidateUser;
+        setCurrentUser(candidateUser);
+      }
+
+      const emailToCheck = candidateUser?.email || "";
+      if (emailToCheck) {
+        try {
+          const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+          const res = await fetch(`${API_BASE_URL}/settings/profile/${encodeURIComponent(emailToCheck)}`, {
+            headers,
+          });
+          const data = await readJsonIfOk(res);
+          if (data?.success && data.user) {
+            candidateUser = data.user;
+            currentUserRef.current = data.user;
+            setCurrentUser(data.user);
+            markSessionRegistered(data.user, token);
+          }
+        } catch {}
+      }
+
+      if (candidateUser?.id) {
+        try {
+          const balRes = await fetch(
+            `${API_BASE_URL}/wallet/balance/${encodeURIComponent(candidateUser.id)}`
+          );
+          const balData = await readJsonIfOk(balRes);
+          if (balData?.success) {
+            const parsedWallet = parseFloat(balData.walletBalance ?? balData.balance ?? 0) || 0;
+            const parsedCrypto = parseFloat(balData.cryptoBalance ?? balData.crypto_balance ?? 0) || 0;
+            setWalletBalance(parsedWallet);
+            setCryptoBalance(parsedCrypto);
+          }
+        } catch {}
+      }
+
+      navigateSafe("Dashboard", { replace: true });
+    },
+    [navigateSafe]
+  );
+
   useEffect(() => {
+    const currentLockedPage = activePageRef.current;
     try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, currentLockedPage);
     } catch {}
 
     if (typeof window !== "undefined" && window.history) {
       try {
-        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
         window.history.replaceState(
-          { ...(window.history.state || {}), page: "CardGod" },
+          { ...(window.history.state || {}), page: currentLockedPage },
           "",
-          currentUrl
+          buildTargetUrl(currentLockedPage)
         );
       } catch {}
     }
 
-    setActivePage("CardGod");
-    activePageRef.current = "CardGod";
-    hasInitializedRef.current = true;
-
     const handlePopState = (event) => {
       isPopstateRef.current = true;
-      const currentPageBeforePop = activePageRef.current;
-      const hasSessionUser = Boolean(currentUser || readStoredUser());
       const rawStatePage = event?.state?.page;
-
-      let nextPage;
-      if (currentPageBeforePop === "Auth" && (!rawStatePage || rawStatePage === "Auth")) {
-        nextPage = "CardGod";
-      } else {
-        nextPage =
-          rawStatePage && VALID_PAGES.has(rawStatePage)
-            ? rawStatePage
-            : "CardGod";
-      }
-
-      if (!hasSessionUser && !PUBLIC_PAGES.has(nextPage)) {
-        nextPage = "CardGod";
-      }
+      const persisted = readPersistedPage();
+      const nextPage =
+        rawStatePage && VALID_PAGES.has(rawStatePage)
+          ? rawStatePage
+          : ((persisted && persisted !== "Auth" ? persisted : null) ||
+             (pageFromPathname() && pageFromPathname() !== "Auth" ? pageFromPathname() : null) ||
+             activePageRef.current);
 
       try {
-        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-        window.history.replaceState(
-          { ...(event?.state || {}), page: nextPage },
-          "",
-          currentUrl
-        );
+        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, nextPage);
+        if (typeof window !== "undefined" && window.history) {
+          window.history.replaceState(
+            { ...(event?.state || {}), page: nextPage },
+            "",
+            buildTargetUrl(nextPage)
+          );
+        }
       } catch {}
 
       setActivePage(nextPage);
@@ -1327,7 +1550,7 @@ export default function Dashboard() {
     return () => {
       window.removeEventListener("popstate", handlePopState);
     };
-  }, [currentUser]);
+  }, []);
 
   const fetchActiveEsims = useCallback(async (targetUserId, signal = undefined) => {
     const numericId = Number(targetUserId);
@@ -1362,6 +1585,7 @@ export default function Dashboard() {
 
   const handleSignOut = useCallback(() => {
     clearAllSessionAndCaches();
+    currentUserRef.current = null;
     setCurrentUser(null);
     setWalletBalance(0);
     setCryptoBalance(0);
@@ -1435,30 +1659,15 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    if (!hasInitializedRef.current || isPopstateRef.current) return;
-
-    if (!currentUser && !PUBLIC_PAGES.has(activePage)) {
-      navigateSafe("CardGod", { replace: true });
-      return;
-    }
-
+    if (isPopstateRef.current) return;
     try {
-      const pageToPersist = !currentUser && activePage === "Auth" ? "CardGod" : activePage;
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, pageToPersist);
-      if (typeof window !== "undefined" && window.history && window.history.state?.page !== activePage) {
-        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-        window.history.replaceState(
-          { ...(window.history.state || {}), page: activePage },
-          "",
-          currentUrl
-        );
-      }
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, activePage);
     } catch {}
-  }, [activePage, currentUser, navigateSafe]);
+  }, [activePage]);
 
   useEffect(() => {
     const handleNavigateDashboard = () => {
-      navigateSafe("Dashboard");
+      revalidateAndEnterDashboard();
     };
     const handleNavigateCardGod = () => {
       handleGoToCardGod();
@@ -1466,20 +1675,25 @@ export default function Dashboard() {
     const handleNavigateAuth = () => {
       handleGoToAuth();
     };
+    const handleSignInAction = (event) => {
+      revalidateAndEnterDashboard(event?.detail || null);
+    };
 
     window.addEventListener("cardnext:navigate-dashboard", handleNavigateDashboard);
     window.addEventListener("cardnext:navigate-cardgod", handleNavigateCardGod);
     window.addEventListener("cardnext:navigate-auth", handleNavigateAuth);
+    window.addEventListener("cardnext:signin", handleSignInAction);
     return () => {
       window.removeEventListener("cardnext:navigate-dashboard", handleNavigateDashboard);
       window.removeEventListener("cardnext:navigate-cardgod", handleNavigateCardGod);
       window.removeEventListener("cardnext:navigate-auth", handleNavigateAuth);
+      window.removeEventListener("cardnext:signin", handleSignInAction);
     };
-  }, [handleGoToAuth, handleGoToCardGod, navigateSafe]);
+  }, [handleGoToAuth, handleGoToCardGod, revalidateAndEnterDashboard]);
 
   useEffect(() => {
     const handleWalletUpdated = (event) => {
-      if (!currentUser) return;
+      if (!currentUserRef.current && !readStoredUser() && !hasRegisteredSession()) return;
       if (event?.detail) {
         applyWalletPayload(event.detail);
       }
@@ -1487,8 +1701,9 @@ export default function Dashboard() {
       if (fromCache) {
         applyWalletPayload(fromCache);
       }
-      if (loggedInUserId) {
-        fetchActiveEsims(loggedInUserId);
+      const activeUserId = currentUserRef.current?.id || readStoredUser()?.id;
+      if (activeUserId) {
+        fetchActiveEsims(activeUserId);
       }
     };
 
@@ -1506,10 +1721,11 @@ export default function Dashboard() {
         } catch {}
       } else if (event.key === USER_STORAGE_KEY) {
         const nextUser = readStoredUser();
+        currentUserRef.current = nextUser;
         setCurrentUser(nextUser);
-        if (!nextUser) {
-          navigateSafe("CardGod", { replace: true });
-        }
+      } else if (event.key === ACTIVE_PAGE_STORAGE_KEY && event.newValue && VALID_PAGES.has(event.newValue)) {
+        setActivePage(event.newValue);
+        activePageRef.current = event.newValue;
       }
     };
 
@@ -1520,10 +1736,10 @@ export default function Dashboard() {
       window.removeEventListener(WALLET_UPDATED_EVENT, handleWalletUpdated);
       window.removeEventListener("storage", handleStorage);
     };
-  }, [applyWalletPayload, currentUser, fetchActiveEsims, loggedInUserId, navigateSafe]);
+  }, [applyWalletPayload, fetchActiveEsims]);
 
   useEffect(() => {
-    if (!currentUser || PUBLIC_PAGES.has(activePage)) return;
+    if (!currentUser || activePage === "CardGod" || activePage === "Auth") return;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -1534,10 +1750,9 @@ export default function Dashboard() {
         const res = await fetch(`${API_BASE_URL}/settings/profile/${encodeURIComponent(userEmail)}`, { signal });
         const data = await readJsonIfOk(res);
         if (data?.success && data.user) {
+          currentUserRef.current = data.user;
           setCurrentUser(data.user);
-          try {
-            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
-          } catch {}
+          markSessionRegistered(data.user, readSessionToken());
         }
       } catch (err) {
         if (err.name !== "AbortError") console.error("Profile fetch error:", err);
@@ -1618,7 +1833,7 @@ export default function Dashboard() {
   }, [activePage, currentUser, userEmail, loggedInUserId, fetchActiveEsims]);
 
   useEffect(() => {
-    if (!currentUser || PUBLIC_PAGES.has(activePage)) return;
+    if (!currentUser || activePage === "CardGod" || activePage === "Auth") return;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -1654,9 +1869,12 @@ export default function Dashboard() {
     return (
       <DashboardErrorBoundary onResetPage={(page) => setActivePage(page)}>
         <CardGodPage
+          currentUser={currentUser}
+          hasRecentSession={hasRegisteredSession()}
           setActivePage={navigateSafe}
+          onSignIn={(userPayload) => revalidateAndEnterDashboard(userPayload)}
           onNavigateAuth={handleGoToAuth}
-          onEnterApp={() => navigateSafe("Dashboard")}
+          onEnterApp={(userPayload) => revalidateAndEnterDashboard(userPayload)}
         />
       </DashboardErrorBoundary>
     );
@@ -1666,21 +1884,19 @@ export default function Dashboard() {
     return (
       <DashboardErrorBoundary onResetPage={(page) => setActivePage(page)}>
         <AuthPage
+          currentUser={currentUser}
+          hasRecentSession={hasRegisteredSession()}
           onBackToCardGod={handleGoToCardGod}
           onLoginSuccess={(userData) => {
             if (userData) {
               const normalizedUser = userData.user || userData;
+              currentUserRef.current = normalizedUser;
               setCurrentUser(normalizedUser);
-              try {
-                localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(normalizedUser));
-                if (userData.sessionToken) {
-                  localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, userData.sessionToken);
-                }
-              } catch {}
+              markSessionRegistered(normalizedUser, userData.sessionToken || "");
               setWalletBalance(parseFloat(normalizedUser.walletBalance ?? normalizedUser.balance ?? 0) || 0);
               setCryptoBalance(parseFloat(normalizedUser.cryptoBalance ?? normalizedUser.crypto_balance ?? 0) || 0);
             }
-            navigateSafe("Dashboard", { replace: true });
+            revalidateAndEnterDashboard(userData);
           }}
         />
       </DashboardErrorBoundary>
