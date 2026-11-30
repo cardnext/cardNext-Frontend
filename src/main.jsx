@@ -12,18 +12,36 @@ const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
 const LAST_SIGNED_IN_STORAGE_KEY = "cardnext_last_signed_in_at";
 const ACTIVE_PAGE_STORAGE_KEY = "cardnext_active_page";
 
-const DASHBOARD_PATHS = new Set([
-  "/dashboard",
-  "/wallet",
-  "/cards",
-  "/bills",
-  "/crypto",
-  "/esim",
-  "/flights",
-  "/transactions",
-  "/settings",
-  "/profile"
-]);
+const SUB_PAGES = [
+  "Dashboard",
+  "Wallet & Cards",
+  "Global eSIMs",
+  "Bills & Utilities",
+  "Gift Cards",
+  "Crypto & RWA",
+  "Tools",
+  "Travel & Flights",
+  "Settings",
+  "Help & Support",
+];
+
+const SLUG_TO_PAGE = SUB_PAGES.reduce((map, page) => {
+  const slug = page
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  map[`/${slug}`] = page;
+  return map;
+}, {
+  "/": "Dashboard",
+  "/wallet": "Wallet & Cards",
+  "/cards": "Wallet & Cards",
+  "/bills": "Bills & Utilities",
+  "/crypto": "Crypto & RWA",
+  "/esim": "Global eSIMs",
+  "/flights": "Travel & Flights",
+});
 
 function readPersistedUser() {
   try {
@@ -41,6 +59,18 @@ function readPersistedUser() {
   }
 }
 
+function readPersistedPage() {
+  try {
+    const saved = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+    if (saved === "Auth" || saved === "CardGod" || SUB_PAGES.includes(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 function resolveInitialView(hasPersistedUser) {
   let pathname = "/";
   try {
@@ -55,22 +85,21 @@ function resolveInitialView(hasPersistedUser) {
     return "Auth";
   }
 
-  if (pathname === "/cardgod") {
+  if (pathname === "/cardgod" || pathname === "/cardnext") {
     return "CardGod";
   }
 
-  if (DASHBOARD_PATHS.has(pathname)) {
-    return hasPersistedUser ? "Dashboard" : "Auth";
-  }
-
-  try {
-    const savedPage = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+  const savedPage = readPersistedPage();
+  if (savedPage && savedPage !== "CardGod") {
     if (savedPage === "Auth") return "Auth";
-    if (savedPage === "Dashboard" && hasPersistedUser) return "Dashboard";
-    return "CardGod";
-  } catch {
-    return "CardGod";
+    return hasPersistedUser ? "Dashboard" : "CardGod";
   }
+
+  if (Object.prototype.hasOwnProperty.call(SLUG_TO_PAGE, pathname)) {
+    return hasPersistedUser ? "Dashboard" : "CardGod";
+  }
+
+  return savedPage || "CardGod";
 }
 
 function RootApp() {
@@ -95,12 +124,13 @@ function RootApp() {
 
   useEffect(() => {
     try {
-      if (user) {
-        const nextPage = publicView === "CardGod" ? "CardGod" : "Dashboard";
-        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, nextPage);
-      } else {
-        const nextPage = publicView === "Auth" ? "Auth" : "CardGod";
-        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, nextPage);
+      const existingPage = readPersistedPage();
+      if (publicView === "CardGod") {
+        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
+      } else if (publicView === "Auth") {
+        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Auth");
+      } else if (user && (!existingPage || existingPage === "CardGod" || existingPage === "Auth")) {
+        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Dashboard");
       }
     } catch {
       // Ignore storage quota or private-mode errors
@@ -139,7 +169,11 @@ function RootApp() {
       }
       localStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
       localStorage.setItem(LAST_SIGNED_IN_STORAGE_KEY, String(Date.now()));
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Dashboard");
+      const currentSaved = readPersistedPage();
+      const targetPage = currentSaved && currentSaved !== "CardGod" && currentSaved !== "Auth"
+        ? currentSaved
+        : "Dashboard";
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, targetPage);
     } catch {
       // Ignore storage quota or private-mode errors
     }
@@ -173,7 +207,11 @@ function RootApp() {
       }
       setPublicView("Dashboard");
       try {
-        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Dashboard");
+        const currentSaved = readPersistedPage();
+        const targetPage = currentSaved && currentSaved !== "CardGod" && currentSaved !== "Auth"
+          ? currentSaved
+          : "Dashboard";
+        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, targetPage);
         localStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
       } catch {
         // Ignore storage errors
