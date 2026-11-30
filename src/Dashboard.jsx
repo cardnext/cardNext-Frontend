@@ -4,7 +4,7 @@ import {
   Plane, Smartphone, ReceiptText, Bitcoin, ArrowDownLeft,
   Wallet, CreditCard, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
   Bell, ChevronDown, Plus, X, LayoutDashboard, Settings, MoreVertical, Clock,
-  Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut, Lock
+  Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut, Lock, ShoppingBag, Coins
 } from "lucide-react";
 import Sidebar from "./SideBar";
 import WalletPage from "./Wallet";
@@ -56,6 +56,20 @@ const NAV_ITEMS = [
   { key: "Bills & Utilities", label: "Bills & Utilities", icon: ReceiptText },
   { key: "Gift Cards", label: "Gift Cards", icon: Gift },
   { key: "Sell Gift Cards", label: "Sell Gift Cards", icon: Gift },
+  { key: "Crypto & RWA", label: "Crypto & RWA", icon: Bitcoin },
+  { key: "Tools", label: "Tools", icon: Wrench },
+  { key: "Travel & Flights", label: "Travel & Flights", icon: Plane },
+  { key: "Settings", label: "Settings", icon: Settings },
+  { key: "Help & Support", label: "Help & Support", icon: HelpCircle },
+];
+
+// Single-icon items for the compact mobile rail (Gift Cards expands into Buy & Sell subsection)
+const MOBILE_RAIL_ITEMS = [
+  { key: "Dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { key: "Wallet & Cards", label: "Wallet & Cards", icon: Wallet },
+  { key: "Global eSIMs", label: "Global eSIMs", icon: Smartphone },
+  { key: "Bills & Utilities", label: "Bills & Utilities", icon: ReceiptText },
+  { key: "Gift Cards", label: "Gift Cards", icon: Gift },
   { key: "Crypto & RWA", label: "Crypto & RWA", icon: Bitcoin },
   { key: "Tools", label: "Tools", icon: Wrench },
   { key: "Travel & Flights", label: "Travel & Flights", icon: Plane },
@@ -496,6 +510,7 @@ function MiniIconNavRail({
   activePage,
   setActivePage,
   closeMobile,
+  onSelectLabel,
 }) {
   return (
     <aside
@@ -504,8 +519,12 @@ function MiniIconNavRail({
       aria-hidden={!mobileOpen}
     >
       <nav className="mini-rail-list no-scrollbar">
-        {NAV_ITEMS.map(({ key, label, icon: Icon }, idx) => {
-          const isActive = activePage === key;
+        {MOBILE_RAIL_ITEMS.map(({ key, label, icon: Icon }, idx) => {
+          const isGiftSection =
+            key === "Gift Cards" &&
+            (activePage === "Gift Cards" || activePage === "Sell Gift Cards");
+          const isActive = activePage === key || isGiftSection;
+
           return (
             <button
               key={key}
@@ -516,6 +535,9 @@ function MiniIconNavRail({
               title={label}
               onClick={() => {
                 setActivePage(key);
+                if (typeof onSelectLabel === "function") {
+                  onSelectLabel(label);
+                }
               }}
             >
               <Icon size={16} strokeWidth={isActive ? 2.4 : 1.95} />
@@ -537,6 +559,36 @@ function MiniIconNavRail({
   );
 }
 
+function MobileGiftCardSubNav({ activePage, setActivePage }) {
+  const isGiftActive = activePage === "Gift Cards" || activePage === "Sell Gift Cards";
+  if (!isGiftActive) return null;
+
+  return (
+    <div className="mobile-gc-subnav mobile-only" role="tablist" aria-label="Gift card mode">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activePage === "Gift Cards"}
+        className={`mobile-gc-subtab ${activePage === "Gift Cards" ? "active" : ""}`}
+        onClick={() => setActivePage("Gift Cards")}
+      >
+        <ShoppingBag size={12} />
+        <span>Buy Gift Cards</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activePage === "Sell Gift Cards"}
+        className={`mobile-gc-subtab ${activePage === "Sell Gift Cards" ? "active" : ""}`}
+        onClick={() => setActivePage("Sell Gift Cards")}
+      >
+        <Coins size={12} />
+        <span>Sell Gift Cards</span>
+      </button>
+    </div>
+  );
+}
+
 function Header({
   activePage,
   onAddMoney,
@@ -548,6 +600,7 @@ function Header({
   onToggleMobileNav,
   onSignOut,
   onRequireAuth,
+  mobileNavToastLabel,
 }) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -604,6 +657,11 @@ function Header({
             <span className="sleek-page-icon" aria-label={activePage} title={activePage}>
               <PageBadgeIcon size={19} strokeWidth={2.05} />
             </span>
+            {mobileNavToastLabel && (
+              <span className="mobile-nav-label-pill mobile-only" role="status">
+                {mobileNavToastLabel}
+              </span>
+            )}
           </div>
         </div>
 
@@ -1498,10 +1556,12 @@ export default function Dashboard() {
   const [comingSoonFeature, setComingSoonFeature] = useState(null);
   const [balanceVisible, setBalanceVisible] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [mobileNavToastLabel, setMobileNavToastLabel] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [globalCurrency, setGlobalCurrency] = useState(ALL_CURRENCIES[0]);
 
   const isPopstateRef = useRef(false);
+  const mobileLabelTimeoutRef = useRef(null);
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
   const activePageRef = useRef(activePage);
@@ -1531,6 +1591,25 @@ export default function Dashboard() {
 
   const loggedInUserId = isSignedIn && currentUser?.id ? Number(currentUser.id) : null;
   const userEmail = isSignedIn ? (currentUser?.email || "") : "";
+
+  const triggerMobileFunctionLabel = useCallback((labelText) => {
+    if (!labelText) return;
+    setMobileNavToastLabel(labelText);
+    if (mobileLabelTimeoutRef.current) {
+      clearTimeout(mobileLabelTimeoutRef.current);
+    }
+    mobileLabelTimeoutRef.current = setTimeout(() => {
+      setMobileNavToastLabel("");
+    }, 1800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (mobileLabelTimeoutRef.current) {
+        clearTimeout(mobileLabelTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const navigateSafe = useCallback((targetPage, options = {}) => {
     const { replace = false, fromPopstate = false } = options;
@@ -1563,6 +1642,7 @@ export default function Dashboard() {
 
   const handleGoToCardGod = useCallback(() => {
     setMobileOpen(false);
+    setMobileNavToastLabel("");
     const activeUser = currentUserRef.current || readStoredUser();
     const token = readSessionToken();
     if (activeUser || token || hasRegisteredSession()) {
@@ -1573,6 +1653,7 @@ export default function Dashboard() {
 
   const handleGoToAuth = useCallback(() => {
     setMobileOpen(false);
+    setMobileNavToastLabel("");
     setGuestPromptAction(null);
     navigateSafe("Auth");
   }, [navigateSafe]);
@@ -1592,6 +1673,7 @@ export default function Dashboard() {
   const revalidateAndEnterDashboard = useCallback(
     async (incomingUser = null) => {
       setMobileOpen(false);
+      setMobileNavToastLabel("");
       setGuestPromptAction(null);
 
       let candidateUser = incomingUser?.user || incomingUser || currentUserRef.current || readStoredUser();
@@ -2189,7 +2271,7 @@ export default function Dashboard() {
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 3px;
+            gap: 4px;
             flex: 1;
             overflow-y: auto;
             padding: 2px 0;
@@ -2234,6 +2316,53 @@ export default function Dashboard() {
             background: rgba(255, 255, 255, 0.14);
             color: #fff;
             transform: rotate(90deg);
+          }
+
+          .mobile-nav-label-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 9px;
+            border-radius: 999px;
+            background: #2b150b;
+            color: #f3c77c;
+            border: 1px solid rgba(243, 199, 124, 0.35);
+            font-size: 9.5px;
+            font-weight: 800;
+            letter-spacing: 0.4px;
+            white-space: nowrap;
+            box-shadow: 0 6px 16px rgba(37, 20, 10, 0.16);
+            animation: paneFadeIn 0.16s ease-out;
+          }
+
+          .mobile-gc-subnav {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 5px;
+            padding: 4px;
+            margin-bottom: 8px;
+            border-radius: 11px;
+            background: #ede7dd;
+            border: 1px solid #dfd6c8;
+          }
+
+          .mobile-gc-subtab {
+            height: 30px;
+            border-radius: 8px;
+            background: transparent;
+            color: #5c493a;
+            font-size: 10px;
+            font-weight: 800;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            transition: all 0.15s ease;
+          }
+
+          .mobile-gc-subtab.active {
+            background: linear-gradient(145deg, #8c522b 0%, #713b17 65%, #3d1f10 100%);
+            color: #ffffff;
+            box-shadow: 0 3px 10px rgba(61, 31, 16, 0.2);
           }
 
           .sleek-page-icon {
@@ -2405,7 +2534,7 @@ export default function Dashboard() {
             .header-right-cluster { justify-content: flex-end; width: auto; }
           }
 
-          .header-title-block { display: flex; align-items: center; min-width: 0; flex: 1; }
+          .header-title-block { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
 
           .header-wallet-badge { display: flex; align-items: center; gap: 6px; padding: 9px 14px; background: #fff; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; font-weight: 750; color: var(--brown); box-shadow: var(--shadow); white-space: nowrap; cursor: pointer; }
           .header-wallet-badge:hover { border-color: #c9b097; }
@@ -2870,6 +2999,7 @@ export default function Dashboard() {
             activePage={activePage}
             setActivePage={navigateSafe}
             closeMobile={() => setMobileOpen(false)}
+            onSelectLabel={triggerMobileFunctionLabel}
           />
 
           <Sidebar
@@ -2897,6 +3027,15 @@ export default function Dashboard() {
               onToggleMobileNav={() => setMobileOpen((v) => !v)}
               onSignOut={handleSignOut}
               onRequireAuth={handleGoToAuth}
+              mobileNavToastLabel={mobileNavToastLabel}
+            />
+
+            <MobileGiftCardSubNav
+              activePage={activePage}
+              setActivePage={(page) => {
+                navigateSafe(page);
+                triggerMobileFunctionLabel(page);
+              }}
             />
 
             <div className="content-container">
