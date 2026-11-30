@@ -1,3 +1,4 @@
+// SideBar.jsx
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Settings,
@@ -6,6 +7,7 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   LogOut,
   LogIn,
   ShieldCheck,
@@ -25,16 +27,30 @@ const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
 const TOKEN_STORAGE_KEY = "cardnext_token";
 const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
 
+const GIFT_CARD_BUY_PAGE = "Gift Cards";
+const GIFT_CARD_SELL_PAGE = "Sell Gift Cards";
+
 const navigation = [
   { label: "Dashboard", icon: LayoutDashboard },
   { label: "Wallet & Cards", icon: WalletCards },
   { label: "Global eSIMs", icon: Smartphone },
   { label: "Bills & Utilities", icon: ReceiptText },
-  { label: "Gift Cards", icon: Gift },
+  {
+    label: "Gift Cards",
+    icon: Gift,
+    children: [
+      { label: "Buy", page: GIFT_CARD_BUY_PAGE },
+      { label: "Sell", page: GIFT_CARD_SELL_PAGE },
+    ],
+  },
   { label: "Crypto & RWA", icon: Bitcoin },
   { label: "Tools", icon: Wrench },
   { label: "Travel & Flights", icon: Plane },
 ];
+
+function isGiftCardRoute(page) {
+  return page === GIFT_CARD_BUY_PAGE || page === GIFT_CARD_SELL_PAGE;
+}
 
 function readSessionState(propUser = null) {
   let hasSessionFlag = false;
@@ -148,8 +164,11 @@ export default function Sidebar({
   onRequireAuth,
 }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [giftCardsExpanded, setGiftCardsExpanded] = useState(() => isGiftCardRoute(activePage));
+  const [collapsedGiftMenuOpen, setCollapsedGiftMenuOpen] = useState(false);
   const [sessionInfo, setSessionInfo] = useState(() => readSessionState(currentUser));
   const popoverRef = useRef(null);
+  const giftSubmenuRef = useRef(null);
 
   const refreshSession = useCallback(() => {
     setSessionInfo(readSessionState(currentUser));
@@ -158,6 +177,18 @@ export default function Sidebar({
   useEffect(() => {
     refreshSession();
   }, [refreshSession, activePage]);
+
+  useEffect(() => {
+    if (isGiftCardRoute(activePage)) {
+      setGiftCardsExpanded(true);
+    }
+  }, [activePage]);
+
+  useEffect(() => {
+    if (!collapsed) {
+      setCollapsedGiftMenuOpen(false);
+    }
+  }, [collapsed]);
 
   useEffect(() => {
     const handleStorageChange = () => {
@@ -178,17 +209,22 @@ export default function Sidebar({
       if (popoverRef.current && !popoverRef.current.contains(event.target)) {
         setProfileMenuOpen(false);
       }
+      if (giftSubmenuRef.current && !giftSubmenuRef.current.contains(event.target)) {
+        setCollapsedGiftMenuOpen(false);
+      }
     };
-    if (profileMenuOpen) {
+    if (profileMenuOpen || collapsedGiftMenuOpen) {
       document.addEventListener("mousedown", handleClickOutside);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [profileMenuOpen]);
+  }, [profileMenuOpen, collapsedGiftMenuOpen]);
 
   const handleNavigate = (page) => {
     setProfileMenuOpen(false);
+    setCollapsedGiftMenuOpen(false);
+
     if (page === "CardGod") {
       if (typeof closeMobile === "function") {
         closeMobile();
@@ -223,6 +259,20 @@ export default function Sidebar({
         })
       );
     }
+  };
+
+  const handleGiftCardParentClick = () => {
+    setProfileMenuOpen(false);
+    if (collapsed) {
+      setCollapsedGiftMenuOpen((prev) => !prev);
+      return;
+    }
+    setGiftCardsExpanded((prev) => {
+      if (isGiftCardRoute(activePage)) {
+        return true;
+      }
+      return !prev;
+    });
   };
 
   const handleAuthAction = (e) => {
@@ -320,7 +370,84 @@ export default function Sidebar({
         {!collapsed && <p className="nav-caption">WORKSPACE</p>}
 
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {navigation.map(({ label, icon: Icon }) => {
+          {navigation.map(({ label, icon: Icon, children }) => {
+            if (Array.isArray(children) && children.length > 0) {
+              const isParentActive = isGiftCardRoute(activePage);
+              const isOpen = !collapsed && giftCardsExpanded;
+
+              return (
+                <div
+                  key={label}
+                  className={`nav-group ${isOpen ? "is-open" : ""}`}
+                  ref={giftSubmenuRef}
+                >
+                  <button
+                    type="button"
+                    className={`nav-item nav-group-trigger ${
+                      isParentActive ? "active" : ""
+                    }`}
+                    onClick={handleGiftCardParentClick}
+                    aria-expanded={collapsed ? collapsedGiftMenuOpen : isOpen}
+                    title={collapsed ? label : undefined}
+                  >
+                    <Icon size={18} strokeWidth={1.9} />
+                    {!collapsed && (
+                      <>
+                        <span className="nav-group-label">{label}</span>
+                        <ChevronDown
+                          size={14}
+                          className={`nav-group-chevron ${isOpen ? "rotated" : ""}`}
+                        />
+                      </>
+                    )}
+                    {isParentActive && !isOpen && <span className="active-indicator" />}
+                  </button>
+
+                  {!collapsed && (
+                    <div className={`nav-submenu ${isOpen ? "open" : ""}`}>
+                      <div className="nav-submenu-inner">
+                        {children.map((sub) => {
+                          const isSubActive = activePage === sub.page;
+                          return (
+                            <button
+                              key={sub.page}
+                              type="button"
+                              className={`nav-subitem ${isSubActive ? "active" : ""}`}
+                              onClick={() => handleNavigate(sub.page)}
+                              aria-current={isSubActive ? "page" : undefined}
+                            >
+                              <span className="nav-subitem-dot" />
+                              <span>{sub.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {collapsed && collapsedGiftMenuOpen && (
+                    <div className="collapsed-submenu-popover" role="menu" aria-label="Gift Cards options">
+                      <span className="collapsed-submenu-title">{label}</span>
+                      {children.map((sub) => {
+                        const isSubActive = activePage === sub.page;
+                        return (
+                          <button
+                            key={sub.page}
+                            type="button"
+                            role="menuitem"
+                            className={`collapsed-submenu-btn ${isSubActive ? "active" : ""}`}
+                            onClick={() => handleNavigate(sub.page)}
+                          >
+                            {sub.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
             const isActive = activePage === label;
             return (
               <button
@@ -570,6 +697,148 @@ export default function Sidebar({
           flex-direction: column;
           gap: 6px;
           width: 100%;
+        }
+
+        .nav-group {
+          position: relative;
+          display: flex;
+          flex-direction: column;
+          width: 100%;
+        }
+
+        .nav-group-label {
+          flex: 1;
+          text-align: left;
+        }
+
+        .nav-group-chevron {
+          color: #7c7469;
+          transition: transform 0.22s ease, color 0.2s ease;
+          flex-shrink: 0;
+        }
+
+        .nav-group-chevron.rotated {
+          transform: rotate(180deg);
+        }
+
+        .nav-item.active .nav-group-chevron {
+          color: #f3c77c;
+        }
+
+        .nav-submenu {
+          display: grid;
+          grid-template-rows: 0fr;
+          transition: grid-template-rows 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .nav-submenu.open {
+          grid-template-rows: 1fr;
+        }
+
+        .nav-submenu-inner {
+          overflow: hidden;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          padding-left: 22px;
+        }
+
+        .nav-submenu.open .nav-submenu-inner {
+          padding-top: 5px;
+          padding-bottom: 2px;
+        }
+
+        .nav-subitem {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          width: 100%;
+          min-height: 36px;
+          padding: 0 12px;
+          border-radius: 8px;
+          background: transparent;
+          color: #5a564f;
+          font-size: 11.5px;
+          font-weight: 600;
+          text-align: left;
+          cursor: pointer;
+          transition: background 0.16s ease, color 0.16s ease;
+          border: 0;
+        }
+
+        .nav-subitem:hover {
+          background: rgba(113, 59, 23, 0.06);
+          color: #202633;
+        }
+
+        .nav-subitem.active {
+          background: rgba(113, 59, 23, 0.12);
+          color: #713b17;
+          font-weight: 750;
+        }
+
+        .nav-subitem-dot {
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: #b8aa98;
+          flex-shrink: 0;
+          transition: background 0.16s ease, transform 0.16s ease;
+        }
+
+        .nav-subitem.active .nav-subitem-dot {
+          background: #713b17;
+          transform: scale(1.2);
+        }
+
+        .collapsed-submenu-popover {
+          position: absolute;
+          top: 0;
+          left: calc(100% + 10px);
+          z-index: 150;
+          min-width: 156px;
+          padding: 8px;
+          border-radius: 12px;
+          background: #ffffff;
+          border: 1px solid #e5e1d8;
+          box-shadow: 0 14px 32px rgba(37, 30, 22, 0.15);
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+
+        .collapsed-submenu-title {
+          font-size: 9px;
+          font-weight: 800;
+          letter-spacing: 1px;
+          text-transform: uppercase;
+          color: #8c857b;
+          padding: 4px 8px 2px;
+        }
+
+        .collapsed-submenu-btn {
+          width: 100%;
+          padding: 8px 10px;
+          border-radius: 8px;
+          border: 0;
+          background: transparent;
+          color: #333842;
+          font-size: 12px;
+          font-weight: 650;
+          text-align: left;
+          cursor: pointer;
+          transition: background 0.15s ease, color 0.15s ease;
+        }
+
+        .collapsed-submenu-btn:hover {
+          background: #f6efe6;
+          color: #713b17;
+        }
+
+        .collapsed-submenu-btn.active {
+          background: #713b17;
+          color: #ffffff;
+          font-weight: 700;
         }
 
         .nav-item {

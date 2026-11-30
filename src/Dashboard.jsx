@@ -12,6 +12,7 @@ import TravelPage from "./Travel";
 import EsimPage from "./Esim";
 import BillsPage from "./Bills";
 import GiftCardsPage from "./GiftCards";
+import GiftCardSellPage from "./giftcardsell";
 import CryptoRwaPage from "./CryptoRwa";
 import ToolsPage, { TOOL_CURRENCIES } from "./Tools";
 import SettingsPage from "./Settings";
@@ -54,6 +55,7 @@ const NAV_ITEMS = [
   { key: "Global eSIMs", label: "Global eSIMs", icon: Smartphone },
   { key: "Bills & Utilities", label: "Bills & Utilities", icon: ReceiptText },
   { key: "Gift Cards", label: "Gift Cards", icon: Gift },
+  { key: "Sell Gift Cards", label: "Sell Gift Cards", icon: Gift },
   { key: "Crypto & RWA", label: "Crypto & RWA", icon: Bitcoin },
   { key: "Tools", label: "Tools", icon: Wrench },
   { key: "Travel & Flights", label: "Travel & Flights", icon: Plane },
@@ -87,6 +89,9 @@ function resolvePageFromSlug(slugValue = "") {
   }
   if (clean === "dashboard") {
     return "Dashboard";
+  }
+  if (clean === "sell-gift-cards" || clean === "gift-cards-sell" || clean === "giftcardsell") {
+    return "Sell Gift Cards";
   }
   for (const item of NAV_ITEMS) {
     if (toSlug(item.key) === clean) {
@@ -1329,8 +1334,8 @@ function BalanceCard({
 function QuickAccess({ setActivePage }) {
   const actions = [
     { title: "Gift cards", icon: Gift, color: "blue", page: "Gift Cards" },
+    { title: "Sell gift cards", icon: Gift, color: "orange", page: "Sell Gift Cards" },
     { title: "Buy eSIM", icon: Smartphone, color: "green", page: "Global eSIMs" },
-    { title: "Crypto", icon: Bitcoin, color: "orange", page: "Crypto & RWA" },
     { title: "Pay bills", icon: ReceiptText, color: "purple", page: "Bills & Utilities" },
   ];
   return (
@@ -1836,7 +1841,11 @@ export default function Dashboard() {
 
   useEffect(() => {
     const handleWalletUpdated = (event) => {
-      if (!currentUserRef.current && !readStoredUser()) return;
+      const hasUser = Boolean(currentUserRef.current || readStoredUser());
+      if (event?.detail && Number.isFinite(Number(event.detail.walletBalance)) && hasUser) {
+        setWalletBalance(Number(event.detail.walletBalance));
+      }
+      if (!hasUser) return;
       if (event?.detail) {
         applyWalletPayload(event.detail);
       }
@@ -2871,6 +2880,9 @@ export default function Dashboard() {
             closeMobile={() => setMobileOpen(false)}
             collapsed={sidebarCollapsed}
             setCollapsed={setSidebarCollapsed}
+            onSignOut={handleSignOut}
+            currentUser={currentUser}
+            onRequireAuth={handleGoToAuth}
           />
 
           <main className="main-content">
@@ -2956,6 +2968,16 @@ export default function Dashboard() {
                   onRequireAuth={handleGoToAuth}
                 />
               )}
+              {activePage === "Sell Gift Cards" && (
+                <GiftCardSellPage
+                  currentUser={currentUser}
+                  isGuestPreview={!isSignedIn}
+                  onGuestAction={handleGuestAction}
+                  onRequireAuth={handleGoToAuth}
+                  walletBalance={walletBalance}
+                  setWalletBalance={handleSetWalletBalanceFromChild}
+                />
+              )}
               {activePage === "Crypto & RWA" && (
                 <CryptoRwaPage
                   currentUser={currentUser}
@@ -3000,6 +3022,7 @@ export default function Dashboard() {
                 activePage !== "Global eSIMs" &&
                 activePage !== "Bills & Utilities" &&
                 activePage !== "Gift Cards" &&
+                activePage !== "Sell Gift Cards" &&
                 activePage !== "Crypto & RWA" &&
                 activePage !== "Tools" &&
                 activePage !== "Settings" &&
