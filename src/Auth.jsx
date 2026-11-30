@@ -521,7 +521,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
   useEffect(() => {
     if (!countryMenuOpen) return;
 
-    const handleClickOutside = (e) => {
+    const handlePointerOutside = (e) => {
       if (
         countryDropdownRef.current &&
         !countryDropdownRef.current.contains(e.target)
@@ -538,12 +538,15 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
       }
     };
 
-    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("pointerdown", handlePointerOutside);
     document.addEventListener("keydown", handleEscape);
-    setTimeout(() => countrySearchInputRef.current?.focus(), 40);
+    const focusTimer = window.setTimeout(() => {
+      countrySearchInputRef.current?.focus({ preventScroll: true });
+    }, 40);
 
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+      window.clearTimeout(focusTimer);
+      document.removeEventListener("pointerdown", handlePointerOutside);
       document.removeEventListener("keydown", handleEscape);
     };
   }, [countryMenuOpen]);
@@ -594,6 +597,18 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
   }, [viewState, codeSecondsLeft]);
 
   useEffect(() => {
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (prefersReduced) {
+      if (orbRef.current) {
+        orbRef.current.style.transform = "translate3d(0, 0, 0)";
+      }
+      return;
+    }
+
     let rafId = null;
 
     const tick = () => {
@@ -683,10 +698,13 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
     setOtpDigits(["", "", "", "", "", ""]);
     setCountryMenuOpen(false);
     setViewState(targetView);
-    setTimeout(() => otpRefs.current[0]?.focus(), 80);
+    window.setTimeout(() => {
+      otpRefs.current[0]?.focus({ preventScroll: true });
+    }, 80);
   }, []);
 
-  const handleCardMouseMove = (e) => {
+  const handleCardPointerMove = (e) => {
+    if (e.pointerType && e.pointerType !== "mouse") return;
     pointerRef.current = {
       x: e.clientX,
       y: e.clientY,
@@ -694,7 +712,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
     };
   };
 
-  const handleCardMouseLeave = () => {
+  const handleCardPointerLeave = () => {
     pointerRef.current = {
       x: null,
       y: null,
@@ -751,7 +769,9 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
     if (errors.phone) {
       setErrors((prev) => ({ ...prev, phone: null }));
     }
-    setTimeout(() => phoneInputRef.current?.focus(), 20);
+    window.setTimeout(() => {
+      phoneInputRef.current?.focus({ preventScroll: true });
+    }, 20);
   };
 
   const handleOtpChange = (index, value) => {
@@ -764,19 +784,32 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
       return;
     }
 
+    if (clean.length > 1) {
+      const chars = clean.slice(0, 6 - index).split("");
+      const updated = [...otpDigits];
+      chars.forEach((char, offset) => {
+        updated[index + offset] = char;
+      });
+      setOtpDigits(updated);
+      setErrors({});
+      const nextIdx = Math.min(index + chars.length, 5);
+      otpRefs.current[nextIdx]?.focus({ preventScroll: true });
+      return;
+    }
+
     const updated = [...otpDigits];
-    updated[index] = clean.slice(-1);
+    updated[index] = clean;
     setOtpDigits(updated);
     setErrors({});
 
     if (index < 5) {
-      otpRefs.current[index + 1]?.focus();
+      otpRefs.current[index + 1]?.focus({ preventScroll: true });
     }
   };
 
   const handleOtpKeyDown = (index, e) => {
     if (e.key === "Backspace" && !otpDigits[index] && index > 0) {
-      otpRefs.current[index - 1]?.focus();
+      otpRefs.current[index - 1]?.focus({ preventScroll: true });
       lastAutoSubmittedOtpRef.current = "";
     }
   };
@@ -794,7 +827,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
     });
     setOtpDigits(updated);
     const nextFocus = Math.min(pasted.length, 5);
-    otpRefs.current[nextFocus]?.focus();
+    otpRefs.current[nextFocus]?.focus({ preventScroll: true });
   };
 
   const handleResendCode = async () => {
@@ -1318,6 +1351,8 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
               ref={(el) => (otpRefs.current[idx] = el)}
               type="text"
               inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete={idx === 0 ? "one-time-code" : "off"}
               maxLength={1}
               value={digit}
               disabled={isExpired || isSubmitting}
@@ -1354,8 +1389,8 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
       <div
         ref={phoneCardRef}
         className="cn-phone-card"
-        onMouseMove={handleCardMouseMove}
-        onMouseLeave={handleCardMouseLeave}
+        onPointerMove={handleCardPointerMove}
+        onPointerLeave={handleCardPointerLeave}
       >
         <div className="cn-top-arc" aria-hidden="true" />
         <div ref={orbRef} className="cn-faded-orb" aria-hidden="true" />
@@ -1982,26 +2017,32 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
       <style>{`
         @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
 
-        * {
+        .cn-auth-shell,
+        .cn-auth-shell * {
           box-sizing: border-box;
         }
 
         .cn-auth-shell {
+          min-height: 100vh;
           min-height: 100dvh;
           width: 100%;
-          background: #efeae0;
+          background:
+            radial-gradient(circle at 50% 0%, rgba(243, 199, 124, 0.2), transparent 45%),
+            #efeae0;
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 20px 14px;
+          padding: 24px 16px;
           font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+          overflow-x: clip;
+          -webkit-text-size-adjust: 100%;
         }
 
         .cn-phone-card {
           position: relative;
           width: 100%;
-          max-width: 375px;
-          min-height: 670px;
+          max-width: 390px;
+          min-height: 650px;
           background: #fffdf9;
           border-radius: 34px;
           border: 1px solid #e2d9c8;
@@ -2009,7 +2050,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           box-shadow: 0 24px 54px -18px rgba(35, 22, 14, 0.22);
           display: flex;
           flex-direction: column;
-          padding: 14px 24px 20px;
+          padding: 16px 24px 20px;
         }
 
         .cn-top-arc {
@@ -2087,7 +2128,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           position: relative;
           z-index: 2;
           min-height: 36px;
-          margin-top: 12px;
+          margin-top: 10px;
           display: flex;
           align-items: center;
         }
@@ -2095,13 +2136,14 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         .cn-back-btn {
           background: transparent;
           border: 0;
-          padding: 4px 6px 4px 0;
+          padding: 6px 8px 6px 4px;
           margin-left: -4px;
           color: #23160e;
           display: inline-flex;
           align-items: center;
           justify-content: center;
           cursor: pointer;
+          touch-action: manipulation;
           border-radius: 999px;
           transition: background 0.16s ease;
         }
@@ -2122,7 +2164,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           display: flex;
           flex-direction: column;
           justify-content: flex-start;
-          padding-top: 32px;
+          padding-top: 24px;
         }
 
         .cn-view-fade {
@@ -2153,7 +2195,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
 
         .cn-title {
           margin: 0 0 6px;
-          font-size: 32px;
+          font-size: clamp(28px, 6vw, 32px);
           font-weight: 800;
           line-height: 1.12;
           letter-spacing: -0.9px;
@@ -2161,7 +2203,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         }
 
         .cn-subtitle {
-          margin: 0 0 24px;
+          margin: 0 0 22px;
           font-size: 13.5px;
           font-weight: 500;
           color: #6e5f52;
@@ -2175,6 +2217,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           font-weight: 700;
           color: #713b17;
           cursor: pointer;
+          touch-action: manipulation;
         }
 
         .cn-inline-link:hover {
@@ -2187,7 +2230,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
 
         .cn-pill-input {
           position: relative;
-          height: 44px;
+          height: 46px;
           border-radius: 999px;
           border: 1.35px solid #ddd4c4;
           background: #ffffff;
@@ -2209,7 +2252,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         }
 
         .cn-country-trigger {
-          height: 30px;
+          height: 32px;
           padding: 0 8px;
           border-radius: 999px;
           border: 1px solid #ebe2d3;
@@ -2218,6 +2261,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           align-items: center;
           gap: 6px;
           cursor: pointer;
+          touch-action: manipulation;
           font-family: inherit;
           color: #2b180d;
           flex-shrink: 0;
@@ -2308,7 +2352,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           outline: 0;
           background: transparent;
           font-family: inherit;
-          font-size: 12.5px;
+          font-size: 14px;
           font-weight: 500;
           color: #18120e;
         }
@@ -2320,8 +2364,8 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         .cn-country-clear-btn {
           background: rgba(113, 59, 23, 0.1);
           border: 0;
-          width: 18px;
-          height: 18px;
+          width: 22px;
+          height: 22px;
           border-radius: 50%;
           display: inline-flex;
           align-items: center;
@@ -2332,8 +2376,9 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         }
 
         .cn-country-list {
-          max-height: 196px;
+          max-height: 184px;
           overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
           padding: 5px;
         }
 
@@ -2350,13 +2395,14 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           width: 100%;
           border: 0;
           background: transparent;
-          padding: 8px 10px;
+          padding: 9px 10px;
           border-radius: 11px;
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 8px;
           cursor: pointer;
+          touch-action: manipulation;
           font-family: inherit;
           text-align: left;
           transition: background 0.12s ease;
@@ -2443,7 +2489,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           outline: 0;
           background: transparent;
           font-family: inherit;
-          font-size: 13.5px;
+          font-size: 14px;
           font-weight: 500;
           color: #18120e;
         }
@@ -2456,12 +2502,13 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         .cn-eye-btn {
           background: transparent;
           border: 0;
-          padding: 4px;
+          padding: 6px;
           color: #7c6857;
           display: inline-flex;
           align-items: center;
           justify-content: center;
           cursor: pointer;
+          touch-action: manipulation;
           border-radius: 999px;
           flex-shrink: 0;
           transition: color 0.15s ease, background 0.15s ease;
@@ -2482,12 +2529,13 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         .cn-forgot-inline {
           background: transparent;
           border: 0;
-          padding: 0 0 0 2px;
+          padding: 4px 0 4px 4px;
           font-size: 10.5px;
           font-weight: 800;
           letter-spacing: 0.4px;
           color: #713b17;
           cursor: pointer;
+          touch-action: manipulation;
           flex-shrink: 0;
         }
 
@@ -2498,12 +2546,12 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         .cn-cta-row {
           display: flex;
           justify-content: flex-end;
-          margin-top: 20px;
+          margin-top: 18px;
         }
 
         .cn-gold-btn {
-          height: 38px;
-          padding: 0 20px;
+          height: 40px;
+          padding: 0 22px;
           border-radius: 999px;
           border: 1px solid rgba(243, 199, 124, 0.36);
           background: linear-gradient(135deg, #2b180d 0%, #6b3716 58%, #85461d 100%);
@@ -2515,6 +2563,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           align-items: center;
           gap: 8px;
           cursor: pointer;
+          touch-action: manipulation;
           box-shadow: 0 8px 18px -6px rgba(113, 59, 23, 0.48);
           transition: transform 0.16s ease, filter 0.16s ease;
         }
@@ -2531,14 +2580,14 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
         }
 
         .cn-google-wrap {
-          margin-top: 76px;
+          margin-top: 36px;
           display: flex;
           justify-content: center;
         }
 
         .cn-google-btn {
           width: 100%;
-          height: 44px;
+          height: 46px;
           border-radius: 999px;
           border: 1.35px solid #ddd4c4;
           background: #ffffff;
@@ -2551,6 +2600,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           justify-content: center;
           gap: 10px;
           cursor: pointer;
+          touch-action: manipulation;
           box-shadow: 0 6px 16px -8px rgba(35, 22, 14, 0.18);
           transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
         }
@@ -2627,14 +2677,15 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
 
         .otp-grid {
           display: grid;
-          grid-template-columns: repeat(6, 1fr);
+          grid-template-columns: repeat(6, minmax(0, 1fr));
           gap: 6px;
           margin-bottom: 6px;
         }
 
         .otp-box {
           width: 100%;
-          height: 42px;
+          min-width: 0;
+          height: 44px;
           border-radius: 12px;
           border: 1.35px solid #ddd4c4;
           background: #ffffff;
@@ -2675,7 +2726,8 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           align-items: center;
           gap: 4px;
           cursor: pointer;
-          padding: 0;
+          touch-action: manipulation;
+          padding: 4px 0;
         }
 
         .resend-btn:disabled {
@@ -2731,7 +2783,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           position: relative;
           z-index: 2;
           margin-top: auto;
-          padding-top: 12px;
+          padding-top: 16px;
           display: flex;
           align-items: center;
           justify-content: center;
@@ -2751,11 +2803,36 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           .cn-phone-card {
             max-width: 100%;
             width: 100%;
+            min-height: 100vh;
             min-height: 100dvh;
             border-radius: 0;
             border: 0;
             box-shadow: none;
-            padding: 16px 24px 20px;
+            padding:
+              calc(14px + env(safe-area-inset-top, 0px))
+              calc(20px + env(safe-area-inset-right, 0px))
+              calc(18px + env(safe-area-inset-bottom, 0px))
+              calc(20px + env(safe-area-inset-left, 0px));
+          }
+
+          .cn-screen-body {
+            padding-top: 16px;
+          }
+
+          .cn-google-wrap {
+            margin-top: 28px;
+          }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .cn-view-fade,
+          .cn-country-popover,
+          .cn-error-pill,
+          .cn-char,
+          .cn-faded-orb {
+            animation: none !important;
+            transition: none !important;
+            transform: none !important;
           }
         }
       `}</style>
