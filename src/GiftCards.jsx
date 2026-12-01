@@ -14,7 +14,9 @@ import {
   Copy,
   ExternalLink,
   Gift,
-  X
+  X,
+  History,
+  RefreshCw
 } from "lucide-react";
 
 const API_BASE =
@@ -427,6 +429,7 @@ export default function GiftCardsPage({
   const [buyHistory, setBuyHistory] = useState(() =>
     isGuestPreview || !currentUser ? [] : readCachedGiftCardHistory()
   );
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [selectedHistoryItem, setSelectedHistoryItem] = useState(null);
 
@@ -704,6 +707,7 @@ export default function GiftCardsPage({
       setUserId(null);
       setUserBalance(0);
       setBuyHistory([]);
+      setIsHistoryOpen(false);
       setSelectedHistoryItem(null);
       setPurchaseSuccess(false);
       setRevealedCode(null);
@@ -831,6 +835,27 @@ export default function GiftCardsPage({
       setCustomAmount("");
     } else {
       setCustomAmount(String(product.min || 10));
+    }
+  };
+
+  const handleToggleHistory = () => {
+    const nextOpen = !isHistoryOpen;
+    setIsHistoryOpen(nextOpen);
+    if (nextOpen && !isGuest) {
+      const activeUserId = userId || readStoredUserId(currentUser);
+      if (activeUserId) {
+        fetchGiftCardBuyHistory(activeUserId);
+      }
+    }
+  };
+
+  const handleRefreshHistory = (e) => {
+    e.stopPropagation();
+    if (isGuest || isLoadingHistory) return;
+    const activeUserId = userId || readStoredUserId(currentUser);
+    if (activeUserId) {
+      lastUserSyncRef.current = Date.now();
+      fetchGiftCardBuyHistory(activeUserId);
     }
   };
 
@@ -1606,65 +1631,119 @@ export default function GiftCardsPage({
           </section>
         )}
 
-        {/* History (Database-backed gift card buy transactions) */}
-        <section className="card gc-step-box gc-delay-4" style={{ zIndex: 5 }}>
-          <div className="gc-list-top">
-            <span>History</span>
-            <span className="gc-count-pill tabular-nums">{buyHistory.length}</span>
-          </div>
-
-          {isLoadingHistory && buyHistory.length === 0 ? (
-            <div className="gc-dd-empty">
-              <Loader2 size={13} className="spinning-loader" />
-              <span>Loading gift card purchases...</span>
-            </div>
-          ) : isGuest || buyHistory.length === 0 ? (
-            <div className="gc-dd-empty">
-              <span>
-                {isGuest
-                  ? "Sign in to view your gift card purchase history."
-                  : "No gift card purchase transactions yet."}
+        {/* Premium Toggleable History Dropdown Section */}
+        <section
+          className={`card gc-step-box gc-history-box gc-delay-4 ${
+            isHistoryOpen ? "expanded" : ""
+          }`}
+          style={{ zIndex: 5 }}
+        >
+          <button
+            type="button"
+            className={`gc-history-toggle ${isHistoryOpen ? "open" : ""}`}
+            onClick={handleToggleHistory}
+            aria-expanded={isHistoryOpen}
+          >
+            <span className="gc-history-toggle-left">
+              <span className="gc-history-icon-badge">
+                <History size={14} />
               </span>
-            </div>
-          ) : (
-            <div className="gc-items-stack">
-              {buyHistory.map((item, idx) => {
-                const isPending = String(item.status || "").toUpperCase() === "PENDING";
-                return (
-                  <button
-                    key={item.id || item.reference || idx}
-                    type="button"
-                    style={{ animationDelay: `${idx * 45}ms` }}
-                    className="gc-row-item gcs-item-stagger"
-                    onClick={() => setSelectedHistoryItem(item)}
-                  >
-                    <div className="gc-row-left-group">
-                      <span className="gc-q-ico">
-                        <Gift size={13} />
-                      </span>
-                      <div>
-                        <strong>
-                          {item.productName}
-                          {item.faceAmount > 0
-                            ? ` · ${item.currency} ${item.faceAmount.toLocaleString()}`
-                            : ""}
-                        </strong>
-                        <small>
-                          {item.reference} · {item.date || "Recent"}
-                        </small>
-                      </div>
-                    </div>
-                    <div className="gc-row-right">
-                      <strong className="gc-payout-ok tabular-nums">
-                        {formatFromNGN(item.priceNGN)}
-                      </strong>
-                      <span className={`status-pill ${isPending ? "pending" : "success"}`}>
-                        {item.status || "SUCCESS"}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+              <span className="gc-history-title-group">
+                <strong>Purchase History</strong>
+                <small>
+                  {isHistoryOpen ? "Hide gift card orders" : "View gift card orders"}
+                </small>
+              </span>
+            </span>
+
+            <span className="gc-history-toggle-right">
+              <span className="gc-count-pill tabular-nums">{buyHistory.length}</span>
+              {!isGuest && isHistoryOpen && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="gc-refresh-chip"
+                  onClick={handleRefreshHistory}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleRefreshHistory(e);
+                    }
+                  }}
+                  title="Refresh purchase history"
+                  aria-label="Refresh purchase history"
+                >
+                  <RefreshCw
+                    size={12}
+                    className={isLoadingHistory ? "spinning-loader" : ""}
+                  />
+                </span>
+              )}
+              <span className={`gc-chevron-badge ${isHistoryOpen ? "open" : ""}`}>
+                <ChevronDown size={15} />
+              </span>
+            </span>
+          </button>
+
+          {isHistoryOpen && (
+            <div className="gc-history-drawer gcs-delay-pop">
+              {isLoadingHistory && buyHistory.length === 0 ? (
+                <div className="gc-dd-empty">
+                  <Loader2 size={13} className="spinning-loader" />
+                  <span>Loading gift card purchases...</span>
+                </div>
+              ) : isGuest || buyHistory.length === 0 ? (
+                <div className="gc-dd-empty">
+                  <span>
+                    {isGuest
+                      ? "Sign in to view your gift card purchase history."
+                      : "No gift card purchase transactions yet."}
+                  </span>
+                </div>
+              ) : (
+                <div className="gc-items-stack">
+                  {buyHistory.map((item, idx) => {
+                    const isPending =
+                      String(item.status || "").toUpperCase() === "PENDING";
+                    return (
+                      <button
+                        key={item.id || item.reference || idx}
+                        type="button"
+                        style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
+                        className="gc-row-item gcs-item-stagger"
+                        onClick={() => setSelectedHistoryItem(item)}
+                      >
+                        <div className="gc-row-left-group">
+                          <span className="gc-q-ico">
+                            <Gift size={13} />
+                          </span>
+                          <div>
+                            <strong>
+                              {item.productName}
+                              {item.faceAmount > 0
+                                ? ` · ${item.currency} ${item.faceAmount.toLocaleString()}`
+                                : ""}
+                            </strong>
+                            <small>
+                              {item.reference} · {item.date || "Recent"}
+                            </small>
+                          </div>
+                        </div>
+                        <div className="gc-row-right">
+                          <strong className="gc-payout-ok tabular-nums">
+                            {formatFromNGN(item.priceNGN)}
+                          </strong>
+                          <span
+                            className={`status-pill ${isPending ? "pending" : "success"}`}
+                          >
+                            {item.status || "SUCCESS"}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1998,6 +2077,11 @@ export default function GiftCardsPage({
         .gc-step-box:hover {
           border-color: #8c522b !important;
           box-shadow: 0 10px 28px rgba(61, 31, 16, 0.08) !important;
+        }
+
+        .gc-history-box.expanded {
+          border-color: #713b17 !important;
+          box-shadow: 0 12px 30px rgba(61, 31, 16, 0.09) !important;
         }
 
         .gc-step-header {
@@ -2401,24 +2485,154 @@ export default function GiftCardsPage({
         .gc-claim-anchor { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 850; color: #713b17; text-decoration: none; }
         .gc-success-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 2px; }
 
-        .gc-list-top {
+        /* Premium Toggleable History Dropdown */
+        .gc-history-toggle {
+          width: 100%;
           display: flex;
           align-items: center;
           justify-content: space-between;
-          font-size: 12px;
-          font-weight: 900;
+          gap: 10px;
+          padding: 10px 12px;
+          border-radius: 11px;
+          background: linear-gradient(135deg, #faf6f0 0%, #f3e8d8 100%);
+          border: 1.5px solid #cbb499;
           color: #3d1f10;
-          margin-bottom: 8px;
+          text-align: left;
+          transition: all 0.18s ease;
+        }
+
+        .gc-history-toggle:hover {
+          background: linear-gradient(135deg, #fffdf9 0%, #f6ecde 100%);
+          border-color: #713b17;
+          transform: translateY(-1px);
+          box-shadow: 0 6px 16px rgba(61, 31, 16, 0.08);
+        }
+
+        .gc-history-toggle.open {
+          background: linear-gradient(135deg, #2b150b 0%, #542c13 55%, #713b17 100%);
+          border-color: #3d1f10;
+          color: #fff4e4;
+          box-shadow: 0 8px 20px rgba(61, 31, 16, 0.18);
+        }
+
+        .gc-history-toggle-left {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+        }
+
+        .gc-history-icon-badge {
+          width: 32px;
+          height: 32px;
+          border-radius: 9px;
+          background: #3d1f10;
+          color: #f3c77c;
+          display: grid;
+          place-items: center;
+          flex-shrink: 0;
+          box-shadow: 0 3px 8px rgba(61, 31, 16, 0.2);
+        }
+
+        .gc-history-toggle.open .gc-history-icon-badge {
+          background: rgba(243, 199, 124, 0.18);
+          border: 1px solid rgba(243, 199, 124, 0.45);
+          color: #f3c77c;
+        }
+
+        .gc-history-title-group {
+          display: flex;
+          flex-direction: column;
+          gap: 1px;
+          min-width: 0;
+        }
+
+        .gc-history-title-group strong {
+          font-size: 12px;
+          font-weight: 950;
+          color: inherit;
+          line-height: 1.2;
+        }
+
+        .gc-history-title-group small {
+          font-size: 10px;
+          font-weight: 750;
+          color: #713b17;
+          line-height: 1.2;
+        }
+
+        .gc-history-toggle.open .gc-history-title-group small {
+          color: #f3c77c;
+        }
+
+        .gc-history-toggle-right {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
         }
 
         .gc-count-pill {
-          padding: 2px 8px;
+          padding: 3px 9px;
           border-radius: 999px;
           background: #f2e4d2;
           border: 1px solid #d5b998;
           color: #3d1f10;
           font-size: 10px;
           font-weight: 950;
+        }
+
+        .gc-history-toggle.open .gc-count-pill {
+          background: #f3c77c;
+          border-color: #f3c77c;
+          color: #2b150b;
+        }
+
+        .gc-refresh-chip {
+          width: 26px;
+          height: 26px;
+          border-radius: 8px;
+          background: rgba(255, 255, 255, 0.14);
+          border: 1px solid rgba(243, 199, 124, 0.35);
+          color: #f3c77c;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          transition: all 0.15s ease;
+        }
+
+        .gc-refresh-chip:hover {
+          background: rgba(243, 199, 124, 0.25);
+          transform: scale(1.04);
+        }
+
+        .gc-chevron-badge {
+          width: 26px;
+          height: 26px;
+          border-radius: 8px;
+          background: #efe2d0;
+          border: 1px solid #d4bc9d;
+          color: #3d1f10;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease;
+        }
+
+        .gc-history-toggle.open .gc-chevron-badge {
+          background: rgba(255, 255, 255, 0.14);
+          border-color: rgba(243, 199, 124, 0.35);
+          color: #f3c77c;
+        }
+
+        .gc-chevron-badge.open {
+          transform: rotate(180deg);
+        }
+
+        .gc-history-drawer {
+          margin-top: 10px;
+          padding-top: 10px;
+          border-top: 1px dashed #d8c3a8;
         }
 
         .gc-items-stack { display: flex; flex-direction: column; gap: 7px; }

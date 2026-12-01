@@ -18,7 +18,9 @@ import {
   Check,
   Coins,
   ArrowUp,
-  Loader2
+  Loader2,
+  History,
+  RefreshCw
 } from "lucide-react";
 
 const API_BASE =
@@ -192,7 +194,10 @@ function isGiftCardSellTx(tx) {
     return true;
   }
 
-  return descStr.includes("gift card") && (descStr.includes("sell") || descStr.includes("sold"));
+  return (
+    descStr.includes("gift card") &&
+    (descStr.includes("sell") || descStr.includes("sold"))
+  );
 }
 
 function normalizeGiftCardSellTx(tx, idx = 0) {
@@ -409,6 +414,7 @@ export default function GiftCardSellPage({
   const [trades, setTrades] = useState(() =>
     isGuestPreview || !currentUser ? [] : readCachedGiftCardSellHistory()
   );
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeTimerSec, setActiveTimerSec] = useState(null);
@@ -516,6 +522,7 @@ export default function GiftCardSellPage({
 
     if (!isSignedIn) {
       setTrades([]);
+      setIsHistoryOpen(false);
       setReceipt(null);
       setActiveTradeId(null);
       setActiveTimerSec(null);
@@ -637,6 +644,27 @@ export default function GiftCardSellPage({
     }
   };
 
+  const handleToggleHistory = () => {
+    const nextOpen = !isHistoryOpen;
+    setIsHistoryOpen(nextOpen);
+    if (nextOpen && isSignedIn) {
+      const activeUserId = readStoredUserId(currentUser);
+      if (activeUserId) {
+        fetchGiftCardSellHistory(activeUserId);
+      }
+    }
+  };
+
+  const handleRefreshHistory = (e) => {
+    e.stopPropagation();
+    if (!isSignedIn || isLoadingHistory) return;
+    const activeUserId = readStoredUserId(currentUser);
+    if (activeUserId) {
+      lastUserSyncRef.current = Date.now();
+      fetchGiftCardSellHistory(activeUserId);
+    }
+  };
+
   const handleSellSubmit = async (e) => {
     e.preventDefault();
     setAlert(null);
@@ -727,7 +755,8 @@ export default function GiftCardSellPage({
         reference: tradeId,
         type: "gift_card_sell",
         amount: serverOrder.amount ?? amount,
-        payoutNGN: serverOrder.payoutNGN ?? serverOrder.payout_ngn ?? estimatedPayoutNGN,
+        payoutNGN:
+          serverOrder.payoutNGN ?? serverOrder.payout_ngn ?? estimatedPayoutNGN,
         currency: activeCountry.currency,
         status: serverOrder.status || "Manual Queue",
         remainingSec: MANUAL_REVIEW_SECONDS,
@@ -752,7 +781,9 @@ export default function GiftCardSellPage({
 
       setTrades((prev) => [
         newTrade,
-        ...prev.filter((t) => t.reference !== newTrade.reference && t.id !== newTrade.id)
+        ...prev.filter(
+          (t) => t.reference !== newTrade.reference && t.id !== newTrade.id
+        )
       ]);
       setActiveTradeId(tradeId);
       setActiveTimerSec(MANUAL_REVIEW_SECONDS);
@@ -1270,65 +1301,118 @@ export default function GiftCardSellPage({
           </form>
         )}
 
-        {/* History (Database-backed gift card sell transactions) */}
-        <section className="card gcs-step-box gcs-delay-4" style={{ zIndex: 5 }}>
-          <div className="gcs-list-top">
-            <span>History</span>
-            <span className="gcs-count-pill tabular-nums">{trades.length}</span>
-          </div>
-
-          {isLoadingHistory && trades.length === 0 ? (
-            <div className="gcs-empty-state">
-              <Loader2 size={13} className="spinning-loader" />
-              <span>Loading gift card sell history...</span>
-            </div>
-          ) : !isSignedIn || trades.length === 0 ? (
-            <div className="gcs-empty-state">
-              <span>
-                {!isSignedIn
-                  ? "Sign in to view your gift card sell history."
-                  : "No gift card sell transactions yet."}
+        {/* Premium Toggleable History Dropdown Section */}
+        <section
+          className={`card gcs-step-box gcs-history-box gcs-delay-4 ${
+            isHistoryOpen ? "expanded" : ""
+          }`}
+          style={{ zIndex: 5 }}
+        >
+          <button
+            type="button"
+            className={`gcs-history-toggle ${isHistoryOpen ? "open" : ""}`}
+            onClick={handleToggleHistory}
+            aria-expanded={isHistoryOpen}
+          >
+            <span className="gcs-history-toggle-left">
+              <span className="gcs-history-icon-badge">
+                <History size={14} />
               </span>
-            </div>
-          ) : (
-            <div className="gcs-items-stack">
-              {trades.map((tr, idx) => {
-                const isQueue = tr.status === "Manual Queue";
-                return (
-                  <button
-                    key={tr.id}
-                    type="button"
-                    style={{ animationDelay: `${idx * 45}ms` }}
-                    className="gcs-row-item gcs-item-stagger"
-                    onClick={() => setReceipt(tr)}
-                  >
-                    <div className="gcs-row-left-group">
-                      <span className="gcs-q-ico">
-                        <Gift size={13} />
-                      </span>
-                      <div>
-                        <strong>
-                          {tr.brand}
-                          {tr.amount > 0
-                            ? ` · ${tr.symbol}${tr.amount} ${tr.code}`
-                            : ""}
-                        </strong>
-                        <small>
-                          {tr.cardType} · {tr.rangeLabel} · {tr.method}
-                        </small>
-                      </div>
-                    </div>
-                    <div className="gcs-row-right">
-                      <strong className="gcs-payout-ok tabular-nums">
-                        +{formatFromNGN(tr.payoutNGN)}
-                      </strong>
-                      <span className={`status-pill ${isQueue ? "pending" : "success"}`}>
-                        {isQueue ? `Manual ${formatTimer(tr.remainingSec)}` : tr.status}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+              <span className="gcs-history-title-group">
+                <strong>Sell History</strong>
+                <small>
+                  {isHistoryOpen ? "Hide database trades" : "View database trades"}
+                </small>
+              </span>
+            </span>
+
+            <span className="gcs-history-toggle-right">
+              <span className="gcs-count-pill tabular-nums">{trades.length}</span>
+              {isSignedIn && isHistoryOpen && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="gcs-refresh-chip"
+                  onClick={handleRefreshHistory}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleRefreshHistory(e);
+                    }
+                  }}
+                  title="Refresh sell history"
+                  aria-label="Refresh sell history"
+                >
+                  <RefreshCw
+                    size={12}
+                    className={isLoadingHistory ? "spinning-loader" : ""}
+                  />
+                </span>
+              )}
+              <span className={`gcs-chevron-badge ${isHistoryOpen ? "open" : ""}`}>
+                <ChevronDown size={15} />
+              </span>
+            </span>
+          </button>
+
+          {isHistoryOpen && (
+            <div className="gcs-history-drawer gcs-delay-pop">
+              {isLoadingHistory && trades.length === 0 ? (
+                <div className="gcs-empty-state">
+                  <Loader2 size={13} className="spinning-loader" />
+                  <span>Loading gift card sell history...</span>
+                </div>
+              ) : !isSignedIn || trades.length === 0 ? (
+                <div className="gcs-empty-state">
+                  <span>
+                    {!isSignedIn
+                      ? "Sign in to view your gift card sell history."
+                      : "No gift card sell transactions yet."}
+                  </span>
+                </div>
+              ) : (
+                <div className="gcs-items-stack">
+                  {trades.map((tr, idx) => {
+                    const isQueue = tr.status === "Manual Queue";
+                    return (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
+                        className="gcs-row-item gcs-item-stagger"
+                        onClick={() => setReceipt(tr)}
+                      >
+                        <div className="gcs-row-left-group">
+                          <span className="gcs-q-ico">
+                            <Gift size={13} />
+                          </span>
+                          <div>
+                            <strong>
+                              {tr.brand}
+                              {tr.amount > 0
+                                ? ` · ${tr.symbol}${tr.amount} ${tr.code}`
+                                : ""}
+                            </strong>
+                            <small>
+                              {tr.cardType} · {tr.rangeLabel} · {tr.method}
+                            </small>
+                          </div>
+                        </div>
+                        <div className="gcs-row-right">
+                          <strong className="gcs-payout-ok tabular-nums">
+                            +{formatFromNGN(tr.payoutNGN)}
+                          </strong>
+                          <span
+                            className={`status-pill ${isQueue ? "pending" : "success"}`}
+                          >
+                            {isQueue ? `Manual ${formatTimer(tr.remainingSec)}` : tr.status}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1648,6 +1732,11 @@ export default function GiftCardSellPage({
         .gcs-step-box:hover {
           border-color: #8c522b !important;
           box-shadow: 0 10px 28px rgba(61, 31, 16, 0.08) !important;
+        }
+
+        .gcs-history-box.expanded {
+          border-color: #713b17 !important;
+          box-shadow: 0 12px 30px rgba(61, 31, 16, 0.09) !important;
         }
 
         .gcs-step-header {
@@ -2095,24 +2184,154 @@ export default function GiftCardSellPage({
           color: #542c13;
         }
 
-        .gcs-list-top {
+        /* Premium Toggleable History Dropdown */
+        .gcs-history-toggle {
+          width: 100%;
           display: flex;
           align-items: center;
           justify-content: space-between;
-          font-size: 12px;
-          font-weight: 900;
+          gap: 10px;
+          padding: 10px 12px;
+          border-radius: 11px;
+          background: linear-gradient(135deg, #faf6f0 0%, #f3e8d8 100%);
+          border: 1.5px solid #cbb499;
           color: #3d1f10;
-          margin-bottom: 8px;
+          text-align: left;
+          transition: all 0.18s ease;
+        }
+
+        .gcs-history-toggle:hover {
+          background: linear-gradient(135deg, #fffdf9 0%, #f6ecde 100%);
+          border-color: #713b17;
+          transform: translateY(-1px);
+          box-shadow: 0 6px 16px rgba(61, 31, 16, 0.08);
+        }
+
+        .gcs-history-toggle.open {
+          background: linear-gradient(135deg, #2b150b 0%, #542c13 55%, #713b17 100%);
+          border-color: #3d1f10;
+          color: #fff4e4;
+          box-shadow: 0 8px 20px rgba(61, 31, 16, 0.18);
+        }
+
+        .gcs-history-toggle-left {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+        }
+
+        .gcs-history-icon-badge {
+          width: 32px;
+          height: 32px;
+          border-radius: 9px;
+          background: #3d1f10;
+          color: #f3c77c;
+          display: grid;
+          place-items: center;
+          flex-shrink: 0;
+          box-shadow: 0 3px 8px rgba(61, 31, 16, 0.2);
+        }
+
+        .gcs-history-toggle.open .gcs-history-icon-badge {
+          background: rgba(243, 199, 124, 0.18);
+          border: 1px solid rgba(243, 199, 124, 0.45);
+          color: #f3c77c;
+        }
+
+        .gcs-history-title-group {
+          display: flex;
+          flex-direction: column;
+          gap: 1px;
+          min-width: 0;
+        }
+
+        .gcs-history-title-group strong {
+          font-size: 12px;
+          font-weight: 950;
+          color: inherit;
+          line-height: 1.2;
+        }
+
+        .gcs-history-title-group small {
+          font-size: 10px;
+          font-weight: 750;
+          color: #713b17;
+          line-height: 1.2;
+        }
+
+        .gcs-history-toggle.open .gcs-history-title-group small {
+          color: #f3c77c;
+        }
+
+        .gcs-history-toggle-right {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
         }
 
         .gcs-count-pill {
-          padding: 2px 8px;
+          padding: 3px 9px;
           border-radius: 999px;
           background: #f2e4d2;
           border: 1px solid #d5b998;
           color: #3d1f10;
           font-size: 10px;
           font-weight: 950;
+        }
+
+        .gcs-history-toggle.open .gcs-count-pill {
+          background: #f3c77c;
+          border-color: #f3c77c;
+          color: #2b150b;
+        }
+
+        .gcs-refresh-chip {
+          width: 26px;
+          height: 26px;
+          border-radius: 8px;
+          background: rgba(255, 255, 255, 0.14);
+          border: 1px solid rgba(243, 199, 124, 0.35);
+          color: #f3c77c;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          transition: all 0.15s ease;
+        }
+
+        .gcs-refresh-chip:hover {
+          background: rgba(243, 199, 124, 0.25);
+          transform: scale(1.04);
+        }
+
+        .gcs-chevron-badge {
+          width: 26px;
+          height: 26px;
+          border-radius: 8px;
+          background: #efe2d0;
+          border: 1px solid #d4bc9d;
+          color: #3d1f10;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease;
+        }
+
+        .gcs-history-toggle.open .gcs-chevron-badge {
+          background: rgba(255, 255, 255, 0.14);
+          border-color: rgba(243, 199, 124, 0.35);
+          color: #f3c77c;
+        }
+
+        .gcs-chevron-badge.open {
+          transform: rotate(180deg);
+        }
+
+        .gcs-history-drawer {
+          margin-top: 10px;
+          padding-top: 10px;
+          border-top: 1px dashed #d8c3a8;
         }
 
         .gcs-empty-state {
