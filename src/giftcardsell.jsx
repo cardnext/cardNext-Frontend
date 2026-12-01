@@ -1,5 +1,5 @@
 // giftcardsell.jsx
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
   Gift,
   ArrowRight,
@@ -7,28 +7,41 @@ import {
   CheckCircle2,
   Clock,
   ShieldCheck,
-  Sparkles,
   FileImage,
   KeyRound,
   CreditCard,
   Send,
-  Layers,
   X,
   Info,
   Wallet,
-  Timer,
+  ChevronDown,
+  Check,
+  Coins,
+  ArrowUp,
+  Loader2
 } from "lucide-react";
+
+const API_BASE =
+  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE) ||
+  "http://localhost:5000";
 
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 const MANUAL_REVIEW_SECONDS = 15 * 60;
+const USER_SYNC_COOLDOWN_MS = 15000;
 
-const CATEGORIES = [
-  "All",
-  "Digital & App Store",
-  "E-Commerce & Retail",
-  "Gaming",
-  "Lifestyle",
+const CURRENCIES = {
+  NGN: { symbol: "₦", rate: 1500, label: "NGN (₦)", name: "Nigerian Naira" },
+  USD: { symbol: "$", rate: 1, label: "USD ($)", name: "US Dollar" },
+  EUR: { symbol: "€", rate: 0.92, label: "EUR (€)", name: "Euro" },
+  GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" }
+};
+
+const SELL_COUNTRIES = [
+  { code: "US", name: "United States", flag: "🇺🇸", currency: "USD", symbol: "$", baseRate: 1240 },
+  { code: "GB", name: "United Kingdom", flag: "🇬🇧", currency: "GBP", symbol: "£", baseRate: 1560 },
+  { code: "EU", name: "Europe (EUR)", flag: "🇪🇺", currency: "EUR", symbol: "€", baseRate: 1330 },
+  { code: "CA", name: "Canada", flag: "🇨🇦", currency: "CAD", symbol: "C$", baseRate: 890 }
 ];
 
 const GIFT_CARD_CATALOG = [
@@ -40,7 +53,7 @@ const GIFT_CARD_CATALOG = [
     bg: "#1b140f",
     fg: "#f3c77c",
     multiplier: 1.0,
-    etaMins: 10,
+    etaMins: 10
   },
   {
     id: "amazon",
@@ -50,7 +63,7 @@ const GIFT_CARD_CATALOG = [
     bg: "#713b17",
     fg: "#ffffff",
     multiplier: 0.94,
-    etaMins: 15,
+    etaMins: 15
   },
   {
     id: "steam",
@@ -60,7 +73,7 @@ const GIFT_CARD_CATALOG = [
     bg: "#2b190e",
     fg: "#f3c77c",
     multiplier: 0.97,
-    etaMins: 10,
+    etaMins: 10
   },
   {
     id: "google-play",
@@ -70,7 +83,7 @@ const GIFT_CARD_CATALOG = [
     bg: "#8c522b",
     fg: "#ffffff",
     multiplier: 0.92,
-    etaMins: 12,
+    etaMins: 12
   },
   {
     id: "xbox",
@@ -80,7 +93,7 @@ const GIFT_CARD_CATALOG = [
     bg: "#3d1f10",
     fg: "#f3c77c",
     multiplier: 0.91,
-    etaMins: 15,
+    etaMins: 15
   },
   {
     id: "sephora",
@@ -90,8 +103,8 @@ const GIFT_CARD_CATALOG = [
     bg: "#542c13",
     fg: "#f3c77c",
     multiplier: 0.89,
-    etaMins: 20,
-  },
+    etaMins: 20
+  }
 ];
 
 const CARD_TYPES = ["E-Code", "Physical Card"];
@@ -99,56 +112,28 @@ const CARD_TYPES = ["E-Code", "Physical Card"];
 const DELIVERY_METHODS = [
   { id: "code", label: "Code & Upload", icon: KeyRound },
   { id: "upload", label: "Photo Only", icon: Upload },
-  { id: "transfer", label: "Direct / Escrow", icon: Send },
+  { id: "transfer", label: "Direct / Escrow", icon: Send }
 ];
 
-const CARD_CURRENCIES = [
-  { code: "USD", symbol: "$", baseRate: 1240 },
-  { code: "GBP", symbol: "£", baseRate: 1560 },
-  { code: "EUR", symbol: "€", baseRate: 1330 },
-  { code: "CAD", symbol: "C$", baseRate: 890 },
-];
-
-// Range tiers directly affect the effective NGN rate
 const RANGE_TIERS = [
-  { id: "r1", label: "$10 – $49", min: 10, max: 49, bonus: -0.03, tag: "Tier 1 · -3%" },
-  { id: "r2", label: "$50 – $99", min: 50, max: 99, bonus: 0.0, tag: "Tier 2 · Base" },
-  { id: "r3", label: "$100 – $249", min: 100, max: 249, bonus: 0.025, tag: "Tier 3 · +2.5%" },
-  { id: "r4", label: "$250+", min: 250, max: 999999, bonus: 0.045, tag: "Tier 4 · +4.5%" },
+  { id: "r1", label: "$10 – $49", sampleAmount: "25", bonus: -0.03, tag: "-3%" },
+  { id: "r2", label: "$50 – $99", sampleAmount: "75", bonus: 0.0, tag: "Base" },
+  { id: "r3", label: "$100 – $249", sampleAmount: "150", bonus: 0.025, tag: "+2.5%" },
+  { id: "r4", label: "$250+", sampleAmount: "300", bonus: 0.045, tag: "+4.5%" }
 ];
 
-const INITIAL_TRADES = [
-  {
-    id: "GC-9041",
-    brand: "Apple / iTunes",
-    category: "Digital & App Store",
-    cardType: "E-Code",
-    method: "Code & Upload",
-    rangeLabel: "$100 – $249",
-    symbol: "$",
-    code: "USD",
-    amount: 100,
-    payoutNGN: 127100,
-    status: "Settled",
-    remainingSec: 0,
-    time: "14:20",
-  },
-  {
-    id: "GC-9028",
-    brand: "Amazon",
-    category: "E-Commerce & Retail",
-    cardType: "Physical Card",
-    method: "Photo Only",
-    rangeLabel: "$50 – $99",
-    symbol: "$",
-    code: "USD",
-    amount: 75,
-    payoutNGN: 84180,
-    status: "Manual Queue",
-    remainingSec: 640,
-    time: "Active",
-  },
-];
+function readStoredUserId(currentUser) {
+  if (currentUser?.id) return String(currentUser.id);
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.id) return String(parsed.id);
+    }
+  } catch {}
+  const id = localStorage.getItem("userId");
+  return id && id !== "null" && id !== "undefined" ? id : null;
+}
 
 function getRangeTierForAmount(amount) {
   const val = Number(amount) || 0;
@@ -162,7 +147,7 @@ function formatNGN(val) {
   const num = Number.isFinite(Number(val)) ? Number(val) : 0;
   return `₦${num.toLocaleString(undefined, {
     minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    maximumFractionDigits: 2
   })}`;
 }
 
@@ -173,22 +158,207 @@ function formatTimer(sec) {
   return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
 }
 
-function syncWalletCache(addedNGN) {
+function parseMetadataObj(rawMeta) {
+  if (!rawMeta) return {};
+  if (typeof rawMeta === "object") return rawMeta;
+  if (typeof rawMeta === "string") {
+    try {
+      const parsed = JSON.parse(rawMeta);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function isGiftCardSellTx(tx) {
+  if (!tx || typeof tx !== "object") return false;
+  const meta = parseMetadataObj(tx.metadata);
+  const typeStr = String(tx.type || tx.transaction_type || meta.serviceType || "")
+    .trim()
+    .toLowerCase();
+  const descStr = String(tx.description || meta.description || "").toLowerCase();
+
+  if (
+    typeStr === "gift_card_sell" ||
+    typeStr === "giftcard_sell" ||
+    typeStr === "sell_gift_card" ||
+    typeStr === "sell_giftcard" ||
+    meta.serviceType === "gift_card_sell" ||
+    meta.tradeType === "sell" ||
+    meta.sellOrder === true
+  ) {
+    return true;
+  }
+
+  return descStr.includes("gift card") && (descStr.includes("sell") || descStr.includes("sold"));
+}
+
+function normalizeGiftCardSellTx(tx, idx = 0) {
+  const meta = parseMetadataObj(tx.metadata);
+  const rawDate =
+    tx.created_at || tx.createdAt || tx.dateTime || tx.date || new Date().toISOString();
+  const parsedDate = new Date(rawDate);
+  const hasValidDate = !Number.isNaN(parsedDate.getTime());
+
+  const amount = Number(
+    meta.amount ?? meta.faceAmount ?? meta.face_amount ?? tx.amount ?? 0
+  );
+  const payoutNGN = Number(
+    meta.payoutNGN ??
+      meta.payout_ngn ??
+      meta.amount_ngn ??
+      tx.payoutNGN ??
+      tx.amountNGN ??
+      tx.payout_ngn ??
+      tx.amount ??
+      0
+  );
+
+  const currencyCode = String(
+    meta.currency || meta.currency_code || meta.code || tx.currency || "USD"
+  ).toUpperCase();
+
+  const symbolMap = {
+    USD: "$",
+    GBP: "£",
+    EUR: "€",
+    CAD: "C$",
+    NGN: "₦"
+  };
+
+  const brand =
+    meta.brand ||
+    meta.brandName ||
+    meta.brand_name ||
+    meta.productName ||
+    tx.brand ||
+    tx.productName ||
+    "Gift Card";
+
+  const country =
+    meta.country ||
+    meta.countryName ||
+    meta.country_name ||
+    meta.country_code ||
+    tx.country ||
+    "Global";
+
+  const cardType = meta.cardType || meta.card_type || tx.cardType || "E-Code";
+  const method = meta.method || meta.deliveryMethod || tx.method || "Code & Upload";
+  const rangeLabel =
+    meta.rangeLabel || meta.range_label || getRangeTierForAmount(amount).label;
+
+  const rawStatus = String(tx.status || "Manual Queue");
+  const isQueue =
+    rawStatus.toLowerCase().includes("queue") ||
+    rawStatus.toLowerCase().includes("pending") ||
+    rawStatus.toLowerCase().includes("review");
+
+  const remainingSec = isQueue
+    ? Math.max(
+        0,
+        Number(meta.remainingSec ?? tx.remainingSec ?? MANUAL_REVIEW_SECONDS) || 0
+      )
+    : 0;
+
+  return {
+    id: String(tx.id || tx.reference || tx.tx_ref || `GC-SELL-${idx + 1}`),
+    reference: String(tx.reference || tx.tx_ref || tx.id || `GC-SELL-${idx + 1}`),
+    brand,
+    category: meta.category || tx.category || "Gift Card Sale",
+    country,
+    cardType,
+    method,
+    rangeLabel,
+    symbol: meta.symbol || tx.symbol || symbolMap[currencyCode] || "$",
+    code: currencyCode,
+    amount: Number.isFinite(amount) && amount > 0 ? amount : 0,
+    payoutNGN: Number.isFinite(payoutNGN) ? Math.abs(payoutNGN) : 0,
+    status: isQueue ? "Manual Queue" : rawStatus,
+    remainingSec,
+    time: hasValidDate
+      ? parsedDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : isQueue
+      ? formatTimer(remainingSec)
+      : "Recent",
+    timestamp: hasValidDate ? parsedDate.getTime() : 0
+  };
+}
+
+function extractGiftCardSellHistoryFromPayload(payload) {
+  const candidates = [
+    payload?.trades,
+    payload?.data?.trades,
+    payload?.orders,
+    payload?.data?.orders,
+    payload?.transactions,
+    payload?.data?.transactions,
+    payload?.history,
+    payload?.data?.history,
+    Array.isArray(payload?.data) ? payload.data : null,
+    Array.isArray(payload) ? payload : null
+  ];
+
+  const rawList = candidates.find((arr) => Array.isArray(arr)) || [];
+  const filtered = rawList.filter(isGiftCardSellTx).map(normalizeGiftCardSellTx);
+
+  const seen = new Set();
+  return filtered
+    .filter((item) => {
+      const key = `${item.reference}::${item.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.timestamp - a.timestamp);
+}
+
+function readCachedGiftCardSellHistory() {
+  try {
+    const raw = localStorage.getItem(WALLET_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return extractGiftCardSellHistoryFromPayload(parsed);
+  } catch {
+    return [];
+  }
+}
+
+function syncWalletCacheAndTx(addedNGN, txRecord = null) {
   try {
     const raw = localStorage.getItem(WALLET_CACHE_KEY);
     const prev = raw ? JSON.parse(raw) : {};
-    const prevBal = Number(prev?.balanceData?.walletBalance ?? prev?.walletBalance ?? 0) || 0;
-    const nextBal = prevBal + addedNGN;
+    const prevBal =
+      Number(prev?.balanceData?.walletBalance ?? prev?.walletBalance ?? 0) || 0;
+    const nextBal = prevBal + Number(addedNGN || 0);
     const nextBalanceData = {
       ...(prev.balanceData || {}),
       walletBalance: nextBal,
-      netWorthUSD: nextBal / 1500,
-      liquidity: formatNGN(nextBal),
+      netWorthUSD: nextBal / CURRENCIES.NGN.rate,
+      liquidity: formatNGN(nextBal)
     };
+
+    const existingTxs = Array.isArray(prev.transactions) ? prev.transactions : [];
+    const nextTxs = txRecord
+      ? [
+          txRecord,
+          ...existingTxs.filter(
+            (t) =>
+              !(
+                (txRecord.reference && t.reference === txRecord.reference) ||
+                (txRecord.id && String(t.id) === String(txRecord.id))
+              )
+          )
+        ]
+      : existingTxs;
+
     const nextCache = {
       ...prev,
       balanceData: nextBalanceData,
-      updatedAt: Date.now(),
+      transactions: nextTxs,
+      updatedAt: Date.now()
     };
     localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(nextCache));
     window.dispatchEvent(
@@ -196,7 +366,8 @@ function syncWalletCache(addedNGN) {
         detail: {
           balanceData: nextBalanceData,
           walletBalance: nextBal,
-        },
+          transactions: nextTxs
+        }
       })
     );
   } catch {}
@@ -208,37 +379,177 @@ export default function GiftCardSellPage({
   onGuestAction,
   onRequireAuth,
   walletBalance = 0,
-  setWalletBalance,
+  setWalletBalance
 }) {
   const isSignedIn = Boolean(
     !isGuestPreview && currentUser && (currentUser.id || currentUser.email)
   );
 
-  const [category, setCategory] = useState("All");
-  const [brandId, setBrandId] = useState(GIFT_CARD_CATALOG[0].id);
+  const [currentCurrency, setCurrentCurrency] = useState("NGN");
+  const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
+  const currencyDropdownRef = useRef(null);
+
+  // Step 1: Gift Card dropdown
+  const [brandId, setBrandId] = useState("");
+  const [isBrandOpen, setIsBrandOpen] = useState(false);
+  const brandRef = useRef(null);
+
+  // Step 2: Country dropdown
+  const [countryCode, setCountryCode] = useState("");
+  const [isCountryOpen, setIsCountryOpen] = useState(false);
+  const countryRef = useRef(null);
+
+  // Step 3: Card & submission details
   const [cardType, setCardType] = useState("E-Code");
   const [method, setMethod] = useState("code");
-  const [currencyCode, setCurrencyCode] = useState("USD");
   const [amountStr, setAmountStr] = useState("100");
   const [cardCode, setCardCode] = useState("");
   const [transferRef, setTransferRef] = useState("");
   const [fileName, setFileName] = useState("");
-  const [trades, setTrades] = useState(INITIAL_TRADES);
+  const [trades, setTrades] = useState(() =>
+    isGuestPreview || !currentUser ? [] : readCachedGiftCardSellHistory()
+  );
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeTimerSec, setActiveTimerSec] = useState(null);
   const [activeTradeId, setActiveTradeId] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [alert, setAlert] = useState(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
   const fileInputRef = useRef(null);
+  const lastUserSyncRef = useRef(0);
+  const isMountedRef = useRef(true);
 
-  // Live countdown timer for manual admin review
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleScroll = () => setShowScrollTop(window.scrollY > 260);
+    handleScroll();
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => window.removeEventListener("scroll", handleScroll);
+  }, []);
+
+  useEffect(() => {
+    const onOutsideClick = (e) => {
+      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(e.target)) {
+        setIsCurrencyDropdownOpen(false);
+      }
+      if (brandRef.current && !brandRef.current.contains(e.target)) {
+        setIsBrandOpen(false);
+      }
+      if (countryRef.current && !countryRef.current.contains(e.target)) {
+        setIsCountryOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutsideClick);
+    return () => document.removeEventListener("mousedown", onOutsideClick);
+  }, []);
+
+  useEffect(() => {
+    const onWalletUpdated = (e) => {
+      if (!isSignedIn || !isMountedRef.current) return;
+      const detail = e?.detail;
+      if (detail && Array.isArray(detail.transactions)) {
+        setTrades(extractGiftCardSellHistoryFromPayload(detail));
+      } else {
+        setTrades(readCachedGiftCardSellHistory());
+      }
+    };
+    window.addEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
+    return () => window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
+  }, [isSignedIn]);
+
+  const fetchGiftCardSellHistory = useCallback(
+    async (targetUserId, signal = undefined) => {
+      if (!isSignedIn || !targetUserId) {
+        if (isMountedRef.current) {
+          setTrades([]);
+          setIsLoadingHistory(false);
+        }
+        return;
+      }
+
+      if (isMountedRef.current) {
+        setIsLoadingHistory(true);
+      }
+
+      const endpoints = [
+        `${API_BASE}/api/gift-cards/sell/orders/${targetUserId}`,
+        `${API_BASE}/api/gift-cards/sell/history/${targetUserId}`,
+        `${API_BASE}/api/wallet/transactions/${targetUserId}`
+      ];
+
+      for (const url of endpoints) {
+        try {
+          const res = await fetch(url, { signal });
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (!isMountedRef.current) return;
+
+          const parsedHistory = extractGiftCardSellHistoryFromPayload(data);
+          if (parsedHistory.length > 0) {
+            setTrades(parsedHistory);
+            setIsLoadingHistory(false);
+            return;
+          }
+        } catch (err) {
+          if (err?.name === "AbortError") return;
+        }
+      }
+
+      if (isMountedRef.current) {
+        setTrades(readCachedGiftCardSellHistory());
+        setIsLoadingHistory(false);
+      }
+    },
+    [isSignedIn]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    if (!isSignedIn) {
+      setTrades([]);
+      setReceipt(null);
+      setActiveTradeId(null);
+      setActiveTimerSec(null);
+      return () => controller.abort();
+    }
+
+    const syncHistory = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastUserSyncRef.current < USER_SYNC_COOLDOWN_MS) return;
+      lastUserSyncRef.current = now;
+
+      const activeUserId = readStoredUserId(currentUser);
+      if (!activeUserId) return;
+      fetchGiftCardSellHistory(activeUserId, controller.signal);
+    };
+
+    const handleFocus = () => syncHistory(false);
+    const handleStorage = () => syncHistory(true);
+
+    syncHistory(true);
+
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      controller.abort();
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [isSignedIn, currentUser, fetchGiftCardSellHistory]);
+
   useEffect(() => {
     if (activeTimerSec === null || activeTimerSec <= 0) return;
     const interval = setInterval(() => {
-      setActiveTimerSec((prev) => {
-        if (prev === null || prev <= 1) return 0;
-        return prev - 1;
-      });
+      setActiveTimerSec((prev) => (prev === null || prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(interval);
   }, [activeTimerSec]);
@@ -246,31 +557,38 @@ export default function GiftCardSellPage({
   useEffect(() => {
     const interval = setInterval(() => {
       setTrades((prev) =>
-        prev.map((t) => {
-          if (t.status === "Manual Queue" && t.remainingSec > 0) {
-            return { ...t, remainingSec: t.remainingSec - 1 };
-          }
-          return t;
-        })
+        prev.map((t) =>
+          t.status === "Manual Queue" && t.remainingSec > 0
+            ? { ...t, remainingSec: t.remainingSec - 1 }
+            : t
+        )
       );
     }, 1000);
     return () => clearInterval(interval);
   }, []);
 
-  const visibleBrands = useMemo(() => {
-    if (category === "All") return GIFT_CARD_CATALOG;
-    return GIFT_CARD_CATALOG.filter((b) => b.category === category);
-  }, [category]);
+  const formatFromNGN = useCallback(
+    (amountInNGN) => {
+      const numericNGN = Number(amountInNGN || 0);
+      const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
+      const inUSD = numericNGN / CURRENCIES.NGN.rate;
+      const converted = inUSD * curr.rate;
+      return `${curr.symbol}${converted.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      })}`;
+    },
+    [currentCurrency]
+  );
 
-  const activeBrand = useMemo(() => {
-    const found = GIFT_CARD_CATALOG.find((b) => b.id === brandId);
-    if (found && (category === "All" || found.category === category)) return found;
-    return visibleBrands[0] || GIFT_CARD_CATALOG[0];
-  }, [brandId, category, visibleBrands]);
+  const activeBrand = useMemo(
+    () => GIFT_CARD_CATALOG.find((b) => b.id === brandId) || null,
+    [brandId]
+  );
 
-  const activeCurrency = useMemo(
-    () => CARD_CURRENCIES.find((c) => c.code === currencyCode) || CARD_CURRENCIES[0],
-    [currencyCode]
+  const activeCountry = useMemo(
+    () => SELL_COUNTRIES.find((c) => c.code === countryCode) || null,
+    [countryCode]
   );
 
   const amount = useMemo(() => {
@@ -280,30 +598,35 @@ export default function GiftCardSellPage({
 
   const rangeTier = useMemo(() => getRangeTierForAmount(amount), [amount]);
 
-  // Price dynamically reflects brand, card type, currency, and range tier
   const ratePerUnit = useMemo(() => {
+    if (!activeBrand || !activeCountry) return 0;
     const typeFactor = cardType === "Physical Card" ? 0.97 : 1.0;
     const rangeFactor = 1 + rangeTier.bonus;
     return Math.round(
-      activeCurrency.baseRate * activeBrand.multiplier * typeFactor * rangeFactor
+      activeCountry.baseRate * activeBrand.multiplier * typeFactor * rangeFactor
     );
-  }, [activeCurrency, activeBrand, cardType, rangeTier]);
+  }, [activeCountry, activeBrand, cardType, rangeTier]);
 
-  const estimatedPayout = useMemo(
+  const estimatedPayoutNGN = useMemo(
     () => Math.round(amount * ratePerUnit),
     [amount, ratePerUnit]
   );
 
-  const handleSelectRange = (tier) => {
-    setRangeTierAmount(tier);
+  const handleSelectBrand = (brand) => {
+    setBrandId(brand.id);
+    setCountryCode("");
+    setIsBrandOpen(false);
+    setIsCountryOpen(false);
+    setIsCurrencyDropdownOpen(false);
     setAlert(null);
   };
 
-  const setRangeTierAmount = (tier) => {
-    if (tier.id === "r1") setAmountStr("25");
-    else if (tier.id === "r2") setAmountStr("75");
-    else if (tier.id === "r3") setAmountStr("150");
-    else setAmountStr("300");
+  const handleSelectCountry = (country) => {
+    setCountryCode(country.code);
+    setIsCountryOpen(false);
+    setIsBrandOpen(false);
+    setIsCurrencyDropdownOpen(false);
+    setAlert(null);
   };
 
   const handleFilePick = (e) => {
@@ -314,7 +637,7 @@ export default function GiftCardSellPage({
     }
   };
 
-  const handleSellSubmit = (e) => {
+  const handleSellSubmit = async (e) => {
     e.preventDefault();
     setAlert(null);
 
@@ -324,6 +647,14 @@ export default function GiftCardSellPage({
       return;
     }
 
+    if (!activeBrand) {
+      setAlert({ type: "err", msg: "Select a gift card first." });
+      return;
+    }
+    if (!activeCountry) {
+      setAlert({ type: "err", msg: "Select a card country first." });
+      return;
+    }
     if (amount <= 0) {
       setAlert({ type: "err", msg: "Enter a valid card amount." });
       return;
@@ -341,378 +672,657 @@ export default function GiftCardSellPage({
       return;
     }
 
-    const tradeId = `GC-${Math.floor(1000 + Math.random() * 9000)}`;
+    setIsSubmitting(true);
+    const activeUserId = readStoredUserId(currentUser);
     const methodLabel =
       DELIVERY_METHODS.find((m) => m.id === method)?.label || "Code & Upload";
+    const fallbackTradeId = `GC-${Math.floor(1000 + Math.random() * 9000)}`;
+    const nowIso = new Date().toISOString();
 
-    const newTrade = {
-      id: tradeId,
+    const payload = {
+      userId: activeUserId ? Number(activeUserId) || activeUserId : undefined,
+      brandId: activeBrand.id,
       brand: activeBrand.name,
       category: activeBrand.category,
+      countryCode: activeCountry.code,
+      country: activeCountry.name,
       cardType,
       method: methodLabel,
       rangeLabel: rangeTier.label,
-      symbol: activeCurrency.symbol,
-      code: activeCurrency.code,
+      currency: activeCountry.currency,
+      symbol: activeCountry.symbol,
       amount,
-      payoutNGN: estimatedPayout,
-      status: "Manual Queue",
-      remainingSec: MANUAL_REVIEW_SECONDS,
-      time: formatTimer(MANUAL_REVIEW_SECONDS),
+      ratePerUnit,
+      payoutNGN: estimatedPayoutNGN,
+      cardCode: cardCode.trim() || undefined,
+      transferRef: transferRef.trim() || undefined,
+      fileName: fileName || undefined
     };
 
-    setTrades((prev) => [newTrade, ...prev]);
-    setActiveTradeId(tradeId);
-    setActiveTimerSec(MANUAL_REVIEW_SECONDS);
+    try {
+      const res = await fetch(`${API_BASE}/api/gift-cards/sell`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
 
-    if (typeof setWalletBalance === "function") {
-      setWalletBalance((prev) => (Number(prev) || 0) + estimatedPayout);
+      let result = null;
+      if (res.ok) {
+        result = await res.json().catch(() => null);
+      }
+
+      if (!isMountedRef.current) return;
+
+      const serverOrder = result?.order || result?.trade || result?.data || {};
+      const tradeId = String(
+        serverOrder.reference ||
+          serverOrder.id ||
+          result?.reference ||
+          result?.id ||
+          fallbackTradeId
+      );
+
+      const newTrade = normalizeGiftCardSellTx({
+        id: tradeId,
+        reference: tradeId,
+        type: "gift_card_sell",
+        amount: serverOrder.amount ?? amount,
+        payoutNGN: serverOrder.payoutNGN ?? serverOrder.payout_ngn ?? estimatedPayoutNGN,
+        currency: activeCountry.currency,
+        status: serverOrder.status || "Manual Queue",
+        remainingSec: MANUAL_REVIEW_SECONDS,
+        created_at: serverOrder.created_at || nowIso,
+        metadata: {
+          serviceType: "gift_card_sell",
+          tradeType: "sell",
+          sellOrder: true,
+          brand: activeBrand.name,
+          category: activeBrand.category,
+          country: activeCountry.name,
+          cardType,
+          method: methodLabel,
+          rangeLabel: rangeTier.label,
+          symbol: activeCountry.symbol,
+          currency: activeCountry.currency,
+          amount,
+          payoutNGN: estimatedPayoutNGN,
+          remainingSec: MANUAL_REVIEW_SECONDS
+        }
+      });
+
+      setTrades((prev) => [
+        newTrade,
+        ...prev.filter((t) => t.reference !== newTrade.reference && t.id !== newTrade.id)
+      ]);
+      setActiveTradeId(tradeId);
+      setActiveTimerSec(MANUAL_REVIEW_SECONDS);
+
+      if (typeof setWalletBalance === "function") {
+        setWalletBalance((prev) => (Number(prev) || 0) + estimatedPayoutNGN);
+      }
+      syncWalletCacheAndTx(estimatedPayoutNGN, {
+        id: tradeId,
+        reference: tradeId,
+        type: "gift_card_sell",
+        amount: estimatedPayoutNGN,
+        currency: "NGN",
+        status: "Manual Queue",
+        created_at: nowIso,
+        metadata: {
+          serviceType: "gift_card_sell",
+          tradeType: "sell",
+          sellOrder: true,
+          brand: activeBrand.name,
+          category: activeBrand.category,
+          country: activeCountry.name,
+          cardType,
+          method: methodLabel,
+          rangeLabel: rangeTier.label,
+          symbol: activeCountry.symbol,
+          currency: activeCountry.currency,
+          amount,
+          payoutNGN: estimatedPayoutNGN,
+          remainingSec: MANUAL_REVIEW_SECONDS
+        }
+      });
+
+      setCardCode("");
+      setTransferRef("");
+      setFileName("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+
+      setAlert({
+        type: "ok",
+        msg: `Trade ${tradeId} queued for manual admin review (${formatTimer(
+          MANUAL_REVIEW_SECONDS
+        )}).`
+      });
+
+      if (activeUserId) {
+        lastUserSyncRef.current = Date.now();
+        await fetchGiftCardSellHistory(activeUserId);
+      }
+    } catch (err) {
+      console.error("Gift card sell submission error:", err);
+      if (isMountedRef.current) {
+        setAlert({
+          type: "err",
+          msg: "Unable to reach server to submit gift card sell order."
+        });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
-    syncWalletCache(estimatedPayout);
-
-    setCardCode("");
-    setTransferRef("");
-    setFileName("");
-    if (fileInputRef.current) fileInputRef.current.value = "";
-
-    setAlert({
-      type: "ok",
-      msg: `Trade ${tradeId} queued for manual admin review (${formatTimer(MANUAL_REVIEW_SECONDS)}).`,
-    });
   };
 
   return (
-    <div className="gcs-wrap pane-fade-in">
-      {/* Top Bar */}
-      <header className="gcs-topbar">
-        <div>
-          <span className="gcs-kicker">
-            <Sparkles size={11} /> CARDNEXT SELL DESK · ADMIN MANUAL QUEUE
-          </span>
-          <h2>Sell Gift Cards</h2>
-        </div>
+    <div className="gcs-compact-page gcs-enter-stagger">
+      {/* Neat Responsive Top Status Bar */}
+      <div
+        className="gcs-top-bar gcs-delay-1"
+        style={{ zIndex: isCurrencyDropdownOpen ? 500 : 30 }}
+      >
+        <div className="gcs-status-bar">
+          <div className="gcs-status-left">
+            <div
+              className="gcs-curr-wrap"
+              ref={currencyDropdownRef}
+              style={{ zIndex: isCurrencyDropdownOpen ? 520 : 35 }}
+            >
+              <button
+                type="button"
+                className={`gcs-pill curr-btn ${isCurrencyDropdownOpen ? "open" : ""}`}
+                onClick={() => {
+                  setIsCurrencyDropdownOpen((v) => !v);
+                  setIsBrandOpen(false);
+                  setIsCountryOpen(false);
+                }}
+                aria-label="Select display currency"
+              >
+                <span className="gcs-pill-icon">
+                  <Coins size={13} />
+                </span>
+                <span className="gcs-pill-label">{CURRENCIES[currentCurrency].label}</span>
+                <ChevronDown
+                  size={13}
+                  className={`gcs-pill-caret ${isCurrencyDropdownOpen ? "rot-180" : ""}`}
+                />
+              </button>
 
-        <div className="gcs-top-stats">
-          {activeTimerSec !== null && (
-            <div className="gcs-stat timer">
-              <Timer size={13} />
-              <span>Manual SLA</span>
-              <strong className="tabular-nums">{formatTimer(activeTimerSec)}</strong>
+              {isCurrencyDropdownOpen && (
+                <div className="gcs-dd-menu right-align top-layer gcs-delay-pop">
+                  <div className="gcs-dd-title">Display Currency</div>
+                  {Object.keys(CURRENCIES).map((curr) => {
+                    const active = currentCurrency === curr;
+                    return (
+                      <button
+                        key={curr}
+                        type="button"
+                        className={`gcs-dd-opt ${active ? "active" : ""}`}
+                        onClick={() => {
+                          setCurrentCurrency(curr);
+                          setIsCurrencyDropdownOpen(false);
+                        }}
+                      >
+                        <span>
+                          {CURRENCIES[curr].symbol} · {curr}
+                        </span>
+                        <span className="gcs-dd-meta-right">
+                          <small>{CURRENCIES[curr].name}</small>
+                          {active && <Check size={13} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-          <div className="gcs-stat">
-            <Wallet size={13} />
-            <span>Wallet</span>
-            <strong className="tabular-nums">
-              {isSignedIn ? formatNGN(walletBalance) : "Preview"}
-            </strong>
-          </div>
-          <div className="gcs-stat gold">
-            <Layers size={13} />
-            <span>Rate</span>
-            <strong className="tabular-nums">
-              ₦{ratePerUnit.toLocaleString()}/{activeCurrency.code}
-            </strong>
-          </div>
-        </div>
-      </header>
 
-      <div className="gcs-grid">
-        {/* Left Panel: Category, Brand, Type, Range */}
-        <div className="gcs-col">
-          <section className="gcs-card">
-            <div className="gcs-head">
-              <h3>Category &amp; Card</h3>
-              <div className="gcs-cat-pills" role="tablist">
-                {CATEGORIES.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    className={category === cat ? "active" : ""}
-                    onClick={() => setCategory(cat)}
-                  >
-                    {cat}
-                  </button>
-                ))}
+            {activeTimerSec !== null && (
+              <div className="gcs-pill timer gcs-delay-pop">
+                <Clock size={12} />
+                <span className="gcs-timer-prefix">SLA:</span>
+                <strong className="tabular-nums">{formatTimer(activeTimerSec)}</strong>
               </div>
-            </div>
+            )}
+          </div>
 
-            <div className="gcs-brands">
-              {visibleBrands.map((b) => {
-                const selected = b.id === activeBrand.id;
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    className={`gcs-brand ${selected ? "selected" : ""}`}
-                    onClick={() => {
-                      setBrandId(b.id);
-                      setAlert(null);
-                    }}
+          <div className="gcs-pill wallet">
+            <span className="gcs-pill-icon wallet-ic">
+              <Wallet size={13} />
+            </span>
+            <span className="gcs-wallet-copy">
+              <span className="gcs-wallet-prefix">
+                {isSignedIn ? "Wallet:" : "Preview:"}
+              </span>
+              <strong className="tabular-nums">
+                {isSignedIn ? formatFromNGN(walletBalance) : formatFromNGN(0)}
+              </strong>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Dropdown-Only Step Flow */}
+      <div className="gcs-flow-col gcs-centered-flow">
+        {/* 1. Select Gift Card * */}
+        <section
+          className="card gcs-step-box gcs-delay-2"
+          ref={brandRef}
+          style={{ zIndex: isBrandOpen ? 420 : 20 }}
+        >
+          <div className="gcs-step-header">
+            <span className="gcs-step-num">01</span>
+            <label className="gcs-step-title">
+              Select Gift Card <span>*</span>
+            </label>
+          </div>
+
+          <div className="gcs-dd-wrap">
+            <button
+              type="button"
+              className={`gcs-dd-trigger ${isBrandOpen ? "open" : ""} ${
+                activeBrand ? "filled" : ""
+              }`}
+              onClick={() => {
+                setIsBrandOpen((v) => !v);
+                setIsCountryOpen(false);
+                setIsCurrencyDropdownOpen(false);
+              }}
+            >
+              {activeBrand ? (
+                <span className="gcs-dd-selected">
+                  <span
+                    className="gcs-mini-badge"
+                    style={{ background: activeBrand.bg, color: activeBrand.fg }}
                   >
-                    <span
-                      className="gcs-brand-ico"
-                      style={{ background: b.bg, color: b.fg }}
-                    >
-                      {b.badge}
-                    </span>
-                    <div className="gcs-brand-meta">
-                      <strong>{b.name}</strong>
-                      <small>{b.category}</small>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+                    {activeBrand.badge}
+                  </span>
+                  <strong>{activeBrand.name}</strong>
+                  <small>{activeBrand.category}</small>
+                </span>
+              ) : (
+                <span className="gcs-dd-placeholder">Choose a gift card brand...</span>
+              )}
+              <ChevronDown
+                size={15}
+                className={`gcs-dd-caret ${isBrandOpen ? "rot-180" : ""}`}
+              />
+            </button>
 
-          <section className="gcs-card">
-            <div className="gcs-row-2">
-              <div>
-                <span className="gcs-label">Card Type</span>
-                <div className="gcs-seg">
-                  {CARD_TYPES.map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      className={cardType === t ? "active" : ""}
-                      onClick={() => setCardType(t)}
-                    >
-                      {t === "E-Code" ? (
-                        <KeyRound size={12} />
-                      ) : (
-                        <CreditCard size={12} />
-                      )}
-                      <span>{t}</span>
-                    </button>
-                  ))}
+            {isBrandOpen && (
+              <div className="gcs-dd-menu gcs-delay-pop">
+                <div className="gcs-dd-scroll">
+                  {GIFT_CARD_CATALOG.map((b, idx) => {
+                    const isSel = b.id === activeBrand?.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        style={{ animationDelay: `${idx * 25}ms` }}
+                        className={`gcs-dd-opt gcs-item-stagger ${isSel ? "active" : ""}`}
+                        onClick={() => handleSelectBrand(b)}
+                      >
+                        <span className="gcs-dd-row-left">
+                          <span
+                            className="gcs-mini-badge"
+                            style={{ background: b.bg, color: b.fg }}
+                          >
+                            {b.badge}
+                          </span>
+                          <strong>{b.name}</strong>
+                        </span>
+                        <span className="gcs-dd-meta-right">
+                          {b.category}
+                          {isSel && <Check size={13} />}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+            )}
+          </div>
+        </section>
 
-              <div>
-                <span className="gcs-label">Currency</span>
-                <div className="gcs-curr-row">
-                  {CARD_CURRENCIES.map((c) => (
-                    <button
-                      key={c.code}
-                      type="button"
-                      className={currencyCode === c.code ? "active" : ""}
-                      onClick={() => setCurrencyCode(c.code)}
-                    >
-                      {c.symbol} {c.code}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+        {/* 2. Select Country * */}
+        <section
+          className="card gcs-step-box gcs-delay-3"
+          ref={countryRef}
+          style={{ zIndex: isCountryOpen ? 410 : 15 }}
+        >
+          <div className="gcs-step-header">
+            <span className="gcs-step-num">02</span>
+            <label className="gcs-step-title">
+              Select Country <span>*</span>
+            </label>
+          </div>
 
-            <div className="gcs-mt">
-              <span className="gcs-label">Value Range (Affects Rate)</span>
-              <div className="gcs-range-grid">
-                {RANGE_TIERS.map((tier) => {
-                  const isTierActive = tier.id === rangeTier.id;
+          <div className="gcs-dd-wrap">
+            <button
+              type="button"
+              disabled={!activeBrand}
+              className={`gcs-dd-trigger ${isCountryOpen ? "open" : ""} ${
+                activeCountry ? "filled" : ""
+              } ${!activeBrand ? "disabled" : ""}`}
+              onClick={() => {
+                if (!activeBrand) return;
+                setIsCountryOpen((v) => !v);
+                setIsBrandOpen(false);
+                setIsCurrencyDropdownOpen(false);
+              }}
+            >
+              {!activeBrand ? (
+                <span className="gcs-dd-placeholder">Select a gift card first...</span>
+              ) : activeCountry ? (
+                <span className="gcs-dd-selected">
+                  <span className="gcs-dd-flag">{activeCountry.flag}</span>
+                  <strong>{activeCountry.name}</strong>
+                  <small>{activeCountry.currency}</small>
+                </span>
+              ) : (
+                <span className="gcs-dd-placeholder">Choose card region/country...</span>
+              )}
+              <ChevronDown
+                size={15}
+                className={`gcs-dd-caret ${isCountryOpen ? "rot-180" : ""}`}
+              />
+            </button>
+
+            {isCountryOpen && activeBrand && (
+              <div className="gcs-dd-menu gcs-delay-pop">
+                {SELL_COUNTRIES.map((sc, idx) => {
+                  const isSel = sc.code === activeCountry?.code;
                   return (
                     <button
-                      key={tier.id}
+                      key={sc.code}
                       type="button"
-                      className={`gcs-range-btn ${isTierActive ? "active" : ""}`}
-                      onClick={() => handleSelectRange(tier)}
+                      style={{ animationDelay: `${idx * 28}ms` }}
+                      className={`gcs-dd-opt gcs-item-stagger ${isSel ? "active" : ""}`}
+                      onClick={() => handleSelectCountry(sc)}
                     >
-                      <strong>{tier.label}</strong>
-                      <small>{tier.tag}</small>
+                      <span className="gcs-dd-row-left">
+                        <span className="gcs-dd-flag">{sc.flag}</span>
+                        <strong>{sc.name}</strong>
+                      </span>
+                      <span className="gcs-dd-meta-right">
+                        {sc.currency}
+                        {isSel && <Check size={13} />}
+                      </span>
                     </button>
                   );
                 })}
               </div>
+            )}
+          </div>
+        </section>
+
+        {/* 3. Card & Submission Details */}
+        {activeBrand && activeCountry && (
+          <form
+            className="card gcs-step-box gcs-reveal-delayed"
+            style={{ zIndex: 10 }}
+            onSubmit={handleSellSubmit}
+          >
+            <div className="gcs-step-header">
+              <span className="gcs-step-num">03</span>
+              <label className="gcs-step-title">Card &amp; Submission Details</label>
             </div>
 
-            <div className="gcs-mt">
-              <label htmlFor="gcs-amount" className="gcs-label">
-                Exact Amount ({activeCurrency.code})
-              </label>
-              <div className="gcs-num-box">
-                <span>{activeCurrency.symbol}</span>
-                <input
-                  id="gcs-amount"
-                  type="text"
-                  inputMode="decimal"
-                  value={amountStr}
-                  onChange={(e) => {
-                    setAmountStr(e.target.value.replace(/[^\d.]/g, ""));
-                    setAlert(null);
-                  }}
-                />
-                <span className="gcs-range-badge">{rangeTier.label}</span>
-              </div>
-            </div>
-          </section>
-        </div>
+            <div className="gcs-details-body">
+              <div className="gcs-two-compact gcs-stagger-a">
+                <div>
+                  <label className="gcs-sub-label">Format</label>
+                  <div className="gcs-seg-compact">
+                    {CARD_TYPES.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        className={cardType === t ? "active" : ""}
+                        onClick={() => setCardType(t)}
+                      >
+                        {t === "E-Code" ? (
+                          <KeyRound size={12} />
+                        ) : (
+                          <CreditCard size={12} />
+                        )}
+                        <span>{t}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-        {/* Right Panel: Delivery Method, Upload, Timer & Sell */}
-        <div className="gcs-col">
-          <form className="gcs-card" onSubmit={handleSellSubmit}>
-            <div className="gcs-payout-banner">
-              <div className="gcs-payout-top">
-                <span>PAYOUT ({rangeTier.tag})</span>
-                <span className="gcs-timer-chip tabular-nums">
-                  <Clock size={12} />{" "}
-                  {activeTimerSec !== null
-                    ? `Review: ${formatTimer(activeTimerSec)}`
-                    : "15:00 Manual SLA"}
-                </span>
+                <div>
+                  <label htmlFor="gcs-amount" className="gcs-sub-label">
+                    Amount ({activeCountry.currency}) <span>*</span>
+                  </label>
+                  <div className="gcs-amt-input">
+                    <span>{activeCountry.symbol}</span>
+                    <input
+                      id="gcs-amount"
+                      type="text"
+                      inputMode="decimal"
+                      value={amountStr}
+                      onChange={(e) => {
+                        setAmountStr(e.target.value.replace(/[^\d.]/g, ""));
+                        setAlert(null);
+                      }}
+                    />
+                  </div>
+                </div>
               </div>
-              <div className="gcs-payout-val tabular-nums">
-                {formatNGN(estimatedPayout)}
-              </div>
-              <div className="gcs-payout-sub">
-                <span>
-                  {activeBrand.name} · {cardType} · {activeCurrency.symbol}
-                  {amount || 0} {activeCurrency.code}
-                </span>
-                <span className="tabular-nums">
-                  ₦{ratePerUnit.toLocaleString()}/{activeCurrency.code}
-                </span>
-              </div>
-            </div>
 
-            <span className="gcs-label">Submission Method</span>
-            <div className="gcs-method-tabs">
-              {DELIVERY_METHODS.map((m) => {
-                const Icon = m.icon;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className={method === m.id ? "active" : ""}
-                    onClick={() => {
-                      setMethod(m.id);
-                      setAlert(null);
-                    }}
-                  >
-                    <Icon size={13} />
-                    <span>{m.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+              <div className="gcs-field-block gcs-stagger-b">
+                <label className="gcs-sub-label">Value Tier</label>
+                <div className="gcs-tier-row">
+                  {RANGE_TIERS.map((tier) => (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      className={`gcs-tier-btn ${
+                        tier.id === rangeTier.id ? "active" : ""
+                      }`}
+                      onClick={() => {
+                        setAmountStr(tier.sampleAmount);
+                        setAlert(null);
+                      }}
+                    >
+                      <strong>{tier.label}</strong>
+                      <small>{tier.tag}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-            {method === "code" && (
-              <div className="gcs-mt">
-                <label htmlFor="gcs-code" className="gcs-label">
-                  Gift Card Code
+              <div className="gcs-price-strip highlight gcs-stagger-c">
+                <div className="gcs-payout-meta">
+                  <span>
+                    Estimated Payout ({rangeTier.label} · ₦
+                    {ratePerUnit.toLocaleString()}/{activeCountry.currency})
+                  </span>
+                  <small>Est. review ~{activeBrand.etaMins} mins</small>
+                </div>
+                <strong className="tabular-nums">
+                  {formatFromNGN(estimatedPayoutNGN)}
+                </strong>
+              </div>
+
+              <div className="gcs-field-block gcs-stagger-d">
+                <label className="gcs-sub-label">Submission Method</label>
+                <div className="gcs-method-row">
+                  {DELIVERY_METHODS.map((m) => {
+                    const Icon = m.icon;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={method === m.id ? "active" : ""}
+                        onClick={() => {
+                          setMethod(m.id);
+                          setAlert(null);
+                        }}
+                      >
+                        <Icon size={12} />
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {method === "code" && (
+                <div className="gcs-field-block gcs-delay-pop">
+                  <label htmlFor="gcs-code" className="gcs-sub-label">
+                    Gift Card Code
+                  </label>
+                  <input
+                    id="gcs-code"
+                    type="text"
+                    className="gcs-text-input"
+                    placeholder="XXXX-XXXX-XXXX"
+                    value={cardCode}
+                    onChange={(e) => setCardCode(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {method === "transfer" && (
+                <div className="gcs-field-block gcs-delay-pop">
+                  <label htmlFor="gcs-ref" className="gcs-sub-label">
+                    Escrow / Merchant Transfer Ref
+                  </label>
+                  <input
+                    id="gcs-ref"
+                    type="text"
+                    className="gcs-text-input"
+                    placeholder="Enter transfer ID or account handle"
+                    value={transferRef}
+                    onChange={(e) => setTransferRef(e.target.value)}
+                  />
+                </div>
+              )}
+
+              <div className="gcs-field-block gcs-stagger-e">
+                <label className="gcs-sub-label">
+                  Upload File {method === "upload" ? "(Required)" : "(Optional)"}
                 </label>
                 <input
-                  id="gcs-code"
-                  type="text"
-                  className="gcs-input"
-                  placeholder="XXXX-XXXX-XXXX"
-                  value={cardCode}
-                  onChange={(e) => setCardCode(e.target.value)}
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,.pdf"
+                  onChange={handleFilePick}
+                  style={{ display: "none" }}
                 />
+                <button
+                  type="button"
+                  className="gcs-file-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload size={14} />
+                  <span>{fileName || "Upload card photo / receipt"}</span>
+                  {fileName && (
+                    <em className="gcs-file-tag">
+                      <FileImage size={11} /> Ready
+                    </em>
+                  )}
+                </button>
               </div>
-            )}
 
-            {method === "transfer" && (
-              <div className="gcs-mt">
-                <label htmlFor="gcs-ref" className="gcs-label">
-                  Escrow / Merchant Transfer Ref
-                </label>
-                <input
-                  id="gcs-ref"
-                  type="text"
-                  className="gcs-input"
-                  placeholder="Enter transfer ID or account handle"
-                  value={transferRef}
-                  onChange={(e) => setTransferRef(e.target.value)}
-                />
-              </div>
-            )}
+              {alert && (
+                <div className={`gcs-msg ${alert.type} gcs-delay-pop`}>
+                  {alert.type === "ok" ? (
+                    <CheckCircle2 size={14} />
+                  ) : (
+                    <Info size={14} />
+                  )}
+                  <span>{alert.msg}</span>
+                </div>
+              )}
 
-            <div className="gcs-mt">
-              <span className="gcs-label">
-                Upload File {method === "upload" ? "(Required)" : "(Optional)"}
-              </span>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*,.pdf"
-                onChange={handleFilePick}
-                style={{ display: "none" }}
-              />
               <button
-                type="button"
-                className="gcs-drop"
-                onClick={() => fileInputRef.current?.click()}
+                type="submit"
+                disabled={isSubmitting}
+                className="gcs-submit-compact full gcs-stagger-f"
               >
-                <Upload size={16} />
-                <span>{fileName || "Upload card photo / receipt"}</span>
-                {fileName && (
-                  <em className="gcs-attached">
-                    <FileImage size={12} /> Ready
-                  </em>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 size={14} className="spinning-loader" />
+                    <span>Submitting...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Sell · {formatFromNGN(estimatedPayoutNGN)}</span>
+                    <ArrowRight size={14} />
+                  </>
                 )}
               </button>
-            </div>
 
-            {alert && (
-              <div className={`gcs-alert ${alert.type}`}>
-                {alert.type === "ok" ? (
-                  <CheckCircle2 size={15} />
-                ) : (
-                  <Info size={15} />
-                )}
-                <span>{alert.msg}</span>
+              <div className="gcs-foot-shield">
+                <ShieldCheck size={12} />
+                <span>
+                  Processed manually via Admin Panel
+                  {activeTradeId ? ` · Active: ${activeTradeId}` : ""}
+                </span>
               </div>
-            )}
-
-            <button type="submit" className="gcs-sell-btn">
-              <span>Sell · {formatNGN(estimatedPayout)}</span>
-              <ArrowRight size={15} />
-            </button>
-
-            <div className="gcs-foot-note">
-              <ShieldCheck size={13} />
-              <span>
-                Processed manually via Admin Panel
-                {activeTradeId ? ` · Active: ${activeTradeId}` : ""}
-              </span>
             </div>
           </form>
+        )}
 
-          {/* Queue / History */}
-          <section className="gcs-card">
-            <div className="gcs-head compact">
-              <h3>Admin Queue &amp; History</h3>
-              <span className="gcs-badge tabular-nums">{trades.length}</span>
+        {/* History (Database-backed gift card sell transactions) */}
+        <section className="card gcs-step-box gcs-delay-4" style={{ zIndex: 5 }}>
+          <div className="gcs-list-top">
+            <span>History</span>
+            <span className="gcs-count-pill tabular-nums">{trades.length}</span>
+          </div>
+
+          {isLoadingHistory && trades.length === 0 ? (
+            <div className="gcs-empty-state">
+              <Loader2 size={13} className="spinning-loader" />
+              <span>Loading gift card sell history...</span>
             </div>
-
-            <div className="gcs-queue-list">
-              {trades.map((tr) => {
+          ) : !isSignedIn || trades.length === 0 ? (
+            <div className="gcs-empty-state">
+              <span>
+                {!isSignedIn
+                  ? "Sign in to view your gift card sell history."
+                  : "No gift card sell transactions yet."}
+              </span>
+            </div>
+          ) : (
+            <div className="gcs-items-stack">
+              {trades.map((tr, idx) => {
                 const isQueue = tr.status === "Manual Queue";
                 return (
                   <button
                     key={tr.id}
                     type="button"
-                    className="gcs-queue-item"
+                    style={{ animationDelay: `${idx * 45}ms` }}
+                    className="gcs-row-item gcs-item-stagger"
                     onClick={() => setReceipt(tr)}
                   >
-                    <div className="gcs-q-ico">
-                      <Gift size={14} />
+                    <div className="gcs-row-left-group">
+                      <span className="gcs-q-ico">
+                        <Gift size={13} />
+                      </span>
+                      <div>
+                        <strong>
+                          {tr.brand}
+                          {tr.amount > 0
+                            ? ` · ${tr.symbol}${tr.amount} ${tr.code}`
+                            : ""}
+                        </strong>
+                        <small>
+                          {tr.cardType} · {tr.rangeLabel} · {tr.method}
+                        </small>
+                      </div>
                     </div>
-                    <div className="gcs-q-info">
-                      <strong>
-                        {tr.brand} · {tr.symbol}
-                        {tr.amount} {tr.code}
+                    <div className="gcs-row-right">
+                      <strong className="gcs-payout-ok tabular-nums">
+                        +{formatFromNGN(tr.payoutNGN)}
                       </strong>
-                      <small>
-                        {tr.cardType} · {tr.rangeLabel} · {tr.method}
-                      </small>
-                    </div>
-                    <div className="gcs-q-right">
-                      <strong className="tabular-nums">
-                        +{formatNGN(tr.payoutNGN)}
-                      </strong>
-                      <span className={`gcs-pill ${isQueue ? "queue" : "done"}`}>
+                      <span className={`status-pill ${isQueue ? "pending" : "success"}`}>
                         {isQueue ? `Manual ${formatTimer(tr.remainingSec)}` : tr.status}
                       </span>
                     </div>
@@ -720,33 +1330,39 @@ export default function GiftCardSellPage({
                 );
               })}
             </div>
-          </section>
-        </div>
+          )}
+        </section>
       </div>
 
+      {/* Receipt Modal */}
       {receipt && (
         <div
-          className="gcs-modal-bg"
+          className="modal-overlay gcs-delay-pop"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setReceipt(null);
           }}
         >
-          <div className="gcs-modal" role="dialog" aria-modal="true">
-            <div className="gcs-modal-head">
+          <div
+            className="modal gcs-modal-pop"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
               <div>
-                <span>ADMIN SELL ORDER</span>
-                <h3>{receipt.id}</h3>
+                <span className="modal-kicker">ADMIN SELL ORDER</span>
+                <h2>{receipt.id}</h2>
               </div>
               <button
                 type="button"
-                className="gcs-x"
+                className="modal-close"
                 onClick={() => setReceipt(null)}
                 aria-label="Close"
               >
                 <X size={16} />
               </button>
             </div>
-            <div className="gcs-modal-rows">
+            <div className="gcs-modal-kv">
               <div>
                 <span>Category</span>
                 <strong>{receipt.category}</strong>
@@ -754,6 +1370,10 @@ export default function GiftCardSellPage({
               <div>
                 <span>Card</span>
                 <strong>{receipt.brand}</strong>
+              </div>
+              <div>
+                <span>Country</span>
+                <strong>{receipt.country}</strong>
               </div>
               <div>
                 <span>Card Type</span>
@@ -768,8 +1388,10 @@ export default function GiftCardSellPage({
                 <strong>{receipt.method}</strong>
               </div>
               <div>
-                <span>Payout</span>
-                <strong className="gold">{formatNGN(receipt.payoutNGN)}</strong>
+                <span>Payout ({currentCurrency})</span>
+                <strong className="gcs-brown-val">
+                  {formatFromNGN(receipt.payoutNGN)}
+                </strong>
               </div>
               <div>
                 <span>Status</span>
@@ -784,727 +1406,852 @@ export default function GiftCardSellPage({
         </div>
       )}
 
+      {showScrollTop && (
+        <button
+          type="button"
+          className="gcs-scroll-btn gcs-delay-pop"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          aria-label="Scroll to top"
+        >
+          <ArrowUp size={16} />
+        </button>
+      )}
+
       <style>{`
-        .gcs-wrap {
+        @keyframes gcsRise {
+          0% { opacity: 0; transform: translateY(12px) scale(0.988); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        @keyframes gcsDelayedStep {
+          0% { opacity: 0; transform: translateY(16px) scale(0.985); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        @keyframes gcsPop {
+          0% { opacity: 0; transform: scale(0.95) translateY(6px); }
+          100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
+        @keyframes gcsModalIn {
+          0% { opacity: 0; transform: scale(0.94) translateY(10px); }
+          100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .gcs-delay-1 {
+          position: relative;
+          opacity: 0;
+          animation: gcsRise 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.04s forwards;
+        }
+        .gcs-delay-2 {
+          position: relative;
+          opacity: 0;
+          animation: gcsRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.12s forwards;
+        }
+        .gcs-delay-3 {
+          position: relative;
+          opacity: 0;
+          animation: gcsRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.20s forwards;
+        }
+        .gcs-delay-4 {
+          position: relative;
+          opacity: 0;
+          animation: gcsRise 0.4s cubic-bezier(0.22, 1, 0.36, 1) 0.28s forwards;
+        }
+
+        .gcs-reveal-delayed {
+          position: relative;
+          opacity: 0;
+          animation: gcsDelayedStep 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.09s forwards;
+        }
+
+        .gcs-stagger-a { opacity: 0; animation: gcsRise 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.13s forwards; }
+        .gcs-stagger-b { opacity: 0; animation: gcsRise 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.19s forwards; }
+        .gcs-stagger-c { opacity: 0; animation: gcsRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.25s forwards; }
+        .gcs-stagger-d { opacity: 0; animation: gcsRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.31s forwards; }
+        .gcs-stagger-e { opacity: 0; animation: gcsRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.36s forwards; }
+        .gcs-stagger-f { opacity: 0; animation: gcsRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.41s forwards; }
+
+        .gcs-item-stagger {
+          opacity: 0;
+          animation: gcsPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .gcs-delay-pop {
+          animation: gcsPop 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .gcs-modal-pop {
+          animation: gcsModalIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .spinning-loader { animation: spin 1s linear infinite; }
+
+        .rot-180 {
+          transform: rotate(180deg);
+          transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .gcs-compact-page {
           display: flex;
           flex-direction: column;
-          gap: 16px;
+          gap: 12px;
           width: 100%;
-          color: #202633;
+          max-width: 100%;
+          color: #3d1f10;
         }
 
-        .gcs-topbar {
+        .gcs-top-bar {
           display: flex;
           align-items: center;
-          justify-content: space-between;
-          gap: 14px;
-          flex-wrap: wrap;
-          padding: 18px 22px;
-          border-radius: 16px;
-          background: linear-gradient(135deg, #ffffff 0%, #faf5ee 100%);
-          border: 1px solid #e5ddd0;
-          box-shadow: 0 8px 24px rgba(61, 31, 16, 0.04);
+          justify-content: center;
+          width: 100%;
         }
 
-        .gcs-kicker {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          padding: 3px 9px;
-          border-radius: 999px;
-          background: #f5ece0;
-          border: 1px solid #e2ceb5;
-          color: #713b17;
-          font-size: 9px;
-          font-weight: 800;
-          letter-spacing: 0.9px;
-        }
-
-        .gcs-topbar h2 {
-          margin: 6px 0 0;
-          font-size: 22px;
-          font-weight: 900;
-          letter-spacing: -0.5px;
-          color: #202633;
-        }
-
-        .gcs-top-stats {
-          display: flex;
-          gap: 10px;
-          flex-wrap: wrap;
-        }
-
-        .gcs-stat {
-          display: flex;
-          flex-direction: column;
-          gap: 2px;
-          padding: 9px 14px;
-          border-radius: 11px;
-          background: #ffffff;
-          border: 1px solid #e9e4db;
-          min-width: 116px;
-          color: #713b17;
-        }
-
-        .gcs-stat span {
-          font-size: 9.5px;
-          font-weight: 700;
-          color: #858b95;
-          text-transform: uppercase;
-        }
-
-        .gcs-stat strong {
-          font-size: 13px;
-          font-weight: 850;
-          color: #713b17;
-        }
-
-        .gcs-stat.gold {
-          background: #fbf4e8;
-          border-color: #e2caa8;
-        }
-
-        .gcs-stat.timer {
-          background: #3d1f10;
-          border-color: #3d1f10;
-          color: #f3c77c;
-        }
-
-        .gcs-stat.timer span {
-          color: #e5cfb0;
-        }
-
-        .gcs-stat.timer strong {
-          color: #f3c77c;
-        }
-
-        .gcs-grid {
-          display: grid;
-          grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-          gap: 16px;
-          align-items: start;
-        }
-
-        .gcs-col {
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-        }
-
-        .gcs-card {
-          background: #ffffff;
-          border: 1px solid #e9e7e2;
-          border-radius: 15px;
-          padding: 18px;
-          box-shadow: 0 6px 20px rgba(37, 30, 22, 0.03);
-        }
-
-        .gcs-head {
+        .gcs-status-bar {
+          width: 100%;
+          max-width: 540px;
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 10px;
-          flex-wrap: wrap;
-          margin-bottom: 12px;
+          padding: 7px 9px;
+          border-radius: 14px;
+          background: linear-gradient(180deg, #fdfbf8 0%, #f6efe4 100%);
+          border: 1.5px solid #d5c1a8;
+          box-shadow: 0 6px 20px rgba(61, 31, 16, 0.06);
         }
 
-        .gcs-head h3 {
-          margin: 0;
-          font-size: 14px;
-          font-weight: 800;
-        }
-
-        .gcs-cat-pills {
-          display: flex;
-          gap: 5px;
-          flex-wrap: wrap;
-        }
-
-        .gcs-cat-pills button {
-          padding: 5px 10px;
-          border-radius: 8px;
-          border: 1px solid #e6e0d5;
-          background: #faf9f6;
-          color: #5a606a;
-          font-size: 10.5px;
-          font-weight: 700;
-          cursor: pointer;
-          transition: all 0.14s ease;
-        }
-
-        .gcs-cat-pills button.active {
-          background: #713b17;
-          border-color: #713b17;
-          color: #ffffff;
-        }
-
-        .gcs-brands {
-          display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 9px;
-        }
-
-        .gcs-brand {
+        .gcs-status-left {
           display: flex;
           align-items: center;
-          gap: 9px;
-          padding: 10px;
-          border-radius: 11px;
-          background: #faf9f6;
-          border: 1px solid #eae5dc;
-          text-align: left;
-          cursor: pointer;
-          transition: all 0.14s ease;
-        }
-
-        .gcs-brand:hover {
-          border-color: #cfa97e;
-          background: #ffffff;
-        }
-
-        .gcs-brand.selected {
-          background: #fcf6ee;
-          border-color: #713b17;
-          box-shadow: 0 0 0 1px #713b17;
-        }
-
-        .gcs-brand-ico {
-          width: 34px;
-          height: 34px;
-          border-radius: 9px;
-          display: grid;
-          place-items: center;
-          font-size: 9.5px;
-          font-weight: 900;
+          gap: 7px;
           flex-shrink: 0;
         }
 
-        .gcs-brand-meta {
-          display: flex;
-          flex-direction: column;
-          min-width: 0;
-        }
+        .gcs-curr-wrap { position: relative; flex-shrink: 0; }
 
-        .gcs-brand-meta strong {
-          font-size: 11.5px;
-          font-weight: 800;
-          color: #202633;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-
-        .gcs-brand-meta small {
-          font-size: 9.5px;
-          color: #858b95;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-
-        .gcs-row-2 {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 12px;
-        }
-
-        .gcs-mt {
-          margin-top: 13px;
-        }
-
-        .gcs-label {
-          display: block;
-          font-size: 10px;
-          font-weight: 800;
-          text-transform: uppercase;
-          letter-spacing: 0.5px;
-          color: #6b645c;
-          margin-bottom: 6px;
-        }
-
-        .gcs-seg {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 4px;
-          padding: 3px;
+        .gcs-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          height: 36px;
+          padding: 0 12px;
           border-radius: 10px;
-          background: #f2ede4;
+          background: #ffffff;
+          border: 1.5px solid #cbb499;
+          font-size: 11.5px;
+          font-weight: 850;
+          color: #3d1f10;
+          white-space: nowrap;
+          box-shadow: 0 2px 6px rgba(61, 31, 16, 0.05);
+          transition: all 0.16s ease;
         }
 
-        .gcs-seg button {
-          height: 34px;
-          border-radius: 8px;
-          background: transparent;
-          color: #5a606a;
+        .gcs-pill.curr-btn:hover,
+        .gcs-pill.curr-btn.open {
+          border-color: #3d1f10;
+          background: #faf7f2;
+          transform: translateY(-1px);
+        }
+
+        .gcs-pill.curr-btn.open {
+          box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.12);
+        }
+
+        .gcs-pill.wallet {
+          flex: 1;
+          min-width: 0;
+          justify-content: flex-end;
+          background: linear-gradient(135deg, #2b150b 0%, #713b17 100%);
+          border-color: #3d1f10;
+          color: #fff4e4;
+          padding: 0 13px;
+        }
+
+        .gcs-pill.timer {
+          height: 36px;
+          padding: 0 10px;
+          border-radius: 10px;
+          background: linear-gradient(135deg, #3d1f10 0%, #241007 100%);
+          border-color: #3d1f10;
+          color: #f3c77c;
           font-size: 11px;
-          font-weight: 750;
+        }
+        .gcs-pill.timer strong { color: #f3c77c; font-weight: 950; }
+
+        .gcs-pill-icon {
           display: inline-flex;
           align-items: center;
           justify-content: center;
+          color: #713b17;
+          flex-shrink: 0;
+        }
+
+        .gcs-pill-icon.wallet-ic { color: #f3c77c; }
+
+        .gcs-pill-label {
+          font-weight: 900;
+          color: #3d1f10;
+        }
+
+        .gcs-pill-caret {
+          color: #3d1f10;
+          flex-shrink: 0;
+          transition: transform 0.2s ease;
+        }
+
+        .gcs-wallet-copy {
+          display: inline-flex;
+          align-items: baseline;
+          justify-content: flex-end;
           gap: 5px;
-          cursor: pointer;
+          min-width: 0;
+          overflow: hidden;
         }
 
-        .gcs-seg button.active {
-          background: #713b17;
-          color: #ffffff;
-        }
-
-        .gcs-curr-row {
-          display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 5px;
-        }
-
-        .gcs-curr-row button {
-          height: 40px;
-          border-radius: 9px;
-          border: 1px solid #e6e0d5;
-          background: #faf9f6;
+        .gcs-wallet-prefix {
           font-size: 10.5px;
           font-weight: 750;
-          color: #333842;
-          cursor: pointer;
+          color: #f3e2c8;
+          flex-shrink: 0;
         }
 
-        .gcs-curr-row button.active {
-          background: #713b17;
-          border-color: #713b17;
-          color: #ffffff;
-        }
-
-        .gcs-range-grid {
-          display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 7px;
-        }
-
-        .gcs-range-btn {
-          padding: 9px 8px;
-          border-radius: 10px;
-          border: 1px solid #e6e0d5;
-          background: #faf9f6;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 2px;
-          cursor: pointer;
-          transition: all 0.14s ease;
-        }
-
-        .gcs-range-btn strong {
-          font-size: 11px;
-          font-weight: 850;
-          color: #202633;
-        }
-
-        .gcs-range-btn small {
-          font-size: 9px;
-          font-weight: 750;
-          color: #8c522b;
-        }
-
-        .gcs-range-btn.active {
-          background: #3d1f10;
-          border-color: #3d1f10;
-        }
-
-        .gcs-range-btn.active strong {
-          color: #ffffff;
-        }
-
-        .gcs-range-btn.active small {
+        .gcs-pill.wallet strong {
+          font-size: 12.5px;
+          font-weight: 950;
           color: #f3c77c;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
 
-        .gcs-num-box {
+        .gcs-flow-col { display: flex; flex-direction: column; gap: 11px; }
+
+        .gcs-centered-flow {
+          width: 100%;
+          max-width: 540px;
+          margin: 0 auto;
+        }
+
+        .gcs-step-box {
+          padding: 15px 16px !important;
+          border-radius: 14px !important;
+          border: 1.5px solid #d9c7b0 !important;
+          background: linear-gradient(180deg, #ffffff 0%, #fcfaf7 100%) !important;
+          box-shadow: 0 8px 24px rgba(61, 31, 16, 0.05) !important;
+          overflow: visible !important;
+          transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+        }
+
+        .gcs-step-box:hover {
+          border-color: #8c522b !important;
+          box-shadow: 0 10px 28px rgba(61, 31, 16, 0.08) !important;
+        }
+
+        .gcs-step-header {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          margin-bottom: 9px;
+        }
+
+        .gcs-step-num {
+          font-size: 9.5px;
+          font-weight: 950;
+          color: #3d1f10;
+          background: #f2e4d2;
+          border: 1px solid #d5b998;
+          padding: 2px 7px;
+          border-radius: 6px;
+          letter-spacing: 0.4px;
+        }
+
+        .gcs-step-title {
+          font-size: 12.5px;
+          font-weight: 900;
+          color: #3d1f10;
+          margin: 0;
+        }
+
+        .gcs-step-title span { color: #713b17; }
+
+        .gcs-dd-wrap { position: relative; width: 100%; }
+
+        .gcs-dd-trigger {
+          width: 100%;
+          height: 44px;
+          padding: 0 13px;
+          border-radius: 10px;
+          background: #faf7f2;
+          border: 1.5px solid #cbb499;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 12px;
+          font-weight: 850;
+          color: #3d1f10;
+          text-align: left;
+          transition: all 0.18s ease;
+        }
+
+        .gcs-dd-trigger:hover:not(.disabled) {
+          border-color: #713b17;
+          background: #fff;
+          transform: translateY(-1px);
+        }
+
+        .gcs-dd-trigger.filled {
+          background: #fff;
+          border-color: #8c522b;
+        }
+
+        .gcs-dd-trigger.open {
+          border-color: #3d1f10;
+          background: #fff;
+          box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.14);
+        }
+
+        .gcs-dd-trigger.disabled {
+          opacity: 0.72;
+          cursor: not-allowed;
+          background: #f3ede4;
+          border-color: #d8c7b2;
+        }
+
+        .gcs-dd-placeholder {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          color: #542c13;
+          font-weight: 800;
+          font-size: 11.5px;
+        }
+
+        .gcs-dd-selected {
           display: flex;
           align-items: center;
           gap: 8px;
-          height: 44px;
-          padding: 0 12px;
-          border-radius: 10px;
-          border: 1px solid #e2ddd3;
-          background: #faf9f6;
+          min-width: 0;
+          flex: 1;
         }
 
-        .gcs-num-box span {
-          font-size: 14px;
+        .gcs-dd-selected strong {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 12px;
+          font-weight: 900;
+          color: #3d1f10;
+        }
+
+        .gcs-dd-selected small {
+          margin-left: auto;
+          font-size: 10px;
           font-weight: 850;
           color: #713b17;
+          white-space: nowrap;
         }
 
-        .gcs-num-box input {
+        .gcs-dd-caret {
+          color: #3d1f10;
+          flex-shrink: 0;
+          transition: transform 0.2s ease;
+        }
+
+        .gcs-dd-menu {
+          position: absolute;
+          left: 0;
+          right: 0;
+          top: calc(100% + 6px);
+          background: #fff;
+          border: 1.5px solid #cbb499;
+          border-radius: 12px;
+          padding: 5px;
+          box-shadow: 0 18px 42px rgba(61, 31, 16, 0.2);
+          z-index: 600;
+        }
+
+        .gcs-dd-menu.right-align { left: 0; right: auto; width: 215px; }
+        .gcs-dd-menu.top-layer { z-index: 900; }
+
+        .gcs-dd-title {
+          padding: 5px 8px;
+          font-size: 9px;
+          font-weight: 900;
+          text-transform: uppercase;
+          color: #713b17;
+          border-bottom: 1px solid #efe4d6;
+        }
+
+        .gcs-dd-scroll {
+          max-height: 220px;
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+
+        .gcs-dd-opt {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 8px 10px;
+          border-radius: 8px;
+          background: transparent;
+          text-align: left;
+          font-size: 11.5px;
+          font-weight: 800;
+          color: #3d1f10;
+          transition: background 0.14s ease, transform 0.14s ease;
+        }
+
+        .gcs-dd-opt:hover,
+        .gcs-dd-opt.active {
+          background: #f5ece0;
+          color: #3d1f10;
+          font-weight: 900;
+          transform: translateX(2px);
+        }
+
+        .gcs-dd-row-left {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+          flex: 1;
+        }
+
+        .gcs-dd-row-left strong {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 11.5px;
+          font-weight: 850;
+          color: #3d1f10;
+        }
+
+        .gcs-dd-meta-right {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 10px;
+          font-weight: 850;
+          color: #713b17;
+          white-space: nowrap;
+        }
+
+        .gcs-dd-flag { font-size: 14px; line-height: 1; flex-shrink: 0; }
+
+        .gcs-mini-badge {
+          width: 24px;
+          height: 24px;
+          border-radius: 7px;
+          display: grid;
+          place-items: center;
+          font-size: 8px;
+          font-weight: 950;
+          flex-shrink: 0;
+          box-shadow: 0 2px 6px rgba(61, 31, 16, 0.18);
+        }
+
+        .gcs-details-body { display: flex; flex-direction: column; gap: 11px; }
+        .gcs-field-block { display: flex; flex-direction: column; gap: 5px; }
+
+        .gcs-sub-label {
+          font-size: 11px;
+          font-weight: 900;
+          color: #3d1f10;
+        }
+        .gcs-sub-label span { color: #713b17; }
+
+        .gcs-two-compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+
+        .gcs-seg-compact {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 3px;
+          padding: 3px;
+          border-radius: 9px;
+          background: #efe4d6;
+          border: 1px solid #d8c3a8;
+          height: 38px;
+        }
+
+        .gcs-seg-compact button {
+          border-radius: 7px;
+          background: transparent;
+          font-size: 10.5px;
+          font-weight: 850;
+          color: #3d1f10;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+          transition: all 0.16s ease;
+        }
+
+        .gcs-seg-compact button.active {
+          background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%);
+          color: #fff;
+          font-weight: 900;
+          box-shadow: 0 2px 6px rgba(61, 31, 16, 0.24);
+        }
+
+        .gcs-amt-input {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          height: 38px;
+          padding: 0 11px;
+          border-radius: 9px;
+          background: #faf7f2;
+          border: 1.5px solid #cbb499;
+          transition: border-color 0.16s ease, background 0.16s ease;
+        }
+
+        .gcs-amt-input:focus-within {
+          border-color: #3d1f10;
+          background: #fff;
+          box-shadow: 0 0 0 2px rgba(113, 59, 23, 0.12);
+        }
+
+        .gcs-amt-input span { font-size: 11.5px; font-weight: 950; color: #3d1f10; }
+        .gcs-amt-input input {
           flex: 1;
           min-width: 0;
           border: 0;
-          background: transparent;
           outline: 0;
-          font-size: 15px;
-          font-weight: 850;
-          color: #202633;
-        }
-
-        .gcs-range-badge {
-          font-size: 10px !important;
-          padding: 3px 8px;
-          border-radius: 6px;
-          background: #f4ece0;
-        }
-
-        .gcs-payout-banner {
-          padding: 15px;
-          border-radius: 13px;
-          background: linear-gradient(140deg, #2b150b 0%, #713b17 100%);
-          color: #ffffff;
-          margin-bottom: 14px;
-        }
-
-        .gcs-payout-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          font-size: 9.5px;
-          font-weight: 800;
-          letter-spacing: 0.7px;
-          color: #f3c77c;
-        }
-
-        .gcs-timer-chip {
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-          padding: 3px 8px;
-          border-radius: 999px;
-          background: rgba(243, 199, 124, 0.16);
-          color: #f3c77c;
-        }
-
-        .gcs-payout-val {
-          font-size: 26px;
+          background: transparent;
+          font-size: 13px;
           font-weight: 900;
-          letter-spacing: -0.6px;
-          margin: 6px 0 4px;
+          color: #3d1f10;
         }
 
-        .gcs-payout-sub {
+        .gcs-tier-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+        .gcs-tier-btn {
+          padding: 7px 4px;
+          border-radius: 9px;
+          background: #faf7f2;
+          border: 1.5px solid #d5c1a8;
           display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 1px;
+          transition: all 0.16s ease;
+        }
+        .gcs-tier-btn:hover { border-color: #713b17; transform: translateY(-1px); }
+        .gcs-tier-btn strong { font-size: 10px; font-weight: 900; color: #3d1f10; }
+        .gcs-tier-btn small { font-size: 8.5px; font-weight: 850; color: #713b17; }
+        .gcs-tier-btn.active {
+          background: linear-gradient(135deg, #3d1f10 0%, #241007 100%);
+          border-color: #3d1f10;
+          box-shadow: 0 4px 10px rgba(61, 31, 16, 0.22);
+        }
+        .gcs-tier-btn.active strong { color: #fff; }
+        .gcs-tier-btn.active small { color: #f3c77c; }
+
+        .gcs-price-strip {
+          display: flex;
+          align-items: center;
           justify-content: space-between;
-          gap: 8px;
-          font-size: 10.5px;
-          color: #f3e4d0;
-          flex-wrap: wrap;
+          gap: 10px;
+          padding: 11px 13px;
+          border-radius: 11px;
+          background: #f5ece0;
+          border: 1.5px solid #d5b998;
+          font-size: 11px;
         }
 
-        .gcs-method-tabs {
-          display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 6px;
+        .gcs-price-strip.highlight {
+          background: linear-gradient(135deg, #2b150b 0%, #713b17 100%);
+          border-color: #3d1f10;
+          color: #fff;
+          box-shadow: 0 8px 20px rgba(61, 31, 16, 0.2);
         }
 
-        .gcs-method-tabs button {
+        .gcs-payout-meta {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+
+        .gcs-price-strip.highlight span { color: #fff4e4; font-weight: 850; font-size: 10.5px; }
+        .gcs-price-strip.highlight small { color: #f3c77c; font-size: 9.5px; font-weight: 750; }
+        .gcs-price-strip.highlight strong { font-size: 15px; font-weight: 950; color: #f3c77c; white-space: nowrap; }
+
+        .gcs-method-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+        .gcs-method-row button {
           height: 36px;
           border-radius: 9px;
-          border: 1px solid #e6e0d5;
-          background: #faf9f6;
-          color: #4b5058;
+          background: #faf7f2;
+          border: 1.5px solid #d5c1a8;
           font-size: 10.5px;
-          font-weight: 750;
+          font-weight: 850;
+          color: #3d1f10;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          gap: 5px;
-          cursor: pointer;
+          gap: 4px;
+          transition: all 0.16s ease;
+        }
+        .gcs-method-row button:hover { border-color: #713b17; }
+        .gcs-method-row button.active {
+          background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%);
+          border-color: #3d1f10;
+          color: #fff;
+          font-weight: 900;
         }
 
-        .gcs-method-tabs button.active {
-          background: #713b17;
-          border-color: #713b17;
-          color: #ffffff;
-        }
-
-        .gcs-input {
+        .gcs-text-input {
           width: 100%;
-          height: 40px;
-          padding: 0 12px;
-          border-radius: 10px;
-          border: 1px solid #e2ddd3;
-          background: #faf9f6;
+          height: 38px;
+          padding: 0 11px;
+          border-radius: 9px;
+          background: #faf7f2;
+          border: 1.5px solid #cbb499;
           font-size: 12px;
-          color: #202633;
-          outline: 0;
-        }
-
-        .gcs-input:focus {
-          border-color: #713b17;
-          background: #ffffff;
-        }
-
-        .gcs-drop {
-          width: 100%;
-          height: 44px;
-          padding: 0 12px;
-          border-radius: 10px;
-          border: 1.5px dashed #d4bfa4;
-          background: #fcfaf6;
-          color: #713b17;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          font-size: 11.5px;
-          font-weight: 700;
-          cursor: pointer;
-        }
-
-        .gcs-drop span {
-          flex: 1;
-          text-align: left;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-
-        .gcs-attached {
-          font-style: normal;
-          display: inline-flex;
-          align-items: center;
-          gap: 3px;
-          padding: 2px 7px;
-          border-radius: 6px;
-          background: #e9f8f0;
-          color: #139768;
-          font-size: 10px;
           font-weight: 800;
+          color: #3d1f10;
+          outline: 0;
+          transition: border-color 0.16s ease, background 0.16s ease;
         }
 
-        .gcs-alert {
+        .gcs-text-input::placeholder { color: #8c522b; opacity: 0.65; }
+
+        .gcs-text-input:focus {
+          border-color: #3d1f10;
+          background: #fff;
+          box-shadow: 0 0 0 2px rgba(113, 59, 23, 0.12);
+        }
+
+        .gcs-file-btn {
+          width: 100%;
+          height: 38px;
+          padding: 0 11px;
+          border-radius: 9px;
+          border: 1.5px dashed #8c522b;
+          background: #fcf8f2;
+          color: #3d1f10;
           display: flex;
           align-items: center;
           gap: 7px;
-          margin-top: 11px;
+          font-size: 11px;
+          font-weight: 850;
+          transition: all 0.16s ease;
+        }
+        .gcs-file-btn:hover { background: #f5ece0; border-color: #3d1f10; }
+        .gcs-file-btn span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .gcs-file-tag { font-style: normal; display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; font-weight: 900; color: #3d1f10; background: #f3c77c; padding: 2px 7px; border-radius: 5px; }
+
+        .gcs-msg {
+          display: flex;
+          align-items: center;
+          gap: 6px;
           padding: 9px 11px;
           border-radius: 9px;
           font-size: 11px;
-          font-weight: 700;
+          font-weight: 850;
         }
+        .gcs-msg.ok { background: #f5ece0; border: 1px solid #8c522b; color: #3d1f10; }
+        .gcs-msg.err { background: #fee2e2; border: 1px solid #dc2626; color: #7f1d1d; }
 
-        .gcs-alert.ok {
-          background: #e9f8f0;
-          color: #137333;
-        }
-
-        .gcs-alert.err {
-          background: #fff3f2;
-          color: #c53030;
-        }
-
-        .gcs-sell-btn {
-          width: 100%;
-          height: 44px;
-          margin-top: 13px;
+        .gcs-submit-compact {
+          height: 42px;
+          padding: 0 15px;
           border-radius: 10px;
-          background: linear-gradient(145deg, #8c522b 0%, #713b17 60%, #3d1f10 100%);
-          color: #ffffff;
+          background: linear-gradient(135deg, #8c522b 0%, #713b17 55%, #3d1f10 100%);
+          color: #fff;
           font-size: 12px;
-          font-weight: 800;
+          font-weight: 900;
+          letter-spacing: 0.2px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
           gap: 7px;
-          cursor: pointer;
+          box-shadow: 0 6px 16px rgba(61, 31, 16, 0.24);
+          transition: transform 0.16s ease, box-shadow 0.16s ease;
         }
+        .gcs-submit-compact:hover:not(:disabled) {
+          transform: translateY(-1px);
+          box-shadow: 0 8px 20px rgba(61, 31, 16, 0.3);
+        }
+        .gcs-submit-compact:active:not(:disabled) { transform: translateY(0); }
+        .gcs-submit-compact.full { width: 100%; }
+        .gcs-submit-compact:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
 
-        .gcs-foot-note {
+        .gcs-foot-shield {
           display: flex;
           align-items: center;
           justify-content: center;
           gap: 5px;
-          margin-top: 9px;
-          font-size: 10px;
-          color: #7c7469;
-        }
-
-        .gcs-badge {
-          padding: 2px 8px;
-          border-radius: 999px;
-          background: #f5ece0;
-          color: #713b17;
           font-size: 10px;
           font-weight: 800;
+          color: #542c13;
         }
 
-        .gcs-queue-list {
-          display: flex;
-          flex-direction: column;
-          gap: 7px;
-        }
-
-        .gcs-queue-item {
-          width: 100%;
+        .gcs-list-top {
           display: flex;
           align-items: center;
-          gap: 10px;
-          padding: 9px 11px;
-          border-radius: 10px;
-          background: #faf9f6;
-          border: 1px solid #efeae1;
-          text-align: left;
-          cursor: pointer;
+          justify-content: space-between;
+          font-size: 12px;
+          font-weight: 900;
+          color: #3d1f10;
+          margin-bottom: 8px;
         }
 
+        .gcs-count-pill {
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: #f2e4d2;
+          border: 1px solid #d5b998;
+          color: #3d1f10;
+          font-size: 10px;
+          font-weight: 950;
+        }
+
+        .gcs-empty-state {
+          padding: 14px 8px;
+          text-align: center;
+          font-size: 11px;
+          font-weight: 800;
+          color: #713b17;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+        }
+
+        .gcs-items-stack { display: flex; flex-direction: column; gap: 7px; }
+        .gcs-row-item {
+          width: 100%;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          padding: 9px 11px;
+          border-radius: 10px;
+          background: #faf7f2;
+          border: 1.5px solid #dfd0bc;
+          text-align: left;
+          transition: all 0.16s ease;
+        }
+        .gcs-row-item:hover {
+          background: #fff;
+          border-color: #713b17;
+          transform: translateX(2px);
+        }
+        .gcs-row-left-group { display: flex; align-items: center; gap: 9px; min-width: 0; }
         .gcs-q-ico {
           width: 30px;
           height: 30px;
           border-radius: 8px;
-          background: #f4eadc;
-          color: #713b17;
+          background: #f2e4d2;
+          color: #3d1f10;
           display: grid;
           place-items: center;
           flex-shrink: 0;
         }
+        .gcs-row-item strong { display: block; font-size: 11.5px; font-weight: 900; color: #3d1f10; }
+        .gcs-row-item small { font-size: 10px; font-weight: 750; color: #713b17; }
+        .gcs-row-right { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+        .gcs-payout-ok { color: #3d1f10 !important; font-size: 11.5px; font-weight: 950; }
+        .gcs-brown-val { color: #3d1f10 !important; font-weight: 950; }
 
-        .gcs-q-info {
-          flex: 1;
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
+        .status-pill { font-size: 9px; font-weight: 900; padding: 2px 7px; border-radius: 5px; text-transform: uppercase; }
+        .status-pill.success { background: #e8dccb; color: #3d1f10; }
+        .status-pill.pending { background: #3d1f10; color: #f3c77c; }
+
+        .modal-overlay {
+          position: fixed !important;
+          inset: 0 !important;
+          background: rgba(29, 14, 7, 0.72) !important;
+          backdrop-filter: blur(8px) !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          z-index: 999999 !important;
+          padding: 14px !important;
         }
-
-        .gcs-q-info strong {
-          font-size: 11.5px;
-          font-weight: 800;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
+        .modal {
+          background: #fff !important;
+          border: 1.5px solid #cbb499 !important;
+          border-radius: 16px !important;
+          width: 100% !important;
+          max-width: 380px !important;
+          padding: 18px !important;
+          color: #3d1f10 !important;
         }
+        .modal-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+        .modal-kicker { font-size: 9px; font-weight: 900; color: #713b17; letter-spacing: 0.9px; }
+        .modal-header h2 { margin: 2px 0 0; font-size: 16px; font-weight: 950; color: #3d1f10; word-break: break-all; }
+        .modal-close { width: 28px; height: 28px; border-radius: 8px; background: #f5ece0; display: grid; place-items: center; color: #3d1f10; flex-shrink: 0; }
+        .gcs-modal-kv { display: flex; flex-direction: column; gap: 7px; padding: 11px; border-radius: 10px; background: #faf7f2; border: 1px solid #e5d5c0; font-size: 11.5px; }
+        .gcs-modal-kv > div { display: flex; justify-content: space-between; gap: 8px; }
+        .gcs-modal-kv span { color: #713b17; font-weight: 800; }
+        .gcs-modal-kv strong { color: #3d1f10; font-weight: 900; text-align: right; }
 
-        .gcs-q-info small {
-          font-size: 9.5px;
-          color: #858b95;
-        }
-
-        .gcs-q-right {
-          display: flex;
-          flex-direction: column;
-          align-items: flex-end;
-          gap: 2px;
-          flex-shrink: 0;
-        }
-
-        .gcs-q-right strong {
-          font-size: 11.5px;
-          font-weight: 800;
-          color: #139768;
-        }
-
-        .gcs-pill {
-          font-size: 9px;
-          font-weight: 800;
-          padding: 2px 6px;
-          border-radius: 999px;
-        }
-
-        .gcs-pill.queue {
-          background: #fff2db;
-          color: #8c522b;
-        }
-
-        .gcs-pill.done {
-          background: #e9f8f0;
-          color: #139768;
-        }
-
-        .gcs-modal-bg {
+        .gcs-scroll-btn {
           position: fixed;
-          inset: 0;
-          z-index: 460;
-          background: rgba(23, 19, 15, 0.58);
+          right: 16px;
+          bottom: 18px;
+          width: 34px;
+          height: 34px;
+          border-radius: 50%;
+          background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%);
+          color: #fff;
           display: grid;
           place-items: center;
-          padding: 16px;
+          box-shadow: 0 8px 20px rgba(61, 31, 16, 0.28);
+          z-index: 900;
         }
 
-        .gcs-modal {
-          width: 100%;
-          max-width: 380px;
-          background: #ffffff;
-          border-radius: 16px;
-          padding: 20px;
-          border: 1px solid #e9e7e2;
-        }
-
-        .gcs-modal-head {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-          margin-bottom: 12px;
-        }
-
-        .gcs-modal-head span {
-          font-size: 9px;
-          font-weight: 800;
-          color: #8c522b;
-        }
-
-        .gcs-modal-head h3 {
-          margin: 3px 0 0;
-          font-size: 17px;
-          font-weight: 850;
-        }
-
-        .gcs-x {
-          width: 30px;
-          height: 30px;
-          border-radius: 8px;
-          background: #f5f3ef;
-          display: grid;
-          place-items: center;
-          cursor: pointer;
-        }
-
-        .gcs-modal-rows {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          padding: 12px;
-          border-radius: 11px;
-          background: #faf8f4;
-          font-size: 11.5px;
-        }
-
-        .gcs-modal-rows > div {
-          display: flex;
-          justify-content: space-between;
-          gap: 8px;
-        }
-
-        .gcs-modal-rows span {
-          color: #7c7469;
-        }
-
-        .gcs-modal-rows strong.gold {
-          color: #713b17;
-        }
-
-        @media (max-width: 920px) {
-          .gcs-grid {
-            grid-template-columns: 1fr;
+        @media (max-width: 600px) {
+          .gcs-compact-page { max-width: 100%; gap: 9px; }
+          .gcs-status-bar {
+            max-width: 100%;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding: 6px 7px;
+            border-radius: 12px;
           }
-          .gcs-brands,
-          .gcs-range-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+          .gcs-status-left {
+            gap: 5px;
           }
-        }
-
-        @media (max-width: 540px) {
-          .gcs-row-2,
-          .gcs-method-tabs {
-            grid-template-columns: 1fr;
+          .gcs-pill {
+            height: 34px;
+            padding: 0 9px;
+            gap: 5px;
+            font-size: 10.5px;
+            border-radius: 9px;
           }
-          .gcs-brands {
-            grid-template-columns: 1fr;
+          .gcs-pill.timer {
+            height: 34px;
+            padding: 0 8px;
+            font-size: 10px;
           }
+          .gcs-pill.wallet {
+            padding: 0 10px;
+          }
+          .gcs-wallet-prefix {
+            font-size: 9.5px;
+          }
+          .gcs-pill.wallet strong {
+            font-size: 11px;
+          }
+          .gcs-dd-menu.right-align {
+            width: 196px;
+          }
+          .gcs-centered-flow { max-width: 100%; margin-top: 0; }
+          .gcs-step-box { padding: 11px 12px !important; border-radius: 12px !important; }
+          .gcs-dd-trigger { height: 40px; font-size: 11.5px; }
+          .gcs-two-compact, .gcs-method-row { grid-template-columns: 1fr; }
+          .gcs-tier-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
       `}</style>
     </div>

@@ -1,10 +1,25 @@
 // GiftCards.jsx
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
-  Gift, Search, ShieldCheck, Check, X, ArrowRight, ArrowUp, CreditCard, Loader2, AlertCircle, ChevronDown, Info, Wallet, Coins, FileText, Download, Receipt, Copy, ExternalLink
+  Search,
+  ShieldCheck,
+  Check,
+  ArrowUp,
+  Loader2,
+  AlertCircle,
+  ChevronDown,
+  Wallet,
+  Coins,
+  Download,
+  Copy,
+  ExternalLink,
+  Gift,
+  X
 } from "lucide-react";
 
-const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
+const API_BASE =
+  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE) ||
+  "http://localhost:5000";
 
 const CURRENCIES = {
   NGN: { symbol: "₦", rate: 1500, label: "NGN (₦)", name: "Nigerian Naira" },
@@ -13,15 +28,24 @@ const CURRENCIES = {
   GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" }
 };
 
-const CATALOG_CACHE_KEY = "cardnext_giftcards_catalog_US_v1";
+const BUY_COUNTRIES = [
+  { code: "US", name: "United States", flag: "🇺🇸", defaultCurrency: "USD" },
+  { code: "NG", name: "Nigeria", flag: "🇳🇬", defaultCurrency: "NGN" },
+  { code: "GB", name: "United Kingdom", flag: "🇬🇧", defaultCurrency: "GBP" },
+  { code: "CA", name: "Canada", flag: "🇨🇦", defaultCurrency: "CAD" },
+  { code: "DE", name: "Germany", flag: "🇩🇪", defaultCurrency: "EUR" },
+  { code: "FR", name: "France", flag: "🇫🇷", defaultCurrency: "EUR" }
+];
+
+const CATALOG_CACHE_PREFIX = "cardnext_giftcards_catalog_v2_";
 const CATALOG_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 const USER_SYNC_COOLDOWN_MS = 15000;
 
-const readCatalogCache = () => {
+const readCatalogCache = (countryCode = "US") => {
   try {
-    const raw = localStorage.getItem(CATALOG_CACHE_KEY);
+    const raw = localStorage.getItem(`${CATALOG_CACHE_PREFIX}${countryCode}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.items) || typeof parsed.cachedAt !== "number") {
@@ -36,18 +60,13 @@ const readCatalogCache = () => {
   }
 };
 
-const writeCatalogCache = (items) => {
+const writeCatalogCache = (countryCode = "US", items = []) => {
   try {
     localStorage.setItem(
-      CATALOG_CACHE_KEY,
-      JSON.stringify({
-        items,
-        cachedAt: Date.now()
-      })
+      `${CATALOG_CACHE_PREFIX}${countryCode}`,
+      JSON.stringify({ items, cachedAt: Date.now() })
     );
-  } catch (err) {
-    console.warn("Unable to write gift card catalog cache:", err);
-  }
+  } catch {}
 };
 
 function readStoredUserId(currentUser) {
@@ -83,6 +102,152 @@ function extractSafeUrl(rawUrl) {
   return "";
 }
 
+function parseMetadataObj(rawMeta) {
+  if (!rawMeta) return {};
+  if (typeof rawMeta === "object") return rawMeta;
+  if (typeof rawMeta === "string") {
+    try {
+      const parsed = JSON.parse(rawMeta);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function isGiftCardBuyTx(tx) {
+  if (!tx || typeof tx !== "object") return false;
+  const meta = parseMetadataObj(tx.metadata);
+  const typeStr = String(tx.type || tx.transaction_type || meta.serviceType || "")
+    .trim()
+    .toLowerCase();
+  const descStr = String(tx.description || meta.description || "").toLowerCase();
+
+  if (typeStr.includes("sell")) return false;
+  if (
+    typeStr === "gift_card_purchase" ||
+    typeStr === "giftcard_purchase" ||
+    typeStr === "gift_card_buy" ||
+    typeStr === "giftcard_buy" ||
+    typeStr === "gift_card" ||
+    meta.serviceType === "gift_card" ||
+    meta.productName ||
+    meta.product_id
+  ) {
+    return true;
+  }
+  return descStr.includes("gift card") && !descStr.includes("sell");
+}
+
+function normalizeGiftCardBuyTx(tx, idx = 0) {
+  const meta = parseMetadataObj(tx.metadata);
+  const rawDate =
+    tx.created_at || tx.createdAt || tx.dateTime || tx.date || new Date().toISOString();
+  const parsedDate = new Date(rawDate);
+  const hasValidDate = !Number.isNaN(parsedDate.getTime());
+
+  const priceNGN = Number(
+    meta.priceNgn ??
+      meta.price_ngn ??
+      meta.amount_ngn ??
+      tx.priceNGN ??
+      tx.amountNGN ??
+      tx.amount ??
+      0
+  );
+
+  const faceAmount = Number(
+    meta.faceAmount ?? meta.face_amount ?? meta.denomination ?? tx.faceAmount ?? 0
+  );
+
+  const currency = String(
+    meta.currency || meta.currency_code || tx.currency || "USD"
+  ).toUpperCase();
+
+  const productName =
+    meta.productName ||
+    meta.product_name ||
+    tx.productName ||
+    tx.product_name ||
+    tx.description ||
+    "Digital Gift Card";
+
+  const giftCode =
+    meta.giftCode ||
+    meta.gift_code ||
+    meta.code ||
+    tx.giftCode ||
+    tx.gift_code ||
+    tx.code ||
+    "Pending Gateway Code";
+
+  const claimUrl = extractSafeUrl(
+    meta.claimUrl || meta.claim_url || tx.claimUrl || tx.claim_url || ""
+  );
+
+  const reference = String(
+    tx.reference || tx.tx_ref || tx.id || `GC-TX-${idx + 1}`
+  );
+
+  return {
+    id: String(tx.id || reference || `gc-hist-${idx}`),
+    reference,
+    productId: meta.productId || meta.product_id || "",
+    productName,
+    brand: meta.brandName || meta.brand_name || productName,
+    countryName: meta.countryName || meta.country_name || meta.country_code || "",
+    faceAmount: Number.isFinite(faceAmount) && faceAmount > 0 ? faceAmount : 0,
+    currency,
+    priceNGN: Number.isFinite(priceNGN) ? Math.abs(priceNGN) : 0,
+    giftCode,
+    claimUrl,
+    recipientEmail: meta.recipientEmail || meta.recipient_email || null,
+    redeemNote: meta.redeemNote || tx.description || "",
+    date: hasValidDate ? parsedDate.toLocaleDateString() : String(rawDate),
+    dateTime: hasValidDate ? parsedDate.toLocaleString() : String(rawDate),
+    status: String(tx.status || "SUCCESS").toUpperCase(),
+    timestamp: hasValidDate ? parsedDate.getTime() : 0
+  };
+}
+
+function extractGiftCardHistoryFromPayload(payload) {
+  const candidates = [
+    payload?.transactions,
+    payload?.data?.transactions,
+    payload?.orders,
+    payload?.data?.orders,
+    payload?.history,
+    payload?.data?.history,
+    Array.isArray(payload?.data) ? payload.data : null,
+    Array.isArray(payload) ? payload : null
+  ];
+
+  const rawList = candidates.find((arr) => Array.isArray(arr)) || [];
+  const filtered = rawList.filter(isGiftCardBuyTx).map(normalizeGiftCardBuyTx);
+
+  const seen = new Set();
+  return filtered
+    .filter((item) => {
+      const key = `${item.reference}::${item.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.timestamp - a.timestamp);
+}
+
+function readCachedGiftCardHistory() {
+  try {
+    const raw = localStorage.getItem(WALLET_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return extractGiftCardHistoryFromPayload(parsed);
+  } catch {
+    return [];
+  }
+}
+
 function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null) {
   const numericBal = Number(nextBalanceNGN || 0);
   let existing = {};
@@ -96,12 +261,24 @@ function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null) {
     ...prevBalObj,
     walletBalance: numericBal,
     netWorthUSD: numericBal / CURRENCIES.NGN.rate,
-    liquidity: `₦${numericBal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    liquidity: `₦${numericBal.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}`
   };
 
   const existingTxs = Array.isArray(existing.transactions) ? existing.transactions : [];
   const nextTxs = txRecord
-    ? [txRecord, ...existingTxs.filter(t => !txRecord.reference || t.reference !== txRecord.reference)]
+    ? [
+        txRecord,
+        ...existingTxs.filter(
+          (t) =>
+            !(
+              (txRecord.reference && t.reference === txRecord.reference) ||
+              (txRecord.id && String(t.id) === String(txRecord.id))
+            )
+        )
+      ]
     : existingTxs;
 
   try {
@@ -136,13 +313,22 @@ function extractCodeFromResult(result) {
     const first = codes[0];
     if (typeof first === "string" && first.trim()) return first.trim();
     if (first && typeof first === "object") {
-      return first.code || first.gift_code || first.pin || first.voucher_code || "Pending Gateway Code";
+      return (
+        first.code ||
+        first.gift_code ||
+        first.pin ||
+        first.voucher_code ||
+        "Pending Gateway Code"
+      );
     }
   }
 
-  const firstCard = Array.isArray(tx?.cards) && tx.cards.length > 0
-    ? tx.cards[0]
-    : (Array.isArray(tx?.vouchers) && tx.vouchers.length > 0 ? tx.vouchers[0] : null);
+  const firstCard =
+    Array.isArray(tx?.cards) && tx.cards.length > 0
+      ? tx.cards[0]
+      : Array.isArray(tx?.vouchers) && tx.vouchers.length > 0
+      ? tx.vouchers[0]
+      : null;
 
   return (
     result?.giftCode ||
@@ -167,9 +353,10 @@ function extractClaimUrlFromResult(result, fallbackDesc = "") {
   const gw = result?.gatewayResponse || result?.gateway_response || {};
   const tx = gw?.transaction || gw?.data?.transaction || gw?.data || gw;
   const codes = tx?.gift_card_codes || gw?.gift_card_codes;
-  const firstCodeObj = Array.isArray(codes) && codes.length > 0 && typeof codes[0] === "object"
-    ? codes[0]
-    : null;
+  const firstCodeObj =
+    Array.isArray(codes) && codes.length > 0 && typeof codes[0] === "object"
+      ? codes[0]
+      : null;
 
   const candidate =
     result?.claimUrl ||
@@ -199,33 +386,35 @@ export default function GiftCardsPage({
   onWalletSync
 }) {
   const isGuest = Boolean(isGuestPreview || !currentUser);
-  const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
 
-  const [userId, setUserId] = useState(() => (isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)));
-  const [activeTab, setActiveTab] = useState("Catalog");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All");
+  const [userId, setUserId] = useState(() =>
+    isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)
+  );
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const [currentCurrency, setCurrentCurrency] = useState("NGN");
   const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
   const currencyDropdownRef = useRef(null);
 
-  const [giftProducts, setGiftProducts] = useState(() => {
-    const cached = readCatalogCache();
-    return cached ? cached.items : [];
-  });
-  const [isLoadingProducts, setIsLoadingProducts] = useState(() => {
-    const cached = readCatalogCache();
-    return !(cached && cached.items.length > 0);
-  });
-  const [apiError, setApiError] = useState("");
-  const [purchasedCards, setPurchasedCards] = useState([]);
-  const [priceTransactions, setPriceTransactions] = useState([]);
-  const [userBalance, setUserBalance] = useState(0);
+  // Step 1: Select Country
+  const [selectedCountryCode, setSelectedCountryCode] = useState("");
+  const [isCountryOpen, setIsCountryOpen] = useState(false);
+  const countryRef = useRef(null);
 
+  // Step 2: Select Gift Card
+  const [giftProducts, setGiftProducts] = useState([]);
+  const [isLoadingProducts, setIsLoadingProducts] = useState(false);
+  const [apiError, setApiError] = useState("");
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [isCardOpen, setIsCardOpen] = useState(false);
+  const [cardSearch, setCardSearch] = useState("");
+  const cardRef = useRef(null);
+
+  // Step 3: Purchase Details
   const [customAmount, setCustomAmount] = useState("");
+  const [isAmountOpen, setIsAmountOpen] = useState(false);
+  const amountRef = useRef(null);
+
   const [calculatedPriceNGN, setCalculatedPriceNGN] = useState(null);
   const [isCalculating, setIsCalculating] = useState(false);
   const [recipientEmail, setRecipientEmail] = useState("");
@@ -233,14 +422,26 @@ export default function GiftCardsPage({
   const [purchaseSuccess, setPurchaseSuccess] = useState(false);
   const [revealedCode, setRevealedCode] = useState(null);
   const [settledPriceSummary, setSettledPriceSummary] = useState(null);
-  const [copiedCodeKey, setCopiedCodeKey] = useState("");
 
-  const [openSummaryId, setOpenSummaryId] = useState(null);
-  const [downloadedInvoiceId, setDownloadedInvoiceId] = useState("");
+  // DB History & receipt modal state
+  const [buyHistory, setBuyHistory] = useState(() =>
+    isGuestPreview || !currentUser ? [] : readCachedGiftCardHistory()
+  );
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [selectedHistoryItem, setSelectedHistoryItem] = useState(null);
+
+  // Account balance & copy state
+  const [userBalance, setUserBalance] = useState(0);
+  const [copiedCodeKey, setCopiedCodeKey] = useState("");
 
   const calcTimeoutRef = useRef(null);
   const lastUserSyncRef = useRef(0);
   const isMountedRef = useRef(true);
+
+  const selectedCountry = useMemo(
+    () => BUY_COUNTRIES.find((c) => c.code === selectedCountryCode) || null,
+    [selectedCountryCode]
+  );
 
   const triggerAuthPrompt = useCallback(
     (actionLabel = "gift card actions") => {
@@ -271,47 +472,75 @@ export default function GiftCardsPage({
     setCopiedCodeKey(keyId);
     setTimeout(() => {
       if (isMountedRef.current) {
-        setCopiedCodeKey(prev => (prev === keyId ? "" : prev));
+        setCopiedCodeKey((prev) => (prev === keyId ? "" : prev));
       }
     }, 2000);
   }, []);
 
   useEffect(() => {
-    const handleScroll = () => {
-      setShowScrollTop(window.scrollY > 260);
-    };
+    const handleScroll = () => setShowScrollTop(window.scrollY > 260);
     handleScroll();
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
   useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(event.target)) {
+    const onOutsideClick = (e) => {
+      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(e.target)) {
         setIsCurrencyDropdownOpen(false);
       }
+      if (countryRef.current && !countryRef.current.contains(e.target)) {
+        setIsCountryOpen(false);
+      }
+      if (cardRef.current && !cardRef.current.contains(e.target)) {
+        setIsCardOpen(false);
+      }
+      if (amountRef.current && !amountRef.current.contains(e.target)) {
+        setIsAmountOpen(false);
+      }
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("mousedown", onOutsideClick);
+    return () => document.removeEventListener("mousedown", onOutsideClick);
   }, []);
 
-  const formatFromNGN = useCallback((amountInNGN) => {
-    const numericNGN = Number(amountInNGN || 0);
-    const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-    const inUSD = numericNGN / CURRENCIES.NGN.rate;
-    const converted = inUSD * curr.rate;
-    return `${curr.symbol}${converted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }, [currentCurrency]);
+  useEffect(() => {
+    const onWalletUpdated = (e) => {
+      if (isGuest || !isMountedRef.current) return;
+      const detail = e?.detail;
+      if (detail && Array.isArray(detail.transactions)) {
+        const extracted = extractGiftCardHistoryFromPayload(detail);
+        setBuyHistory(extracted);
+      } else {
+        setBuyHistory(readCachedGiftCardHistory());
+      }
+    };
+    window.addEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
+    return () => window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
+  }, [isGuest]);
 
-  const fetchCatalog = useCallback(async (forceRefresh = false, signal = undefined) => {
-    const cached = readCatalogCache();
-    const hasCachedItems = Boolean(cached && Array.isArray(cached.items) && cached.items.length > 0);
+  const formatFromNGN = useCallback(
+    (amountInNGN) => {
+      const numericNGN = Number(amountInNGN || 0);
+      const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
+      const inUSD = numericNGN / CURRENCIES.NGN.rate;
+      const converted = inUSD * curr.rate;
+      return `${curr.symbol}${converted.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      })}`;
+    },
+    [currentCurrency]
+  );
 
-    if (!forceRefresh && hasCachedItems && !cached.isExpired) {
+  const fetchCatalog = useCallback(async (countryCode, signal = undefined) => {
+    if (!countryCode) return;
+    const normalizedCode = String(countryCode).toUpperCase();
+    const cached = readCatalogCache(normalizedCode);
+    const hasCachedItems = Boolean(
+      cached && Array.isArray(cached.items) && cached.items.length > 0
+    );
+
+    if (hasCachedItems && !cached.isExpired) {
       if (isMountedRef.current) {
         setGiftProducts(cached.items);
         setApiError("");
@@ -320,38 +549,53 @@ export default function GiftCardsPage({
       return;
     }
 
-    if (!hasCachedItems && isMountedRef.current) {
-      setIsLoadingProducts(true);
-    }
     if (isMountedRef.current) {
+      if (!hasCachedItems) setIsLoadingProducts(true);
       setApiError("");
     }
 
     try {
-      const res = await fetch(`${API_BASE}/api/gift-cards/buy/products?country_code=US`, { signal });
+      const res = await fetch(
+        `${API_BASE}/api/gift-cards/buy/products?country_code=${encodeURIComponent(
+          normalizedCode
+        )}`,
+        { signal }
+      );
       const result = await res.json();
       if (!isMountedRef.current) return;
 
-      const rawList = Array.isArray(result) ? result : (result?.data || result?.products || []);
+      const rawList = Array.isArray(result)
+        ? result
+        : result?.data || result?.products || [];
       if (Array.isArray(rawList)) {
+        const countryObj =
+          BUY_COUNTRIES.find((c) => c.code === normalizedCode) || BUY_COUNTRIES[0];
         const formatted = rawList.map((item, index) => ({
           id: item.product_id || `${item.product_name || "gc"}-${index}`,
           name: item.product_name || item.brand_name || "Gift Card",
           brand: item.brand_name || "Global",
           category: item.category_name || "Entertainment",
+          countryCode: normalizedCode,
+          countryName: countryObj.name,
           logo: item.logo_urls?.[0] || "🎁",
-          currency: item.currency_code || "USD",
+          currency: item.currency_code || countryObj.defaultCurrency || "USD",
           min: Number(item.min_recipient_denomination ?? 10),
           max: Number(item.max_recipient_denomination ?? 500),
-          fixedDenominations: Array.isArray(item.fixed_recipient_denominations) ? item.fixed_recipient_denominations : [],
-          desc: item.redeem_instruction?.concise || `Official digital gift card for ${item.brand_name || "brand"}.`
+          fixedDenominations: Array.isArray(item.fixed_recipient_denominations)
+            ? item.fixed_recipient_denominations
+                .map(Number)
+                .filter((n) => Number.isFinite(n) && n > 0)
+            : [],
+          desc:
+            item.redeem_instruction?.concise ||
+            `Official digital gift card for ${item.brand_name || "brand"}.`
         }));
         setGiftProducts(formatted);
-        writeCatalogCache(formatted);
+        writeCatalogCache(normalizedCode, formatted);
       } else if (hasCachedItems) {
         setGiftProducts(cached.items);
       } else {
-        setApiError("Failed to load active gift card products from gateway.");
+        setApiError("No gift cards available for this country.");
       }
     } catch (err) {
       if (err?.name === "AbortError") return;
@@ -369,84 +613,98 @@ export default function GiftCardsPage({
     }
   }, []);
 
-  const fetchUserHistory = useCallback(async (targetUserId, signal = undefined) => {
-    if (isGuest || !targetUserId) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/gift-cards/history/${targetUserId}`, { signal });
-      const result = await res.json();
-      if (!isMountedRef.current) return;
-
-      if (result?.success && Array.isArray(result.history)) {
-        const mappedCards = result.history.map((item, idx) => ({
-          id: `gc-${item.id || idx}`,
-          reference: `GC-ORD-${item.id || idx + 1}`,
-          productId: item.product_id || "N/A",
-          name: item.product_name || "Digital Gift Card",
-          faceAmount: Number(item.amount || 0),
-          currency: "USD",
-          code: item.gift_code || "Pending Gateway Code",
-          claimUrl: "",
-          amountNGN: Number(item.price_ngn || 0),
-          date: item.created_at ? new Date(item.created_at).toLocaleDateString() : "Recent",
-          dateTime: item.created_at ? new Date(item.created_at).toLocaleString() : "Recent",
-          status: String(item.status || "SUCCESS").toUpperCase()
-        }));
-
-        const mappedPriceTxs = result.history.map((item, idx) => ({
-          id: `gc-price-${item.id || idx}`,
-          reference: `GC-PRICE-${item.id || idx + 1}`,
-          productId: item.product_id || "N/A",
-          productName: item.product_name || "Digital Gift Card",
-          faceAmount: Number(item.amount || 0),
-          currency: "USD",
-          priceNGN: Number(item.price_ngn || 0),
-          giftCode: item.gift_code || "Pending Gateway Code",
-          claimUrl: "",
-          date: item.created_at ? new Date(item.created_at).toLocaleDateString() : "Recent",
-          dateTime: item.created_at ? new Date(item.created_at).toLocaleString() : "Recent",
-          status: String(item.status || "SUCCESS").toUpperCase()
-        }));
-
-        setPurchasedCards(mappedCards);
-        setPriceTransactions(mappedPriceTxs);
+  const fetchGiftCardBuyHistory = useCallback(
+    async (targetUserId, signal = undefined) => {
+      if (isGuest || !targetUserId) {
+        if (isMountedRef.current) {
+          setBuyHistory([]);
+          setIsLoadingHistory(false);
+        }
+        return;
       }
-    } catch (err) {
-      if (err?.name === "AbortError") return;
-      console.error("Could not fetch gift card history:", err);
-    }
-  }, [isGuest]);
 
-  const fetchUserBalance = useCallback(async (targetUserId, signal = undefined) => {
-    if (isGuest || !targetUserId) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/wallet/balance/${targetUserId}`, { signal });
-      const result = await res.json();
-      if (!isMountedRef.current) return;
+      if (isMountedRef.current) {
+        setIsLoadingHistory(true);
+      }
 
-      if (result?.success && result.walletBalance !== undefined) {
-        const bal = Number(result.walletBalance) || 0;
-        setUserBalance(bal);
-        syncWalletCacheAndEvent(bal);
-        if (typeof onWalletSync === "function") {
-          onWalletSync(bal);
+      const endpoints = [
+        `${API_BASE}/api/gift-cards/buy/orders/${targetUserId}`,
+        `${API_BASE}/api/gift-cards/buy/history/${targetUserId}`,
+        `${API_BASE}/api/wallet/transactions/${targetUserId}`
+      ];
+
+      for (const url of endpoints) {
+        try {
+          const res = await fetch(url, { signal });
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (!isMountedRef.current) return;
+
+          const parsedHistory = extractGiftCardHistoryFromPayload(data);
+          if (parsedHistory.length > 0) {
+            setBuyHistory(parsedHistory);
+            setIsLoadingHistory(false);
+            return;
+          }
+        } catch (err) {
+          if (err?.name === "AbortError") return;
         }
       }
-    } catch (err) {
-      if (err?.name === "AbortError") return;
-      console.error("Could not fetch user balance:", err);
+
+      if (isMountedRef.current) {
+        setBuyHistory(readCachedGiftCardHistory());
+        setIsLoadingHistory(false);
+      }
+    },
+    [isGuest]
+  );
+
+  const fetchUserBalance = useCallback(
+    async (targetUserId, signal = undefined) => {
+      if (isGuest || !targetUserId) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/wallet/balance/${targetUserId}`, {
+          signal
+        });
+        const result = await res.json();
+        if (!isMountedRef.current) return;
+
+        if (result?.success && result.walletBalance !== undefined) {
+          const bal = Number(result.walletBalance) || 0;
+          setUserBalance(bal);
+          syncWalletCacheAndEvent(bal);
+          if (typeof onWalletSync === "function") {
+            onWalletSync(bal);
+          }
+        }
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+        console.error("Could not fetch user balance:", err);
+      }
+    },
+    [onWalletSync, isGuest]
+  );
+
+  useEffect(() => {
+    if (!selectedCountryCode) {
+      setGiftProducts([]);
+      setApiError("");
+      setIsLoadingProducts(false);
+      return;
     }
-  }, [onWalletSync, isGuest]);
+    const controller = new AbortController();
+    fetchCatalog(selectedCountryCode, controller.signal);
+    return () => controller.abort();
+  }, [selectedCountryCode, fetchCatalog]);
 
   useEffect(() => {
     const controller = new AbortController();
 
-    fetchCatalog(false, controller.signal);
-
     if (isGuest) {
       setUserId(null);
       setUserBalance(0);
-      setPurchasedCards([]);
-      setPriceTransactions([]);
+      setBuyHistory([]);
+      setSelectedHistoryItem(null);
       setPurchaseSuccess(false);
       setRevealedCode(null);
       setSettledPriceSummary(null);
@@ -463,8 +721,8 @@ export default function GiftCardsPage({
       if (isMountedRef.current) {
         setUserId(activeUserId);
       }
-      fetchUserHistory(activeUserId, controller.signal);
       fetchUserBalance(activeUserId, controller.signal);
+      fetchGiftCardBuyHistory(activeUserId, controller.signal);
     };
 
     const handleFocus = () => syncActiveUser(false);
@@ -479,7 +737,7 @@ export default function GiftCardsPage({
       window.removeEventListener("storage", handleStorage);
       window.removeEventListener("focus", handleFocus);
     };
-  }, [isGuest, currentUser, fetchCatalog, fetchUserHistory, fetchUserBalance]);
+  }, [isGuest, currentUser, fetchUserBalance, fetchGiftCardBuyHistory]);
 
   useEffect(() => {
     if (!selectedProduct || !customAmount || Number(customAmount) <= 0) {
@@ -503,8 +761,8 @@ export default function GiftCardsPage({
           quantity: 1
         })
       })
-        .then(res => res.json())
-        .then(data => {
+        .then((res) => res.json())
+        .then((data) => {
           if (!isMountedRef.current) return;
           if (data?.status === "success" || data?.data || data?.success) {
             const priceData = data.data || data;
@@ -514,10 +772,12 @@ export default function GiftCardsPage({
               priceData.amount_ngn ??
               priceData.price_ngn ??
               null;
-            setCalculatedPriceNGN(rawPrice !== null && rawPrice !== undefined ? Number(rawPrice) : null);
+            setCalculatedPriceNGN(
+              rawPrice !== null && rawPrice !== undefined ? Number(rawPrice) : null
+            );
           }
         })
-        .catch(err => {
+        .catch((err) => {
           if (err?.name !== "AbortError") {
             console.error("Calculation error:", err);
           }
@@ -527,7 +787,7 @@ export default function GiftCardsPage({
             setIsCalculating(false);
           }
         });
-    }, 450);
+    }, 350);
 
     return () => {
       controller.abort();
@@ -535,31 +795,68 @@ export default function GiftCardsPage({
     };
   }, [customAmount, selectedProduct]);
 
-  const filteredProducts = giftProducts.filter(item => {
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.brand.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCat = selectedCategory === "All" || item.category.toLowerCase().includes(selectedCategory.toLowerCase());
-    return matchesSearch && matchesCat;
-  });
+  const filteredBuyProducts = useMemo(() => {
+    const q = cardSearch.trim().toLowerCase();
+    if (!q) return giftProducts;
+    return giftProducts.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) || item.brand.toLowerCase().includes(q)
+    );
+  }, [giftProducts, cardSearch]);
+
+  const handleSelectBuyCountry = (country) => {
+    setSelectedCountryCode(country.code);
+    setSelectedProduct(null);
+    setCustomAmount("");
+    setCalculatedPriceNGN(null);
+    setCardSearch("");
+    setPurchaseSuccess(false);
+    setRevealedCode(null);
+    setSettledPriceSummary(null);
+    setIsCountryOpen(false);
+    setIsCardOpen(false);
+    setIsAmountOpen(false);
+    setIsCurrencyDropdownOpen(false);
+  };
+
+  const handleSelectBuyProduct = (product) => {
+    setSelectedProduct(product);
+    setPurchaseSuccess(false);
+    setRevealedCode(null);
+    setSettledPriceSummary(null);
+    setIsCardOpen(false);
+    setIsAmountOpen(false);
+    setIsCurrencyDropdownOpen(false);
+    if (Array.isArray(product.fixedDenominations) && product.fixedDenominations.length > 0) {
+      setCustomAmount("");
+    } else {
+      setCustomAmount(String(product.min || 10));
+    }
+  };
 
   const handlePurchase = async () => {
     if (isGuest || !userId) {
-      triggerAuthPrompt(selectedProduct ? `Buy ${selectedProduct.name}` : "Buy Gift Card");
+      triggerAuthPrompt(
+        selectedProduct ? `Buy ${selectedProduct.name}` : "Buy Gift Card"
+      );
       return;
     }
     if (!selectedProduct || !customAmount || Number(customAmount) <= 0) return;
     setIsPurchasing(true);
 
-    const idempotencyKey = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
+    const idempotencyKey = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
       const r = (Math.random() * 16) | 0;
-      const v = c === "x" ? r : ((r & 0x3) | 0x8);
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
       return v.toString(16);
     });
 
     const faceVal = Number(customAmount);
-    const finalPriceNgn = calculatedPriceNGN !== null && calculatedPriceNGN !== undefined && Number(calculatedPriceNGN) > 0
-      ? Number(calculatedPriceNGN)
-      : faceVal * CURRENCIES.NGN.rate;
+    const finalPriceNgn =
+      calculatedPriceNGN !== null &&
+      calculatedPriceNGN !== undefined &&
+      Number(calculatedPriceNGN) > 0
+        ? Number(calculatedPriceNGN)
+        : faceVal * CURRENCIES.NGN.rate;
 
     try {
       const response = await fetch(`${API_BASE}/api/gift-cards/buy`, {
@@ -572,6 +869,7 @@ export default function GiftCardsPage({
           userId: Number(userId),
           product_id: selectedProduct.id,
           productName: selectedProduct.name,
+          country_code: selectedProduct.countryCode || selectedCountryCode,
           amount: faceVal,
           quantity: 1,
           expected_amount_ngn: finalPriceNgn,
@@ -583,59 +881,50 @@ export default function GiftCardsPage({
       if (!isMountedRef.current) return;
 
       if (response.ok && result?.success) {
-        const nextBal = result.newBalance !== undefined
-          ? Number(result.newBalance) || 0
-          : Math.max(0, Number(userBalance || 0) - Number(result.priceNgn || finalPriceNgn));
+        const nextBal =
+          result.newBalance !== undefined
+            ? Number(result.newBalance) || 0
+            : Math.max(
+                0,
+                Number(userBalance || 0) - Number(result.priceNgn || finalPriceNgn)
+              );
 
         const settledNgn = Number(result.priceNgn ?? finalPriceNgn);
         const issuedCode = extractCodeFromResult(result);
         const claimUrl = extractClaimUrlFromResult(result, selectedProduct.desc);
         const txRef = result.reference || `GC-${Date.now()}`;
         const orderStatus = String(result.status || "SUCCESS").toUpperCase();
-        const gatewayStatus = String(result.gatewayStatus || orderStatus).toUpperCase();
         const nowIso = result.transaction?.created_at || new Date().toISOString();
 
-        const newPriceRecord = {
+        const newPriceRecord = normalizeGiftCardBuyTx({
           id: `gc-price-${result.orderId || Date.now()}`,
           reference: txRef,
-          productId: selectedProduct.id,
-          productName: selectedProduct.name,
-          faceAmount: faceVal,
-          currency: selectedProduct.currency || "USD",
-          priceNGN: settledNgn,
-          giftCode: issuedCode,
-          claimUrl,
-          gatewayStatus,
-          recipientEmail: recipientEmail.trim() || null,
-          redeemNote: selectedProduct.desc,
-          date: new Date(nowIso).toLocaleDateString(),
-          dateTime: new Date(nowIso).toLocaleString(),
-          status: orderStatus
-        };
-
-        const newCardRecord = {
-          id: `gc-${result.orderId || Date.now()}`,
-          reference: txRef,
-          productId: selectedProduct.id,
-          name: selectedProduct.name,
-          faceAmount: faceVal,
-          currency: selectedProduct.currency || "USD",
-          code: issuedCode,
-          claimUrl,
-          gatewayStatus,
-          amountNGN: settledNgn,
-          recipientEmail: recipientEmail.trim() || null,
-          redeemNote: selectedProduct.desc,
-          date: new Date(nowIso).toLocaleDateString(),
-          dateTime: new Date(nowIso).toLocaleString(),
-          status: orderStatus
-        };
+          type: "gift_card_purchase",
+          amount: settledNgn,
+          currency: "NGN",
+          status: orderStatus,
+          created_at: nowIso,
+          metadata: {
+            serviceType: "gift_card",
+            productId: selectedProduct.id,
+            productName: selectedProduct.name,
+            brandName: selectedProduct.brand,
+            countryName: selectedProduct.countryName || selectedCountry?.name || "",
+            faceAmount: faceVal,
+            currency: selectedProduct.currency || "USD",
+            priceNgn: settledNgn,
+            giftCode: issuedCode,
+            claimUrl: claimUrl || null,
+            recipientEmail: recipientEmail.trim() || null
+          }
+        });
 
         setUserBalance(nextBal);
         setSettledPriceSummary(newPriceRecord);
-        setPriceTransactions(prev => [newPriceRecord, ...prev]);
-        setPurchasedCards(prev => [newCardRecord, ...prev]);
-        setOpenSummaryId(newPriceRecord.id);
+        setBuyHistory((prev) => [
+          newPriceRecord,
+          ...prev.filter((item) => item.reference !== newPriceRecord.reference)
+        ]);
         setPurchaseSuccess(true);
         setRevealedCode(issuedCode);
 
@@ -643,27 +932,36 @@ export default function GiftCardsPage({
           onWalletSync(nextBal);
         }
 
-        syncWalletCacheAndEvent(nextBal, result.transaction || {
-          id: txRef,
-          reference: txRef,
-          type: "gift_card_purchase",
-          amount: settledNgn,
-          currency: "NGN",
-          status: orderStatus,
-          metadata: {
-            serviceType: "gift_card",
-            productId: selectedProduct.id,
-            productName: selectedProduct.name,
-            faceAmount: faceVal,
-            priceNgn: settledNgn,
-            giftCode: issuedCode,
-            claimUrl: claimUrl || null
-          },
-          created_at: nowIso
-        });
+        syncWalletCacheAndEvent(
+          nextBal,
+          result.transaction || {
+            id: txRef,
+            reference: txRef,
+            type: "gift_card_purchase",
+            amount: settledNgn,
+            currency: "NGN",
+            status: orderStatus,
+            metadata: {
+              serviceType: "gift_card",
+              productId: selectedProduct.id,
+              productName: selectedProduct.name,
+              brandName: selectedProduct.brand,
+              countryName: selectedProduct.countryName || selectedCountry?.name || "",
+              faceAmount: faceVal,
+              currency: selectedProduct.currency || "USD",
+              priceNgn: settledNgn,
+              giftCode: issuedCode,
+              claimUrl: claimUrl || null
+            },
+            created_at: nowIso
+          }
+        );
 
         lastUserSyncRef.current = Date.now();
-        await fetchUserBalance(userId);
+        await Promise.all([
+          fetchUserBalance(userId),
+          fetchGiftCardBuyHistory(userId)
+        ]);
       } else {
         alert(result?.message || "Gift card purchase submission failed.");
       }
@@ -688,7 +986,9 @@ export default function GiftCardsPage({
     const refCode = String(record.reference || record.id || `GC-INV-${Date.now()}`);
     const safeFilenameRef = refCode.replace(/[^a-zA-Z0-9_-]/g, "_");
     const productTitle = record.productName || record.name || "Digital Gift Card";
-    const settledAmountFormatted = formatFromNGN(record.priceNGN ?? record.amountNGN ?? 0);
+    const settledAmountFormatted = formatFromNGN(
+      record.priceNGN ?? record.amountNGN ?? 0
+    );
     const faceValueText = record.faceAmount
       ? `${record.currency || "USD"} ${Number(record.faceAmount).toLocaleString()}`
       : "N/A";
@@ -696,7 +996,11 @@ export default function GiftCardsPage({
     const statusText = String(record.status || "SUCCESS").toUpperCase();
     const voucherCode = record.giftCode || record.code || "Pending Gateway Code";
     const claimLinkRow = record.claimUrl
-      ? `<tr><td class="meta-key">Claim / Redeem Link</td><td class="meta-val mono"><a href="${escapeHtml(record.claimUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(record.claimUrl)}</a></td></tr>`
+      ? `<tr><td class="meta-key">Claim / Redeem Link</td><td class="meta-val mono"><a href="${escapeHtml(
+          record.claimUrl
+        )}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+          record.claimUrl
+        )}</a></td></tr>`
       : "";
 
     const invoiceHtml = `<!DOCTYPE html>
@@ -707,155 +1011,29 @@ export default function GiftCardsPage({
   <title>CardNEXT Gift Card Invoice - ${escapeHtml(refCode)}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #f5f3ef;
-      color: #19110d;
-      padding: 32px 16px;
-    }
-    .invoice-shell {
-      max-width: 600px;
-      margin: 0 auto;
-      background: #ffffff;
-      border: 1px solid #e6e0d6;
-      border-radius: 20px;
-      overflow: hidden;
-      box-shadow: 0 20px 50px rgba(25, 17, 13, 0.08);
-    }
-    .invoice-header {
-      background: linear-gradient(145deg, #19110d 0%, #3d1f10 60%, #713b17 100%);
-      color: #ffffff;
-      padding: 28px 32px;
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-    }
-    .brand-mark {
-      font-size: 20px;
-      font-weight: 900;
-      letter-spacing: -0.5px;
-      color: #f3c77c;
-    }
-    .brand-sub {
-      font-size: 11px;
-      color: #e6d6c3;
-      margin-top: 4px;
-    }
-    .invoice-tag {
-      text-align: right;
-    }
-    .invoice-tag span {
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(243, 199, 124, 0.18);
-      border: 1px solid rgba(243, 199, 124, 0.35);
-      color: #f3c77c;
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 1px;
-      text-transform: uppercase;
-    }
-    .invoice-tag p {
-      font-size: 11px;
-      color: #e6d6c3;
-      margin-top: 8px;
-      font-family: monospace;
-    }
-    .invoice-body {
-      padding: 28px 32px;
-    }
-    .amount-banner {
-      background: #faf8f5;
-      border: 1px solid #ece6dc;
-      border-radius: 14px;
-      padding: 20px;
-      text-align: center;
-      margin-bottom: 24px;
-    }
-    .amount-label {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
-      color: #6b7280;
-    }
-    .amount-value {
-      font-size: 32px;
-      font-weight: 900;
-      margin-top: 6px;
-      color: #713b17;
-    }
-    .status-pill {
-      display: inline-block;
-      margin-top: 8px;
-      padding: 4px 12px;
-      border-radius: 999px;
-      background: #dcfce7;
-      color: #166534;
-      font-size: 11px;
-      font-weight: 800;
-    }
-    .meta-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
-    .meta-table tr {
-      border-bottom: 1px solid #f0ece6;
-    }
-    .meta-table tr:last-child {
-      border-bottom: 0;
-    }
-    .meta-table td {
-      padding: 12px 4px;
-      vertical-align: top;
-    }
-    .meta-key {
-      color: #6b7280;
-      font-weight: 600;
-      width: 38%;
-    }
-    .meta-val {
-      color: #111827;
-      font-weight: 700;
-      text-align: right;
-      word-break: break-all;
-    }
-    .meta-val a {
-      color: #713b17;
-    }
-    .mono {
-      font-family: monospace;
-      font-size: 12px;
-    }
-    .invoice-footer {
-      background: #faf8f5;
-      border-top: 1px solid #ece6dc;
-      padding: 18px 32px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      font-size: 11px;
-      color: #6b7280;
-    }
-    .print-btn {
-      background: #713b17;
-      color: #ffffff;
-      border: 0;
-      border-radius: 8px;
-      padding: 8px 14px;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    @media print {
-      body { background: #ffffff; padding: 0; }
-      .invoice-shell { box-shadow: none; border: 0; border-radius: 0; }
-      .print-btn { display: none; }
-    }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f3ef; color: #3d1f10; padding: 32px 16px; }
+    .invoice-shell { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #cbb499; border-radius: 20px; overflow: hidden; box-shadow: 0 20px 50px rgba(61, 31, 16, 0.12); }
+    .invoice-header { background: linear-gradient(145deg, #19110d 0%, #3d1f10 60%, #713b17 100%); color: #ffffff; padding: 28px 32px; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+    .brand-mark { font-size: 20px; font-weight: 900; letter-spacing: -0.5px; color: #f3c77c; }
+    .brand-sub { font-size: 11px; color: #e6d6c3; margin-top: 4px; }
+    .invoice-tag { text-align: right; }
+    .invoice-tag span { display: inline-block; padding: 4px 10px; border-radius: 999px; background: rgba(243, 199, 124, 0.18); border: 1px solid rgba(243, 199, 124, 0.35); color: #f3c77c; font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+    .invoice-tag p { font-size: 11px; color: #e6d6c3; margin-top: 8px; font-family: monospace; }
+    .invoice-body { padding: 28px 32px; }
+    .amount-banner { background: #faf7f2; border: 1px solid #dfd0bc; border-radius: 14px; padding: 20px; text-align: center; margin-bottom: 24px; }
+    .amount-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #713b17; }
+    .amount-value { font-size: 32px; font-weight: 950; margin-top: 6px; color: #3d1f10; }
+    .status-pill { display: inline-block; margin-top: 8px; padding: 4px 12px; border-radius: 999px; background: #e8dccb; color: #3d1f10; font-size: 11px; font-weight: 900; }
+    .meta-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .meta-table tr { border-bottom: 1px solid #f0ece6; }
+    .meta-table tr:last-child { border-bottom: 0; }
+    .meta-table td { padding: 12px 4px; vertical-align: top; }
+    .meta-key { color: #713b17; font-weight: 750; width: 38%; }
+    .meta-val { color: #3d1f10; font-weight: 850; text-align: right; word-break: break-all; }
+    .meta-val a { color: #713b17; }
+    .mono { font-family: monospace; font-size: 12px; }
+    .invoice-footer { background: #faf7f2; border-top: 1px solid #dfd0bc; padding: 18px 32px; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 11px; color: #713b17; font-weight: 700; }
+    .print-btn { background: #713b17; color: #ffffff; border: 0; border-radius: 8px; padding: 8px 14px; font-size: 11px; font-weight: 800; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -863,46 +1041,28 @@ export default function GiftCardsPage({
     <div class="invoice-header">
       <div>
         <div class="brand-mark">CardNEXT INVOICE</div>
-        <div class="brand-sub">Official Gift Card Purchase &amp; Price Receipt</div>
+        <div class="brand-sub">Official Gift Card Purchase &amp; Receipt</div>
       </div>
       <div class="invoice-tag">
         <span>Gift Card Receipt</span>
         <p>${escapeHtml(refCode)}</p>
       </div>
     </div>
-
     <div class="invoice-body">
       <div class="amount-banner">
-        <div class="amount-label">Settled Price (${escapeHtml(currentCurrency)})</div>
+        <div class="amount-label">Amount (${escapeHtml(currentCurrency)})</div>
         <div class="amount-value">${escapeHtml(settledAmountFormatted)}</div>
         <div class="status-pill">${escapeHtml(statusText)}</div>
       </div>
-
       <table class="meta-table">
-        <tr>
-          <td class="meta-key">Gift Card Product</td>
-          <td class="meta-val">${escapeHtml(productTitle)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Card Denomination</td>
-          <td class="meta-val mono">${escapeHtml(faceValueText)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Digital Voucher Code</td>
-          <td class="meta-val mono">${escapeHtml(voucherCode)}</td>
-        </tr>
+        <tr><td class="meta-key">Gift Card Product</td><td class="meta-val">${escapeHtml(productTitle)}</td></tr>
+        <tr><td class="meta-key">Denomination</td><td class="meta-val mono">${escapeHtml(faceValueText)}</td></tr>
+        <tr><td class="meta-key">Code / Reference</td><td class="meta-val mono">${escapeHtml(voucherCode)}</td></tr>
         ${claimLinkRow}
-        <tr>
-          <td class="meta-key">Reference ID</td>
-          <td class="meta-val mono">${escapeHtml(refCode)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Date &amp; Time</td>
-          <td class="meta-val">${escapeHtml(dateText)}</td>
-        </tr>
+        <tr><td class="meta-key">Reference ID</td><td class="meta-val mono">${escapeHtml(refCode)}</td></tr>
+        <tr><td class="meta-key">Date &amp; Time</td><td class="meta-val">${escapeHtml(dateText)}</td></tr>
       </table>
     </div>
-
     <div class="invoice-footer">
       <span>Generated by CardNEXT · support@cardnext.ng</span>
       <button type="button" class="print-btn" onclick="window.print()">Print / Save PDF</button>
@@ -922,723 +1082,1456 @@ export default function GiftCardsPage({
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      console.error("Failed to download CardNEXT gift card invoice:", err);
+      console.error("Failed to download gift card invoice:", err);
     }
-
-    setDownloadedInvoiceId(record.id);
-    setTimeout(() => {
-      if (isMountedRef.current) {
-        setDownloadedInvoiceId(prev => (prev === record.id ? "" : prev));
-      }
-    }, 2500);
   };
 
-  const closeModal = () => {
-    setSelectedProduct(null);
-    setCustomAmount("");
-    setCalculatedPriceNGN(null);
-    setRecipientEmail("");
+  const resetBuyAfterClose = () => {
     setPurchaseSuccess(false);
     setRevealedCode(null);
     setSettledPriceSummary(null);
+    setRecipientEmail("");
   };
 
   const displayedBalance = isGuest ? 0 : userBalance;
-  const displayedCards = isGuest ? [] : purchasedCards;
-  const displayedPriceTxs = isGuest ? [] : priceTransactions;
 
-  const numericAmount = Number(customAmount || 0);
-  const estimatedNGN = calculatedPriceNGN !== null && calculatedPriceNGN !== undefined && Number(calculatedPriceNGN) > 0
-    ? Number(calculatedPriceNGN)
-    : numericAmount * CURRENCIES.NGN.rate;
-  const isAmountOutOfRange = !selectedProduct || !customAmount || numericAmount < selectedProduct.min || numericAmount > selectedProduct.max;
+  const numericBuyAmount = Number(customAmount || 0);
+  const estimatedBuyNGN =
+    calculatedPriceNGN !== null &&
+    calculatedPriceNGN !== undefined &&
+    Number(calculatedPriceNGN) > 0
+      ? Number(calculatedPriceNGN)
+      : numericBuyAmount * CURRENCIES.NGN.rate;
+
+  const hasFixedDenoms =
+    Array.isArray(selectedProduct?.fixedDenominations) &&
+    selectedProduct.fixedDenominations.length > 0;
+
+  const isBuyReady =
+    Boolean(selectedProduct) &&
+    numericBuyAmount > 0 &&
+    numericBuyAmount >= (selectedProduct?.min ?? 0) &&
+    numericBuyAmount <= (selectedProduct?.max ?? Infinity);
 
   return (
-    <div className="giftcards-page-container animate-fade-in">
-      <div className="giftcards-header-row">
-        <div className="gift-segmented-tabs no-scrollbar">
-          <button
-            type="button"
-            className={`gift-tab-btn ${activeTab === "Catalog" ? "active" : ""}`}
-            onClick={() => setActiveTab("Catalog")}
+    <div className="gc-compact-page gc-enter-stagger">
+      {/* Neat Responsive Top Status Bar */}
+      <div
+        className="gc-top-bar gc-delay-1"
+        style={{ zIndex: isCurrencyDropdownOpen ? 500 : 30 }}
+      >
+        <div className="gc-status-bar">
+          <div
+            className="gc-curr-wrap"
+            ref={currencyDropdownRef}
+            style={{ zIndex: isCurrencyDropdownOpen ? 520 : 35 }}
           >
-            <Gift size={15} /> <span>Gift Card Store</span>
-          </button>
-          <button
-            type="button"
-            className={`gift-tab-btn ${activeTab === "My Gift Cards" ? "active" : ""}`}
-            onClick={() => setActiveTab("My Gift Cards")}
-          >
-            <CreditCard size={15} /> <span>My Cards ({displayedCards.length})</span>
-          </button>
-          <button
-            type="button"
-            className={`gift-tab-btn ${activeTab === "Price Transactions" ? "active" : ""}`}
-            onClick={() => setActiveTab("Price Transactions")}
-          >
-            <Receipt size={15} /> <span>Price Transactions ({displayedPriceTxs.length})</span>
-          </button>
-        </div>
-
-        <div className="header-action-pills">
-          <div className="currency-selector-container" ref={currencyDropdownRef}>
             <button
               type="button"
-              className="currency-dropdown-toggle"
-              onClick={() => setIsCurrencyDropdownOpen(v => !v)}
+              className={`gc-pill curr-btn ${isCurrencyDropdownOpen ? "open" : ""}`}
+              onClick={() => {
+                setIsCurrencyDropdownOpen((v) => !v);
+                setIsCountryOpen(false);
+                setIsCardOpen(false);
+                setIsAmountOpen(false);
+              }}
+              aria-label="Select display currency"
             >
-              <Coins size={13} />
-              <span>{currentCurrency} ({CURRENCIES[currentCurrency].symbol})</span>
-              <ChevronDown size={13} className={`chevron-icon ${isCurrencyDropdownOpen ? "open" : ""}`} />
+              <span className="gc-pill-icon">
+                <Coins size={13} />
+              </span>
+              <span className="gc-pill-label">{CURRENCIES[currentCurrency].label}</span>
+              <ChevronDown
+                size={13}
+                className={`gc-pill-caret ${isCurrencyDropdownOpen ? "rot-180" : ""}`}
+              />
             </button>
 
             {isCurrencyDropdownOpen && (
-              <div className="currency-dropdown-menu animate-fade-in">
-                <div className="dropdown-menu-header">Select Currency</div>
-                {Object.keys(CURRENCIES).map((curr) => (
-                  <div
-                    key={curr}
-                    role="button"
-                    tabIndex={0}
-                    className={`currency-dropdown-item ${currentCurrency === curr ? "active" : ""}`}
-                    onClick={() => {
-                      setCurrentCurrency(curr);
-                      setIsCurrencyDropdownOpen(false);
-                    }}
-                    onKeyDown={e => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
+              <div className="gc-dd-menu right-align top-layer gcs-delay-pop">
+                <div className="gc-dd-title">Display Currency</div>
+                {Object.keys(CURRENCIES).map((curr) => {
+                  const active = currentCurrency === curr;
+                  return (
+                    <button
+                      key={curr}
+                      type="button"
+                      className={`gc-dd-opt ${active ? "active" : ""}`}
+                      onClick={() => {
                         setCurrentCurrency(curr);
                         setIsCurrencyDropdownOpen(false);
-                      }
-                    }}
-                  >
-                    <span>{curr}</span>
-                  </div>
-                ))}
+                      }}
+                    >
+                      <span>
+                        {CURRENCIES[curr].symbol} · {curr}
+                      </span>
+                      <span className="gc-dd-meta-right">
+                        <small>{CURRENCIES[curr].name}</small>
+                        {active && <Check size={13} />}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
 
-          <div className="wallet-balance-pill">
-            <Wallet size={13} /> <span>{isGuest ? "Preview:" : "Wallet:"} <b>{formatFromNGN(displayedBalance)}</b></span>
+          <div className="gc-pill wallet">
+            <span className="gc-pill-icon wallet-ic">
+              <Wallet size={13} />
+            </span>
+            <span className="gc-wallet-copy">
+              <span className="gc-wallet-prefix">
+                {isGuest ? "Preview:" : "Wallet:"}
+              </span>
+              <strong className="tabular-nums">{formatFromNGN(displayedBalance)}</strong>
+            </span>
           </div>
         </div>
       </div>
 
-      {activeTab === "Catalog" && (
-        <div className="gift-store-layout">
-          <div className="card gift-search-card">
-            <div className="gift-filter-bar">
-              <div className="gift-search-input">
-                <Search size={16} />
-                <input
-                  type="text"
-                  placeholder="Search brand (e.g., Apple, Netflix, Amazon)..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                />
-              </div>
-
-              <div className="region-pills no-scrollbar">
-                {["All", "Entertainment", "Gaming", "Shopping", "Music"].map(cat => (
-                  <button
-                    type="button"
-                    key={cat}
-                    className={`filter-chip ${selectedCategory === cat ? "selected" : ""}`}
-                    onClick={() => setSelectedCategory(cat)}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-            </div>
+      {/* Step-by-Step Dropdown Flow */}
+      <div className="gc-flow-col gc-centered-flow">
+        {/* 1. Select Country * */}
+        <section
+          className="card gc-step-box gc-delay-2"
+          ref={countryRef}
+          style={{ zIndex: isCountryOpen ? 420 : 20 }}
+        >
+          <div className="gc-step-header">
+            <span className="gc-step-num">01</span>
+            <label className="gc-step-title">
+              Select Country <span>*</span>
+            </label>
           </div>
 
-          {isLoadingProducts ? (
-            <div className="gift-loading-wrapper animate-fade-in">
-              <div className="sleek-loader-ring">
-                <Loader2 size={24} className="spinning-loader" />
+          <div className="gc-dd-wrap">
+            <button
+              type="button"
+              className={`gc-dd-trigger ${isCountryOpen ? "open" : ""} ${
+                selectedCountry ? "filled" : ""
+              }`}
+              onClick={() => {
+                setIsCountryOpen((v) => !v);
+                setIsCardOpen(false);
+                setIsAmountOpen(false);
+                setIsCurrencyDropdownOpen(false);
+              }}
+            >
+              {selectedCountry ? (
+                <span className="gc-dd-selected">
+                  <span className="gc-dd-flag">{selectedCountry.flag}</span>
+                  <strong>{selectedCountry.name}</strong>
+                  <small>{selectedCountry.defaultCurrency}</small>
+                </span>
+              ) : (
+                <span className="gc-dd-placeholder">Choose card country...</span>
+              )}
+              <ChevronDown
+                size={15}
+                className={`gc-dd-caret ${isCountryOpen ? "rot-180" : ""}`}
+              />
+            </button>
+
+            {isCountryOpen && (
+              <div className="gc-dd-menu gcs-delay-pop">
+                {BUY_COUNTRIES.map((country, idx) => {
+                  const isSel = selectedCountryCode === country.code;
+                  return (
+                    <button
+                      key={country.code}
+                      type="button"
+                      style={{ animationDelay: `${idx * 25}ms` }}
+                      className={`gc-dd-opt gcs-item-stagger ${isSel ? "active" : ""}`}
+                      onClick={() => handleSelectBuyCountry(country)}
+                    >
+                      <span className="gc-dd-row-left">
+                        <span className="gc-dd-flag">{country.flag}</span>
+                        <strong>{country.name}</strong>
+                      </span>
+                      <span className="gc-dd-meta-right">
+                        {country.defaultCurrency}
+                        {isSel && <Check size={13} />}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
-          ) : apiError ? (
-            <div className="service-inactive-box animate-fade-in">
-              <AlertCircle size={20} style={{ color: "#f87171", flexShrink: 0 }} />
-              <div>
-                <strong style={{ color: "var(--text)", fontSize: "12.5px" }}>Gateway Notice</strong>
-                <p style={{ margin: "2px 0 0", fontSize: "11.5px", color: "var(--muted)" }}>{apiError}</p>
-              </div>
-            </div>
-          ) : filteredProducts.length > 0 ? (
-            <div className="gift-grid animate-fade-in">
-              {filteredProducts.map(item => (
-                <div
-                  key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  className="card gift-card clickable-gift-card"
-                  onClick={() => setSelectedProduct(item)}
-                  onKeyDown={e => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setSelectedProduct(item);
-                    }
-                  }}
-                >
-                  <div className="gift-card-top">
-                    <span className="brand-logo-icon">
-                      {typeof item.logo === "string" && item.logo.startsWith("http") ? (
-                        <img src={item.logo} alt={item.brand} className="gift-brand-img" />
-                      ) : (
-                        item.logo
-                      )}
-                    </span>
-                    <span className="category-tag">{item.category}</span>
-                  </div>
-                  <h3>{item.name}</h3>
-                  <p className="gift-card-desc">{item.desc}</p>
-                  <div className="gift-card-footer">
-                    <small>{item.currency} {item.min} – {item.max}</small>
-                    <span className="buy-gift-link">
-                      Buy <ArrowRight size={13} />
-                    </span>
-                  </div>
+            )}
+          </div>
+        </section>
+
+        {/* 2. Select Gift Card * */}
+        <section
+          className="card gc-step-box gc-delay-3"
+          ref={cardRef}
+          style={{ zIndex: isCardOpen ? 410 : 15 }}
+        >
+          <div className="gc-step-header">
+            <span className="gc-step-num">02</span>
+            <label className="gc-step-title">
+              Select Gift Card <span>*</span>
+            </label>
+          </div>
+
+          <div className="gc-dd-wrap">
+            <button
+              type="button"
+              disabled={!selectedCountryCode}
+              className={`gc-dd-trigger ${isCardOpen ? "open" : ""} ${
+                selectedProduct ? "filled" : ""
+              } ${!selectedCountryCode ? "disabled" : ""}`}
+              onClick={() => {
+                if (!selectedCountryCode) return;
+                setIsCardOpen((v) => !v);
+                setIsCountryOpen(false);
+                setIsAmountOpen(false);
+                setIsCurrencyDropdownOpen(false);
+              }}
+            >
+              {!selectedCountryCode ? (
+                <span className="gc-dd-placeholder">Select a country first...</span>
+              ) : isLoadingProducts && giftProducts.length === 0 ? (
+                <span className="gc-dd-placeholder">
+                  <Loader2 size={13} className="spinning-loader" /> Loading gift cards...
+                </span>
+              ) : selectedProduct ? (
+                <span className="gc-dd-selected">
+                  {typeof selectedProduct.logo === "string" &&
+                  selectedProduct.logo.startsWith("http") ? (
+                    <img
+                      src={selectedProduct.logo}
+                      alt={selectedProduct.brand}
+                      className="gc-dd-thumb"
+                    />
+                  ) : (
+                    <span className="gc-dd-emoji">{selectedProduct.logo}</span>
+                  )}
+                  <strong>{selectedProduct.name}</strong>
+                  <small>
+                    {selectedProduct.currency} {selectedProduct.min}–
+                    {selectedProduct.max}
+                  </small>
+                </span>
+              ) : (
+                <span className="gc-dd-placeholder">
+                  {filteredBuyProducts.length > 0
+                    ? "Search and select a gift card..."
+                    : "No gift cards available"}
+                </span>
+              )}
+              <ChevronDown
+                size={15}
+                className={`gc-dd-caret ${isCardOpen ? "rot-180" : ""}`}
+              />
+            </button>
+
+            {isCardOpen && selectedCountryCode && (
+              <div className="gc-dd-menu gcs-delay-pop">
+                <div className="gc-dd-search">
+                  <Search size={13} />
+                  <input
+                    type="text"
+                    placeholder="Type brand name..."
+                    value={cardSearch}
+                    onChange={(e) => setCardSearch(e.target.value)}
+                    autoFocus
+                  />
                 </div>
-              ))}
-            </div>
-          ) : (
-            <div className="empty-catalog-state animate-fade-in">
-              No gift card products found matching your search.
-            </div>
-          )}
-        </div>
-      )}
 
-      {activeTab === "My Gift Cards" && (
-        <div className="my-gifts-layout animate-fade-in">
-          {displayedCards.length === 0 ? (
-            <div className="empty-catalog-state">
-              <CreditCard size={30} style={{ marginBottom: "10px", color: "var(--brown)" }} />
-              <h4 style={{ margin: "0 0 4px", fontSize: "14px", color: "var(--text)" }}>No Purchased Gift Cards Yet</h4>
-              <p style={{ fontSize: "11.5px", margin: 0 }}>
-                {isGuest ? "Sign in to view your purchased digital gift cards and voucher codes." : "Your issued digital vouchers will appear here securely."}
-              </p>
-            </div>
-          ) : (
-            <div className="my-gifts-grid">
-              {displayedCards.map(gc => {
-                const isSummaryOpen = openSummaryId === gc.id;
-                const isCopied = copiedCodeKey === gc.id;
-                return (
-                  <div className="card my-gift-item-card" key={gc.id}>
-                    <div className="my-gift-top">
-                      <div>
-                        <h4>{gc.name}</h4>
-                        <small>Purchased: {gc.date} · Paid: {formatFromNGN(gc.amountNGN)}</small>
-                      </div>
-                      <strong className="gc-amount">{formatFromNGN(gc.amountNGN)}</strong>
+                <div className="gc-dd-scroll">
+                  {apiError && filteredBuyProducts.length === 0 ? (
+                    <div className="gc-dd-empty err">
+                      <AlertCircle size={13} /> <span>{apiError}</span>
                     </div>
-                    <div className="code-box">
-                      <span>Code: <b>{gc.code}</b></span>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  ) : filteredBuyProducts.length > 0 ? (
+                    filteredBuyProducts.map((item, idx) => {
+                      const isSel = selectedProduct?.id === item.id;
+                      return (
                         <button
+                          key={item.id}
                           type="button"
-                          className="copy-code-mini-btn"
-                          onClick={() => copyVoucherCode(gc.code, gc.id)}
-                          title="Copy voucher code"
+                          style={{ animationDelay: `${Math.min(idx, 12) * 22}ms` }}
+                          className={`gc-dd-opt gcs-item-stagger ${isSel ? "active" : ""}`}
+                          onClick={() => handleSelectBuyProduct(item)}
                         >
-                          {isCopied ? <Check size={11} /> : <Copy size={11} />}
-                          <span>{isCopied ? "Copied" : "Copy"}</span>
+                          <span className="gc-dd-row-left">
+                            {typeof item.logo === "string" &&
+                            item.logo.startsWith("http") ? (
+                              <img
+                                src={item.logo}
+                                alt={item.brand}
+                                className="gc-dd-thumb"
+                              />
+                            ) : (
+                              <span className="gc-dd-emoji">{item.logo}</span>
+                            )}
+                            <strong>{item.name}</strong>
+                          </span>
+                          <span className="gc-dd-meta-right">
+                            {item.currency} {item.min}–{item.max}
+                            {isSel && <Check size={13} />}
+                          </span>
                         </button>
-                        <span className={`status-pill ${String(gc.status || "active").toLowerCase()}`}>{gc.status}</span>
-                      </div>
-                    </div>
-                    {gc.claimUrl && (
-                      <a
-                        href={gc.claimUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="claim-link-row"
-                      >
-                        <ExternalLink size={11} /> <span>Open Claim / Redemption Link</span>
-                      </a>
-                    )}
-                    <div className="tx-record-actions">
-                      <button
-                        type="button"
-                        className={`tx-action-btn ${isSummaryOpen ? "active" : ""}`}
-                        onClick={() => setOpenSummaryId(prev => (prev === gc.id ? null : gc.id))}
-                      >
-                        <FileText size={11} /> <span>Summary</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="tx-action-btn invoice"
-                        onClick={() => handleDownloadGiftCardInvoice(gc)}
-                      >
-                        {downloadedInvoiceId === gc.id ? (
-                          <>
-                            <Check size={11} /> <span>Invoice Saved</span>
-                          </>
-                        ) : (
-                          <>
-                            <Download size={11} /> <span>CardNEXT Invoice</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    {isSummaryOpen && (
-                      <div className="tx-summary-panel">
-                        <div className="tx-summary-head">
-                          <span>Price &amp; Voucher Summary</span>
-                          <code>{gc.reference}</code>
-                        </div>
-                        <p>
-                          <b>{gc.name}</b> ({gc.currency || "USD"} {Number(gc.faceAmount || 0).toLocaleString()} face value) was settled for{" "}
-                          <b>{formatFromNGN(gc.amountNGN)}</b> on <b>{gc.dateTime || gc.date}</b> with voucher code{" "}
-                          <code>{gc.code}</code>.
-                        </p>
-                        {gc.redeemNote && <p className="redeem-hint-line">Redeem: {gc.redeemNote}</p>}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+                      );
+                    })
+                  ) : (
+                    <div className="gc-dd-empty">No matching gift cards</div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
 
-      {activeTab === "Price Transactions" && (
-        <div className="my-gifts-layout animate-fade-in">
-          {displayedPriceTxs.length === 0 ? (
-            <div className="empty-catalog-state">
-              <Receipt size={30} style={{ marginBottom: "10px", color: "var(--brown)" }} />
-              <h4 style={{ margin: "0 0 4px", fontSize: "14px", color: "var(--text)" }}>No Gift Card Price Transactions Yet</h4>
-              <p style={{ fontSize: "11.5px", margin: 0 }}>
-                {isGuest ? "Sign in to view your gift card purchase price history." : "Every gift card purchase price record will be logged here."}
-              </p>
+        {/* 3. Purchase Details */}
+        {selectedCountry && selectedProduct && (
+          <section
+            className="card gc-step-box gcs-reveal-delayed"
+            style={{ zIndex: 10 }}
+          >
+            <div className="gc-step-header">
+              <span className="gc-step-num">03</span>
+              <label className="gc-step-title">Purchase Details</label>
+            </div>
+
+            {!isGuest && purchaseSuccess ? (
+              <div className="gc-success-compact gcs-delay-pop">
+                <div className="gc-success-badge">
+                  <Check size={18} />
+                </div>
+                <h4>
+                  {settledPriceSummary?.status === "PENDING"
+                    ? "Order Processing"
+                    : "Gift Card Issued!"}
+                </h4>
+                <p>
+                  Settled:{" "}
+                  <b>
+                    {settledPriceSummary
+                      ? formatFromNGN(settledPriceSummary.priceNGN)
+                      : formatFromNGN(estimatedBuyNGN)}
+                  </b>
+                </p>
+
+                <div className="gc-code-banner">
+                  <code>{revealedCode}</code>
+                  <button
+                    type="button"
+                    className="gc-copy-chip"
+                    onClick={() => copyVoucherCode(revealedCode, "buy-success")}
+                  >
+                    {copiedCodeKey === "buy-success" ? (
+                      <Check size={11} />
+                    ) : (
+                      <Copy size={11} />
+                    )}
+                    <span>{copiedCodeKey === "buy-success" ? "Copied" : "Copy"}</span>
+                  </button>
+                </div>
+
+                {settledPriceSummary?.claimUrl && (
+                  <a
+                    href={settledPriceSummary.claimUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="gc-claim-anchor"
+                  >
+                    <ExternalLink size={11} /> <span>Claim / Redeem Link</span>
+                  </a>
+                )}
+
+                <div className="gc-success-actions">
+                  {settledPriceSummary && (
+                    <button
+                      type="button"
+                      className="gc-ghost-btn"
+                      onClick={() => handleDownloadGiftCardInvoice(settledPriceSummary)}
+                    >
+                      <Download size={12} /> <span>Invoice</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="gc-submit-compact"
+                    onClick={resetBuyAfterClose}
+                  >
+                    Buy Another
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="gc-details-body">
+                <div
+                  className="gc-field-block gcs-stagger-a"
+                  ref={amountRef}
+                  style={{ zIndex: isAmountOpen ? 405 : 12 }}
+                >
+                  <label className="gc-sub-label">
+                    Amount ({selectedProduct.currency}) <span>*</span>
+                  </label>
+
+                  {hasFixedDenoms ? (
+                    <div className="gc-dd-wrap">
+                      <button
+                        type="button"
+                        className={`gc-dd-trigger ${isAmountOpen ? "open" : ""} ${
+                          customAmount ? "filled" : ""
+                        }`}
+                        onClick={() => {
+                          setIsAmountOpen((v) => !v);
+                          setIsCountryOpen(false);
+                          setIsCardOpen(false);
+                          setIsCurrencyDropdownOpen(false);
+                        }}
+                      >
+                        {customAmount ? (
+                          <span className="gc-dd-selected">
+                            <strong>
+                              {selectedProduct.currency}{" "}
+                              {Number(customAmount).toLocaleString()}
+                            </strong>
+                          </span>
+                        ) : (
+                          <span className="gc-dd-placeholder">
+                            Select an amount...
+                          </span>
+                        )}
+                        <ChevronDown
+                          size={15}
+                          className={`gc-dd-caret ${isAmountOpen ? "rot-180" : ""}`}
+                        />
+                      </button>
+
+                      {isAmountOpen && (
+                        <div className="gc-dd-menu gcs-delay-pop">
+                          <div className="gc-dd-scroll">
+                            {selectedProduct.fixedDenominations.map((amt, idx) => {
+                              const isSel = Number(customAmount) === amt;
+                              return (
+                                <button
+                                  key={amt}
+                                  type="button"
+                                  style={{ animationDelay: `${idx * 24}ms` }}
+                                  className={`gc-dd-opt gcs-item-stagger ${
+                                    isSel ? "active" : ""
+                                  }`}
+                                  onClick={() => {
+                                    setCustomAmount(String(amt));
+                                    setIsAmountOpen(false);
+                                  }}
+                                >
+                                  <strong>
+                                    {selectedProduct.currency} {amt.toLocaleString()}
+                                  </strong>
+                                  {isSel && <Check size={13} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                      <small className="gc-helper-txt">
+                        Select one of the fixed amounts available (
+                        {selectedProduct.currency} {selectedProduct.min} –{" "}
+                        {selectedProduct.max}).
+                      </small>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="gc-amt-input">
+                        <span>{selectedProduct.currency}</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder={`${selectedProduct.min} – ${selectedProduct.max}`}
+                          value={customAmount}
+                          onChange={(e) =>
+                            setCustomAmount(e.target.value.replace(/[^\d.]/g, ""))
+                          }
+                        />
+                      </div>
+                      <small className="gc-helper-txt">
+                        Allowed range: {selectedProduct.currency} {selectedProduct.min} –{" "}
+                        {selectedProduct.max}
+                      </small>
+                    </>
+                  )}
+                </div>
+
+                {numericBuyAmount > 0 && (
+                  <div className="gc-price-strip highlight gcs-stagger-b">
+                    <div className="gc-pay-meta">
+                      <span>Total Price ({currentCurrency})</span>
+                      <small>Instant Code / PIN Delivery</small>
+                    </div>
+                    <strong className="tabular-nums">
+                      {isCalculating ? (
+                        <Loader2 size={14} className="spinning-loader" />
+                      ) : (
+                        formatFromNGN(estimatedBuyNGN)
+                      )}
+                    </strong>
+                  </div>
+                )}
+
+                <div className="gc-field-block gcs-stagger-c">
+                  <label className="gc-sub-label">Recipient Email (Optional)</label>
+                  <input
+                    type="email"
+                    className="gc-text-input"
+                    placeholder="recipient@example.com"
+                    value={recipientEmail}
+                    onChange={(e) => setRecipientEmail(e.target.value)}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  className="gc-submit-compact full gcs-stagger-d"
+                  disabled={isPurchasing || !isBuyReady}
+                  onClick={handlePurchase}
+                >
+                  {isPurchasing
+                    ? "Processing..."
+                    : `Pay ${formatFromNGN(estimatedBuyNGN)}`}
+                </button>
+
+                <div className="gc-foot-shield">
+                  <ShieldCheck size={12} />
+                  <span>Instant code/PIN delivery &amp; wallet sync</span>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* History (Database-backed gift card buy transactions) */}
+        <section className="card gc-step-box gc-delay-4" style={{ zIndex: 5 }}>
+          <div className="gc-list-top">
+            <span>History</span>
+            <span className="gc-count-pill tabular-nums">{buyHistory.length}</span>
+          </div>
+
+          {isLoadingHistory && buyHistory.length === 0 ? (
+            <div className="gc-dd-empty">
+              <Loader2 size={13} className="spinning-loader" />
+              <span>Loading gift card purchases...</span>
+            </div>
+          ) : isGuest || buyHistory.length === 0 ? (
+            <div className="gc-dd-empty">
+              <span>
+                {isGuest
+                  ? "Sign in to view your gift card purchase history."
+                  : "No gift card purchase transactions yet."}
+              </span>
             </div>
           ) : (
-            <div className="price-tx-list">
-              {displayedPriceTxs.map(tx => {
-                const isSummaryOpen = openSummaryId === tx.id;
+            <div className="gc-items-stack">
+              {buyHistory.map((item, idx) => {
+                const isPending = String(item.status || "").toUpperCase() === "PENDING";
                 return (
-                  <div className="card price-tx-card" key={tx.id}>
-                    <div className="price-tx-main">
+                  <button
+                    key={item.id || item.reference || idx}
+                    type="button"
+                    style={{ animationDelay: `${idx * 45}ms` }}
+                    className="gc-row-item gcs-item-stagger"
+                    onClick={() => setSelectedHistoryItem(item)}
+                  >
+                    <div className="gc-row-left-group">
+                      <span className="gc-q-ico">
+                        <Gift size={13} />
+                      </span>
                       <div>
-                        <h4>{tx.productName}</h4>
+                        <strong>
+                          {item.productName}
+                          {item.faceAmount > 0
+                            ? ` · ${item.currency} ${item.faceAmount.toLocaleString()}`
+                            : ""}
+                        </strong>
                         <small>
-                          {tx.reference} · {tx.dateTime || tx.date}
-                          {tx.faceAmount > 0 ? ` · Face Value: ${tx.currency || "USD"} ${Number(tx.faceAmount).toLocaleString()}` : ""}
+                          {item.reference} · {item.date || "Recent"}
                         </small>
                       </div>
-                      <div className="price-tx-right">
-                        <strong className="gc-amount">{formatFromNGN(tx.priceNGN)}</strong>
-                        <span className={`status-pill ${String(tx.status || "success").toLowerCase()}`}>{tx.status}</span>
-                      </div>
                     </div>
-
-                    <div className="tx-record-actions">
-                      <button
-                        type="button"
-                        className={`tx-action-btn ${isSummaryOpen ? "active" : ""}`}
-                        onClick={() => setOpenSummaryId(prev => (prev === tx.id ? null : tx.id))}
-                      >
-                        <FileText size={11} /> <span>Summary</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="tx-action-btn invoice"
-                        onClick={() => handleDownloadGiftCardInvoice(tx)}
-                      >
-                        {downloadedInvoiceId === tx.id ? (
-                          <>
-                            <Check size={11} /> <span>Invoice Saved</span>
-                          </>
-                        ) : (
-                          <>
-                            <Download size={11} /> <span>CardNEXT Invoice</span>
-                          </>
-                        )}
-                      </button>
+                    <div className="gc-row-right">
+                      <strong className="gc-payout-ok tabular-nums">
+                        {formatFromNGN(item.priceNGN)}
+                      </strong>
+                      <span className={`status-pill ${isPending ? "pending" : "success"}`}>
+                        {item.status || "SUCCESS"}
+                      </span>
                     </div>
-
-                    {isSummaryOpen && (
-                      <div className="tx-summary-panel">
-                        <div className="tx-summary-head">
-                          <span>Price Transaction Summary</span>
-                          <code>{tx.reference}</code>
-                        </div>
-                        <p>
-                          Purchased <b>{tx.productName}</b> for a recorded price of{" "}
-                          <b>{formatFromNGN(tx.priceNGN)}</b> on <b>{tx.dateTime || tx.date}</b>. Voucher:{" "}
-                          <code>{tx.giftCode}</code> · Status: <b>{tx.status}</b>.
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                  </button>
                 );
               })}
             </div>
           )}
+        </section>
+      </div>
+
+      {/* History Receipt Modal */}
+      {selectedHistoryItem && (
+        <div
+          className="modal-overlay gcs-delay-pop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSelectedHistoryItem(null);
+          }}
+        >
+          <div
+            className="modal gcs-modal-pop"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="modal-kicker">GIFT CARD ORDER</span>
+                <h2>{selectedHistoryItem.reference || selectedHistoryItem.id}</h2>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setSelectedHistoryItem(null)}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="gc-modal-kv">
+              <div>
+                <span>Product</span>
+                <strong>{selectedHistoryItem.productName}</strong>
+              </div>
+              {selectedHistoryItem.faceAmount > 0 && (
+                <div>
+                  <span>Denomination</span>
+                  <strong>
+                    {selectedHistoryItem.currency}{" "}
+                    {selectedHistoryItem.faceAmount.toLocaleString()}
+                  </strong>
+                </div>
+              )}
+              <div>
+                <span>Code</span>
+                <strong className="gc-code-inline">
+                  {selectedHistoryItem.giftCode || "Pending Gateway Code"}
+                </strong>
+              </div>
+              <div>
+                <span>Total ({currentCurrency})</span>
+                <strong className="gc-brown-val">
+                  {formatFromNGN(selectedHistoryItem.priceNGN)}
+                </strong>
+              </div>
+              <div>
+                <span>Date</span>
+                <strong>{selectedHistoryItem.dateTime || selectedHistoryItem.date}</strong>
+              </div>
+              <div>
+                <span>Status</span>
+                <strong>{selectedHistoryItem.status || "SUCCESS"}</strong>
+              </div>
+            </div>
+
+            <div className="gc-modal-actions">
+              {selectedHistoryItem.giftCode && (
+                <button
+                  type="button"
+                  className="gc-ghost-btn"
+                  onClick={() =>
+                    copyVoucherCode(
+                      selectedHistoryItem.giftCode,
+                      `hist-${selectedHistoryItem.id}`
+                    )
+                  }
+                >
+                  {copiedCodeKey === `hist-${selectedHistoryItem.id}` ? (
+                    <Check size={12} />
+                  ) : (
+                    <Copy size={12} />
+                  )}
+                  <span>
+                    {copiedCodeKey === `hist-${selectedHistoryItem.id}`
+                      ? "Copied"
+                      : "Copy Code"}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="gc-submit-compact"
+                onClick={() => handleDownloadGiftCardInvoice(selectedHistoryItem)}
+              >
+                <Download size={12} />
+                <span>Download Invoice</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
       {showScrollTop && (
         <button
           type="button"
-          className="scroll-top-btn animate-pop"
-          onClick={scrollToTop}
+          className="gc-scroll-btn gcs-delay-pop"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           aria-label="Scroll to top"
-          title="Scroll to top"
         >
-          <ArrowUp size={18} />
+          <ArrowUp size={16} />
         </button>
       )}
 
-      {selectedProduct && (
-        <div className="modal-overlay animate-fade-in" onClick={closeModal}>
-          <div className="modal animate-scale-up" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <span className="modal-kicker">{isGuest ? "CHECKOUT PREVIEW" : "SECURE CHECKOUT"}</span>
-                <h2>{selectedProduct.name}</h2>
-              </div>
-              <button type="button" className="modal-close" onClick={closeModal} aria-label="Close modal">
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="denomination-range-badge">
-              <Info size={14} />
-              <span>Allowed Range: <b>{selectedProduct.currency} {selectedProduct.min.toLocaleString()} – {selectedProduct.max.toLocaleString()}</b></span>
-            </div>
-
-            {!isGuest && purchaseSuccess ? (
-              <div className="success-state-box animate-pop">
-                <div className="success-icon"><Check size={28} /></div>
-                <h3>{settledPriceSummary?.status === "PENDING" ? "Order Processing!" : "Purchase Successful!"}</h3>
-                <p>
-                  Price transaction recorded ({settledPriceSummary ? formatFromNGN(settledPriceSummary.priceNGN) : formatFromNGN(estimatedNGN)}) and gateway response logged:
-                </p>
-                <div className="revealed-code-box">
-                  <strong>{revealedCode}</strong>
-                  <button
-                    type="button"
-                    className="copy-code-pill-btn"
-                    onClick={() => copyVoucherCode(revealedCode, "modal-code")}
-                  >
-                    {copiedCodeKey === "modal-code" ? <Check size={12} /> : <Copy size={12} />}
-                    <span>{copiedCodeKey === "modal-code" ? "Copied!" : "Copy Code"}</span>
-                  </button>
-                </div>
-
-                {settledPriceSummary && (
-                  <div className="receipt-details-card">
-                    <div><span>Reference:</span> <code>{settledPriceSummary.reference}</code></div>
-                    <div><span>Order Status:</span> <b>{settledPriceSummary.status}</b></div>
-                    <div><span>Card Value:</span> <b>{settledPriceSummary.currency} {Number(settledPriceSummary.faceAmount || 0).toLocaleString()}</b></div>
-                    <div><span>Price Paid:</span> <b>{formatFromNGN(settledPriceSummary.priceNGN)}</b></div>
-                    {settledPriceSummary.recipientEmail && (
-                      <div><span>Recipient:</span> <b>{settledPriceSummary.recipientEmail}</b></div>
-                    )}
-                    {settledPriceSummary.claimUrl && (
-                      <div className="claim-link-box">
-                        <a href={settledPriceSummary.claimUrl} target="_blank" rel="noopener noreferrer">
-                          <ExternalLink size={12} /> <span>Claim / Redeem Gift Card</span>
-                        </a>
-                      </div>
-                    )}
-                    {settledPriceSummary.redeemNote && (
-                      <div className="redeem-note-box"><b>How to Redeem:</b> {settledPriceSummary.redeemNote}</div>
-                    )}
-                  </div>
-                )}
-
-                {settledPriceSummary && (
-                  <div className="modal-invoice-actions">
-                    <button
-                      type="button"
-                      className="tx-action-btn invoice"
-                      onClick={() => handleDownloadGiftCardInvoice(settledPriceSummary)}
-                    >
-                      <Download size={12} /> <span>Download CardNEXT Invoice</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="tx-action-btn"
-                      onClick={() => {
-                        setActiveTab("Price Transactions");
-                        closeModal();
-                      }}
-                    >
-                      <Receipt size={12} /> <span>View Price Transactions</span>
-                    </button>
-                  </div>
-                )}
-                <button type="button" className="modal-submit" onClick={closeModal}>Done</button>
-              </div>
-            ) : (
-              <>
-                <div className="form-group" style={{ marginBottom: "14px" }}>
-                  <label className="modal-label">Amount ({selectedProduct.currency})</label>
-                  <div className="bills-input-wrap">
-                    <span className="currency-prefix">{selectedProduct.currency === "USD" ? "$" : selectedProduct.currency}</span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder={`Min ${selectedProduct.min}`}
-                      value={customAmount}
-                      onChange={e => setCustomAmount(e.target.value.replace(/[^\d.]/g, ""))}
-                    />
-                  </div>
-                </div>
-
-                {numericAmount > 0 && (
-                  <div className="price-preview-box">
-                    <span>Recorded Price ({currentCurrency}):</span>
-                    <strong>
-                      {isCalculating ? <Loader2 size={14} className="spinning-loader" /> : formatFromNGN(estimatedNGN)}
-                    </strong>
-                  </div>
-                )}
-
-                <div className="form-group" style={{ marginBottom: "16px" }}>
-                  <label className="modal-label">Recipient Email (Optional)</label>
-                  <div className="bills-input-wrap">
-                    <input
-                      type="email"
-                      placeholder="friend@example.com"
-                      value={recipientEmail}
-                      onChange={e => setRecipientEmail(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <p className="secure-note"><ShieldCheck size={14} className="secure-icon" /> Direct gateway order, automated wallet deduction &amp; price ledger.</p>
-
-                <button
-                  type="button"
-                  className="modal-submit"
-                  onClick={handlePurchase}
-                  disabled={isPurchasing || isAmountOutOfRange}
-                >
-                  {isPurchasing ? "Processing Payment..." : `Pay ${formatFromNGN(estimatedNGN)}`}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
       <style>{`
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes scaleUp { from { opacity: 0; transform: scale(0.94) translateY(12px); } to { opacity: 1; transform: scale(1) translateY(0); } }
-        @keyframes popIn { 0% { opacity: 0; transform: scale(0.95); } 100% { opacity: 1; transform: scale(1); } }
+        @keyframes gcsRise {
+          0% { opacity: 0; transform: translateY(12px) scale(0.988); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        @keyframes gcsDelayedStep {
+          0% { opacity: 0; transform: translateY(16px) scale(0.985); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        @keyframes gcsPop {
+          0% { opacity: 0; transform: scale(0.95) translateY(6px); }
+          100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
+        @keyframes gcsModalIn {
+          0% { opacity: 0; transform: scale(0.94) translateY(10px); }
+          100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
         @keyframes spin { to { transform: rotate(360deg); } }
 
-        .animate-fade-in { animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-        .animate-scale-up { animation: scaleUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-        .animate-pop { animation: popIn 0.2s ease-out forwards; }
-        .spinning-loader { animation: spin 1s linear infinite; display: inline-block; vertical-align: middle; }
+        .gcs-delay-1 {
+          position: relative;
+          opacity: 0;
+          animation: gcsRise 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.04s forwards;
+        }
+        .gcs-delay-2 {
+          position: relative;
+          opacity: 0;
+          animation: gcsRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.12s forwards;
+        }
+        .gcs-delay-3 {
+          position: relative;
+          opacity: 0;
+          animation: gcsRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.20s forwards;
+        }
+        .gcs-delay-4 {
+          position: relative;
+          opacity: 0;
+          animation: gcsRise 0.4s cubic-bezier(0.22, 1, 0.36, 1) 0.28s forwards;
+        }
 
-        .gift-loading-wrapper { display: flex; justify-content: center; align-items: center; padding: 52px 0; }
-        .sleek-loader-ring { width: 48px; height: 48px; border-radius: 50%; background: rgba(113, 59, 23, 0.08); border: 1px solid rgba(113, 59, 23, 0.2); display: grid; place-items: center; color: var(--brown); box-shadow: 0 0 20px rgba(113,59,23,0.1); }
+        .gcs-reveal-delayed {
+          position: relative;
+          opacity: 0;
+          animation: gcsDelayedStep 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.09s forwards;
+        }
 
-        .giftcards-page-container { display: flex; flex-direction: column; gap: 20px; width: 100%; box-sizing: border-box; }
-        .giftcards-header-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-        .header-action-pills { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .gcs-stagger-a { opacity: 0; animation: gcsRise 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.13s forwards; }
+        .gcs-stagger-b { opacity: 0; animation: gcsRise 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.19s forwards; }
+        .gcs-stagger-c { opacity: 0; animation: gcsRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.25s forwards; }
+        .gcs-stagger-d { opacity: 0; animation: gcsRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.31s forwards; }
 
-        .gift-segmented-tabs { display: flex; gap: 6px; padding: 5px; background: #f4f1ec; border: 1px solid var(--border); border-radius: 13px; width: fit-content; max-width: 100%; }
-        .gift-tab-btn { display: inline-flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 9px; font-size: 11.5px; font-weight: 700; color: var(--muted); background: transparent; border: 0; cursor: pointer; transition: all 0.2s ease; white-space: nowrap; }
-        .gift-tab-btn:hover { color: var(--text); background: rgba(0, 0, 0, 0.03); }
-        .gift-tab-btn.active { color: #fff; background: linear-gradient(135deg, var(--brown) 0%, #3d1f10 100%); box-shadow: 0 4px 12px rgba(113, 59, 23, 0.25); }
+        .gcs-item-stagger {
+          opacity: 0;
+          animation: gcsPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
 
-        .currency-selector-container { position: relative; }
-        .currency-dropdown-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; background: #fdfcfb; border: 1px solid var(--border); border-radius: 11px; font-size: 11.5px; font-weight: 750; color: var(--text); cursor: pointer; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03); transition: all 0.2s; white-space: nowrap; }
-        .currency-dropdown-toggle:hover { border-color: var(--brown); background: #fff; }
-        .chevron-icon { transition: transform 0.2s; color: var(--muted); }
-        .chevron-icon.open { transform: rotate(180deg); }
+        .gcs-delay-pop {
+          animation: gcsPop 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
 
-        .currency-dropdown-menu { position: absolute; right: 0; top: calc(100% + 6px); background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12); width: 132px; z-index: 100; overflow: hidden; padding: 4px; }
-        .dropdown-menu-header { padding: 7px 10px; font-size: 9px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; border-bottom: 1px solid #f3f4f6; background: #faf9f6; }
-        .currency-dropdown-item { padding: 8px 10px; font-size: 11.5px; font-weight: 700; color: var(--text); cursor: pointer; border-radius: 8px; transition: background 0.15s; text-align: center; }
-        .currency-dropdown-item:hover { background: #f4f1ec; color: var(--brown); }
-        .currency-dropdown-item.active { background: #f5eee6; color: var(--brown); }
+        .gcs-modal-pop {
+          animation: gcsModalIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
 
-        .wallet-balance-pill { display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; background: #fdfcfb; border: 1px solid var(--border); border-radius: 11px; font-size: 11.5px; color: var(--brown); font-weight: 700; white-space: nowrap; }
+        .spinning-loader { animation: spin 1s linear infinite; }
+        .rot-180 {
+          transform: rotate(180deg);
+          transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        }
 
-        .gift-search-card { margin: 0; padding: 16px; border-radius: 14px; }
-        .gift-filter-bar { display: flex; flex-direction: column; gap: 12px; }
-        .gift-search-input { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border: 1px solid #dedbd4; border-radius: 10px; background: #fdfcfb; transition: border-color 0.18s, box-shadow 0.18s; }
-        .gift-search-input:focus-within { border-color: var(--brown); box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.1); background: #fff; }
-        .gift-search-input input { border: 0; outline: 0; width: 100%; background: transparent; font-size: 12px; font-weight: 600; color: var(--text); }
-        .gift-search-input input::placeholder { color: var(--muted); }
+        .gc-compact-page {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+          width: 100%;
+          max-width: 100%;
+          color: #3d1f10;
+        }
 
-        .region-pills { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
-        .filter-chip { padding: 6px 12px; border-radius: 8px; font-size: 11px; font-weight: 650; background: #f4f1ec; color: var(--muted); border: 1px solid var(--border); white-space: nowrap; cursor: pointer; transition: all 0.18s ease; }
-        .filter-chip:hover { color: var(--text); background: #eae6df; }
-        .filter-chip.selected { background: var(--brown); color: #fff; border-color: var(--brown); box-shadow: 0 4px 10px rgba(113, 59, 23, 0.18); }
+        .gc-top-bar {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 100%;
+        }
 
-        .service-inactive-box { display: flex; align-items: center; gap: 10px; background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.25); padding: 16px; border-radius: 13px; }
-        .empty-catalog-state { text-align: center; padding: 40px 16px; color: var(--muted); font-size: 12px; }
+        .gc-status-bar {
+          width: 100%;
+          max-width: 540px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 7px 9px;
+          border-radius: 14px;
+          background: linear-gradient(180deg, #fdfbf8 0%, #f6efe4 100%);
+          border: 1.5px solid #d5c1a8;
+          box-shadow: 0 6px 20px rgba(61, 31, 16, 0.06);
+        }
 
-        .gift-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-        @media (max-width: 1024px) { .gift-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        .gc-curr-wrap {
+          position: relative;
+          flex-shrink: 0;
+        }
 
-        .clickable-gift-card { cursor: pointer; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
-        .clickable-gift-card:hover { transform: translateY(-2px); border-color: var(--brown); box-shadow: 0 10px 25px rgba(113, 59, 23, 0.1); }
+        .gc-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          height: 36px;
+          padding: 0 12px;
+          border-radius: 10px;
+          background: #ffffff;
+          border: 1.5px solid #cbb499;
+          font-size: 11.5px;
+          font-weight: 850;
+          color: #3d1f10;
+          white-space: nowrap;
+          box-shadow: 0 2px 6px rgba(61, 31, 16, 0.05);
+          transition: all 0.16s ease;
+        }
 
-        .gift-card { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #fdfcfb; border: 1px solid #eae8e3; border-radius: 14px; min-height: 186px; justify-content: space-between; }
-        .gift-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-        .brand-logo-icon { font-size: 24px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-        .gift-brand-img { width: 28px; height: 28px; object-fit: contain; border-radius: 6px; }
-        .category-tag { font-size: 9px; font-weight: 750; color: var(--brown); background: #f5eee6; padding: 3px 8px; border-radius: 6px; text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap; }
-        .gift-card h3 { margin: 0; font-size: 13.5px; color: var(--text); font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .gc-pill.curr-btn:hover,
+        .gc-pill.curr-btn.open {
+          border-color: #3d1f10;
+          background: #faf7f2;
+          transform: translateY(-1px);
+        }
 
-        .gift-card-desc { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .gc-pill.curr-btn.open {
+          box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.12);
+        }
 
-        .gift-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #f4f1ec; padding-top: 10px; margin-top: auto; }
-        .gift-card-footer small { font-size: 10px; color: var(--muted); font-weight: 600; }
-        .buy-gift-link { display: inline-flex; align-items: center; gap: 4px; color: var(--brown); font-size: 11px; font-weight: 750; transition: gap 0.2s; white-space: nowrap; }
-        .clickable-gift-card:hover .buy-gift-link { gap: 7px; }
+        .gc-pill.wallet {
+          flex: 1;
+          min-width: 0;
+          justify-content: flex-end;
+          background: linear-gradient(135deg, #2b150b 0%, #713b17 100%);
+          border-color: #3d1f10;
+          color: #fff4e4;
+          padding: 0 13px;
+        }
 
-        .my-gifts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-        @media (max-width: 768px) { .my-gifts-grid { grid-template-columns: 1fr; } }
-        .my-gift-item-card { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #fdfcfb; border: 1px solid #eae8e3; border-radius: 14px; }
-        .my-gift-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-        .my-gift-top h4 { margin: 0; font-size: 13px; color: var(--text); font-weight: 750; }
-        .my-gift-top small { color: var(--muted); font-size: 10px; font-weight: 500; }
-        .gc-amount { font-size: 13.5px; color: var(--brown); font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
-        .code-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; background: #f4f1ec; border: 1px solid #dedbd4; border-radius: 9px; font-size: 11px; color: var(--text); }
+        .gc-pill-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          color: #713b17;
+          flex-shrink: 0;
+        }
 
-        .copy-code-mini-btn { display: inline-flex; align-items: center; gap: 3px; padding: 3px 7px; border-radius: 6px; border: 1px solid #d6d0c6; background: #ffffff; color: #374151; font-size: 9.5px; font-weight: 700; cursor: pointer; }
-        .copy-code-mini-btn:hover { border-color: #713b17; color: #713b17; }
+        .gc-pill-icon.wallet-ic {
+          color: #f3c77c;
+        }
 
-        .claim-link-row { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; color: #713b17; text-decoration: none; }
-        .claim-link-row:hover { text-decoration: underline; }
-        .claim-link-box { justify-content: center !important; padding-top: 4px; }
-        .claim-link-box a { display: inline-flex; align-items: center; gap: 5px; color: #713b17; font-weight: 750; text-decoration: none; }
-        .claim-link-box a:hover { text-decoration: underline; }
+        .gc-pill-label {
+          font-weight: 900;
+          color: #3d1f10;
+        }
 
-        .price-tx-list { display: flex; flex-direction: column; gap: 10px; }
-        .price-tx-card { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; background: #fdfcfb; border: 1px solid #eae8e3; border-radius: 14px; }
-        .price-tx-main { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-        .price-tx-main h4 { margin: 0; font-size: 13px; font-weight: 800; color: var(--text); }
-        .price-tx-main small { display: block; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
-        .price-tx-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+        .gc-pill-caret {
+          color: #3d1f10;
+          flex-shrink: 0;
+          transition: transform 0.2s ease;
+        }
 
-        .tx-record-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border-top: 1px dashed #e6e0d6; padding-top: 8px; }
-        .tx-action-btn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; border-radius: 8px; font-size: 10.5px; font-weight: 700; cursor: pointer; transition: all 0.15s ease; border: 1px solid #dedbd4; background: #ffffff; color: #374151; }
-        .tx-action-btn:hover, .tx-action-btn.active { background: #fdf5ef; border-color: #713b17; color: #713b17; }
-        .tx-action-btn.invoice { background: #fdf5ef; border-color: #e2cbb5; color: #713b17; }
-        .tx-action-btn.invoice:hover { background: #713b17; border-color: #713b17; color: #ffffff; }
+        .gc-wallet-copy {
+          display: inline-flex;
+          align-items: baseline;
+          justify-content: flex-end;
+          gap: 5px;
+          min-width: 0;
+          overflow: hidden;
+        }
 
-        .tx-summary-panel { background: #ffffff; border: 1px solid #e6e0d6; border-radius: 10px; padding: 9px 11px; display: flex; flex-direction: column; gap: 4px; }
-        .tx-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #713b17; }
-        .tx-summary-head code { background: #faf8f5; border: 1px solid #ece6dc; padding: 1.5px 6px; border-radius: 5px; font-size: 10px; color: #374151; text-transform: none; }
-        .tx-summary-panel p { margin: 0; font-size: 11px; line-height: 1.45; color: #374151; }
-        .tx-summary-panel b { color: #111827; font-weight: 750; }
-        .tx-summary-panel code { background: #faf8f5; border: 1px solid #ece6dc; padding: 1px 5px; border-radius: 4px; font-size: 10px; color: #111827; }
-        .redeem-hint-line { color: #57534e !important; font-size: 10.5px !important; }
+        .gc-wallet-prefix {
+          font-size: 10.5px;
+          font-weight: 750;
+          color: #f3e2c8;
+          flex-shrink: 0;
+        }
 
-        .receipt-details-card { text-align: left; background: #faf8f5; border: 1px solid #ece6dc; border-radius: 11px; padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: #374151; }
-        .receipt-details-card > div { display: flex; justify-content: space-between; gap: 8px; }
-        .receipt-details-card span { color: #6b7280; }
-        .receipt-details-card code { font-family: monospace; font-size: 10px; color: #111827; }
-        .redeem-note-box { display: block !important; border-top: 1px dashed #e6e0d6; padding-top: 6px; margin-top: 2px; line-height: 1.4; }
+        .gc-pill.wallet strong {
+          font-size: 12.5px;
+          font-weight: 950;
+          color: #f3c77c;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
 
-        .modal-invoice-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+        .gc-flow-col { display: flex; flex-direction: column; gap: 11px; }
 
-        .status-pill { font-size: 9px; font-weight: 750; padding: 3px 8px; border-radius: 5px; text-transform: uppercase; white-space: nowrap; }
-        .status-pill.active, .status-pill.success { background: #dcfce7; color: #166534; }
-        .status-pill.pending, .status-pill.processing { background: #fef3c7; color: #92400e; }
-        .status-pill.failed, .status-pill.cancelled { background: #fee2e2; color: #991b1b; }
-        .status-pill.redeemed { background: #f3f4f6; color: #4b5563; }
+        .gc-centered-flow {
+          width: 100%;
+          max-width: 540px;
+          margin: 0 auto;
+        }
 
-        .scroll-top-btn { position: fixed; right: 20px; bottom: 22px; width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%); color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); display: grid; place-items: center; cursor: pointer; box-shadow: 0 10px 24px rgba(61, 31, 16, 0.35); z-index: 900; transition: transform 0.2s ease, box-shadow 0.2s ease; }
-        .scroll-top-btn:hover { transform: translateY(-2px); box-shadow: 0 14px 28px rgba(61, 31, 16, 0.45); }
+        .gc-step-box {
+          padding: 15px 16px !important;
+          border-radius: 14px !important;
+          border: 1.5px solid #d9c7b0 !important;
+          background: linear-gradient(180deg, #ffffff 0%, #fcfaf7 100%) !important;
+          box-shadow: 0 8px 24px rgba(61, 31, 16, 0.05) !important;
+          overflow: visible !important;
+          transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+        }
 
-        .modal-overlay { position: fixed !important; inset: 0 !important; background: rgba(15, 12, 10, 0.78) !important; backdrop-filter: blur(12px) !important; display: flex !important; align-items: center !important; justify-content: center !important; z-index: 999999 !important; padding: 16px !important; box-sizing: border-box !important; }
-        .modal { background: #ffffff !important; border: 1px solid #eae6df !important; border-radius: 22px !important; width: 100% !important; max-width: 420px !important; padding: 26px !important; box-shadow: 0 35px 70px rgba(0, 0, 0, 0.3) !important; position: relative !important; max-height: 90vh !important; overflow-y: auto !important; box-sizing: border-box !important; color: #1a1612 !important; }
+        .gc-step-box:hover {
+          border-color: #8c522b !important;
+          box-shadow: 0 10px 28px rgba(61, 31, 16, 0.08) !important;
+        }
 
-        .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
-        .modal-kicker { font-size: 9.5px; font-weight: 800; color: #713b17; letter-spacing: 1.2px; display: block; margin-bottom: 3px; }
-        .modal-header h2 { margin: 0; font-size: 17px; font-weight: 800; color: #1a1612; }
-        .modal-close { background: #f4f1ec; border: 0; width: 32px; height: 32px; border-radius: 10px; cursor: pointer; display: grid; place-items: center; color: #1a1612; transition: background 0.2s; flex-shrink: 0; }
-        .modal-close:hover { background: #eae6df; }
+        .gc-step-header {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          margin-bottom: 9px;
+        }
 
-        .denomination-range-badge { display: flex; align-items: center; gap: 8px; background: #f5eee6; border: 1px solid #e7dcd0; padding: 9px 12px; border-radius: 11px; font-size: 11px; color: #57534e; margin-bottom: 16px; }
-        .denomination-range-badge svg { color: #713b17; flex-shrink: 0; }
-        .denomination-range-badge b { color: #713b17; font-weight: 750; }
+        .gc-step-num {
+          font-size: 9.5px;
+          font-weight: 950;
+          color: #3d1f10;
+          background: #f2e4d2;
+          border: 1px solid #d5b998;
+          padding: 2px 7px;
+          border-radius: 6px;
+          letter-spacing: 0.4px;
+        }
 
-        .modal-label { font-size: 11px; font-weight: 700; display: block; margin-bottom: 6px; color: #44403c; }
-        .bills-input-wrap { display: flex; align-items: center; border: 1px solid #d6d3d1; border-radius: 11px; padding: 0 12px; background: #fafaf9; transition: all 0.2s; }
-        .bills-input-wrap:focus-within { border-color: #713b17; background: #fff; box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.12); }
-        .currency-prefix { font-weight: 750; color: #713b17; margin-right: 8px; font-size: 13px; }
-        .bills-input-wrap input { border: 0; outline: 0; width: 100%; background: transparent; padding: 11px 0; font-size: 14px; font-weight: 700; color: #1a1612; }
-        .bills-input-wrap input::placeholder { color: #a8a29e; font-weight: 500; }
+        .gc-step-title {
+          font-size: 12.5px;
+          font-weight: 900;
+          color: #3d1f10;
+          margin: 0;
+        }
 
-        .price-preview-box { margin-bottom: 14px; padding: 11px 13px; background: #f5eee6; border: 1px solid #e7dcd0; border-radius: 11px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.5px; }
-        .price-preview-box span { color: #57534e; font-weight: 650; }
-        .price-preview-box strong { color: #713b17; font-size: 14px; font-weight: 800; }
+        .gc-step-title span { color: #713b17; }
 
-        .secure-note { margin: 0 0 16px; font-size: 10.5px; color: #78716c; display: flex; align-items: center; gap: 6px; }
-        .secure-icon { color: #16a34a; flex-shrink: 0; }
+        .gc-dd-wrap { position: relative; width: 100%; }
 
-        .modal-submit { width: 100%; padding: 13px; background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%); color: #fff; font-weight: 800; border-radius: 11px; border: 0; cursor: pointer; font-size: 12.5px; box-shadow: 0 6px 20px rgba(113, 59, 23, 0.3); transition: all 0.2s; }
-        .modal-submit:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 25px rgba(113, 59, 23, 0.45); }
-        .modal-submit:disabled { opacity: 0.5; cursor: not-allowed; }
+        .gc-dd-trigger {
+          width: 100%;
+          height: 44px;
+          padding: 0 13px;
+          border-radius: 10px;
+          background: #faf7f2;
+          border: 1.5px solid #cbb499;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 12px;
+          font-weight: 850;
+          color: #3d1f10;
+          text-align: left;
+          transition: all 0.18s ease;
+        }
 
-        .success-state-box { text-align: center; padding: 8px 0; }
-        .success-icon { width: 56px; height: 56px; border-radius: 50%; background: #dcfce7; color: #166534; display: grid; place-items: center; margin: 0 auto 14px; border: 1px solid #bbf7d0; }
-        .success-state-box h3 { margin: 0 0 6px; font-size: 16px; font-weight: 800; color: #1a1612; }
-        .success-state-box p { margin: 0 0 14px; font-size: 11.5px; color: #78716c; }
-        .revealed-code-box { margin: 12px 0; padding: 12px; background: #f5eee6; border: 1px dashed #713b17; border-radius: 11px; font-size: 14px; color: #713b17; letter-spacing: 1.4px; font-weight: 800; text-align: center; word-break: break-all; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-        .copy-code-pill-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid #d6c3ae; background: #ffffff; color: #713b17; font-size: 10.5px; font-weight: 700; letter-spacing: 0; cursor: pointer; }
-        .copy-code-pill-btn:hover { background: #713b17; color: #ffffff; border-color: #713b17; }
+        .gc-dd-trigger:hover:not(.disabled) {
+          border-color: #713b17;
+          background: #fff;
+          transform: translateY(-1px);
+        }
 
-        @media (max-width: 768px) {
-          .giftcards-page-container { gap: 7px; }
-          .giftcards-header-row { gap: 5px; }
-          .gift-segmented-tabs { width: 100%; overflow-x: auto; padding: 3px; border-radius: 9px; gap: 4px; }
-          .gift-tab-btn { flex: 1; justify-content: center; padding: 6px 8px; font-size: 9px; gap: 4px; border-radius: 7px; }
-          .header-action-pills { width: 100%; justify-content: space-between; gap: 5px; }
-          .currency-dropdown-toggle, .wallet-balance-pill { padding: 5px 8px; font-size: 9.5px; border-radius: 8px; gap: 4px; }
+        .gc-dd-trigger.filled {
+          background: #fff;
+          border-color: #8c522b;
+        }
 
-          .gift-search-card { padding: 8px; border-radius: 10px; }
-          .gift-filter-bar { gap: 6px; }
-          .gift-search-input { height: 32px; padding: 0 8px; gap: 6px; border-radius: 7px; }
-          .gift-search-input input { font-size: 10px; }
-          .filter-chip { padding: 3.5px 7px; font-size: 8.5px; border-radius: 6px; }
+        .gc-dd-trigger.open {
+          border-color: #3d1f10;
+          background: #fff;
+          box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.14);
+        }
 
-          .gift-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-          .gift-card { padding: 8px; min-height: 0; gap: 5px; border-radius: 10px; }
-          .gift-card-top { gap: 4px; }
-          .brand-logo-icon { font-size: 15px; }
-          .gift-brand-img { width: 18px; height: 18px; border-radius: 4px; }
-          .category-tag { font-size: 7px; padding: 1.5px 4px; border-radius: 4px; max-width: 68px; overflow: hidden; text-overflow: ellipsis; }
-          .gift-card h3 { font-size: 10px; line-height: 1.2; }
-          .gift-card-desc { display: none; }
-          .gift-card-footer { padding-top: 5px; gap: 4px; }
-          .gift-card-footer small { font-size: 7.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .buy-gift-link { font-size: 8.5px; gap: 2px; }
+        .gc-dd-trigger.disabled {
+          opacity: 0.72;
+          cursor: not-allowed;
+          background: #f3ede4;
+          border-color: #d8c7b2;
+        }
 
-          .my-gifts-grid { gap: 7px; }
-          .my-gift-item-card { padding: 10px; gap: 7px; border-radius: 10px; }
-          .my-gift-top h4 { font-size: 11px; }
-          .my-gift-top small { font-size: 8px; }
-          .gc-amount { font-size: 11px; }
-          .code-box { padding: 7px 9px; font-size: 9px; border-radius: 7px; }
-          .status-pill { font-size: 7.5px; padding: 2px 5px; }
+        .gc-dd-placeholder {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          color: #542c13;
+          font-weight: 800;
+          font-size: 11.5px;
+        }
 
-          .price-tx-card { padding: 10px 12px; border-radius: 10px; }
-          .price-tx-main h4 { font-size: 11px; }
-          .price-tx-main small { font-size: 8.5px; }
+        .gc-dd-selected {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+          flex: 1;
+        }
 
-          .scroll-top-btn { right: 14px; bottom: 16px; width: 36px; height: 36px; }
-          .modal { padding: 18px 16px !important; border-radius: 18px !important; }
+        .gc-dd-selected strong {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 12px;
+          font-weight: 900;
+          color: #3d1f10;
+        }
+
+        .gc-dd-selected small {
+          margin-left: auto;
+          font-size: 10px;
+          font-weight: 850;
+          color: #713b17;
+          white-space: nowrap;
+        }
+
+        .gc-dd-caret {
+          color: #3d1f10;
+          flex-shrink: 0;
+          transition: transform 0.2s ease;
+        }
+
+        .gc-dd-menu {
+          position: absolute;
+          left: 0;
+          right: 0;
+          top: calc(100% + 6px);
+          background: #fff;
+          border: 1.5px solid #cbb499;
+          border-radius: 12px;
+          padding: 5px;
+          box-shadow: 0 18px 42px rgba(61, 31, 16, 0.2);
+          z-index: 600;
+        }
+
+        .gc-dd-menu.right-align { left: 0; right: auto; width: 215px; }
+        .gc-dd-menu.top-layer { z-index: 900; }
+
+        .gc-dd-title {
+          padding: 5px 8px;
+          font-size: 9px;
+          font-weight: 900;
+          text-transform: uppercase;
+          color: #713b17;
+          border-bottom: 1px solid #efe4d6;
+        }
+
+        .gc-dd-search {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 7px 9px;
+          margin: 2px;
+          border-radius: 8px;
+          background: #faf7f2;
+          border: 1.5px solid #d5c1a8;
+          color: #3d1f10;
+        }
+
+        .gc-dd-search input {
+          width: 100%;
+          border: 0;
+          outline: 0;
+          background: transparent;
+          font-size: 11.5px;
+          font-weight: 800;
+          color: #3d1f10;
+        }
+
+        .gc-dd-search input::placeholder {
+          color: #8c522b;
+          opacity: 0.7;
+        }
+
+        .gc-dd-scroll {
+          max-height: 220px;
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+
+        .gc-dd-opt {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 8px 10px;
+          border-radius: 8px;
+          background: transparent;
+          text-align: left;
+          font-size: 11.5px;
+          font-weight: 800;
+          color: #3d1f10;
+          transition: background 0.14s ease, transform 0.14s ease;
+        }
+
+        .gc-dd-opt:hover,
+        .gc-dd-opt.active {
+          background: #f5ece0;
+          color: #3d1f10;
+          font-weight: 900;
+          transform: translateX(2px);
+        }
+
+        .gc-dd-row-left {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+          flex: 1;
+        }
+
+        .gc-dd-row-left strong {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 11.5px;
+          font-weight: 850;
+          color: #3d1f10;
+        }
+
+        .gc-dd-meta-right {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 10px;
+          font-weight: 850;
+          color: #713b17;
+          white-space: nowrap;
+        }
+
+        .gc-dd-flag { font-size: 14px; line-height: 1; flex-shrink: 0; }
+        .gc-dd-emoji { font-size: 14px; line-height: 1; flex-shrink: 0; }
+        .gc-dd-thumb { width: 20px; height: 20px; object-fit: contain; border-radius: 5px; flex-shrink: 0; }
+
+        .gc-dd-empty {
+          padding: 12px 8px;
+          text-align: center;
+          font-size: 11px;
+          font-weight: 800;
+          color: #713b17;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+        }
+        .gc-dd-empty.err { color: #991b1b; }
+
+        .gc-details-body { display: flex; flex-direction: column; gap: 11px; }
+        .gc-field-block { position: relative; display: flex; flex-direction: column; gap: 5px; }
+
+        .gc-sub-label {
+          font-size: 11px;
+          font-weight: 900;
+          color: #3d1f10;
+        }
+        .gc-sub-label span { color: #713b17; }
+
+        .gc-helper-txt {
+          margin-top: 4px;
+          font-size: 10px;
+          font-weight: 750;
+          color: #713b17;
+          display: block;
+        }
+
+        .gc-amt-input {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          height: 40px;
+          padding: 0 11px;
+          border-radius: 9px;
+          background: #faf7f2;
+          border: 1.5px solid #cbb499;
+          transition: border-color 0.16s ease, background 0.16s ease;
+        }
+
+        .gc-amt-input:focus-within {
+          border-color: #3d1f10;
+          background: #fff;
+          box-shadow: 0 0 0 2px rgba(113, 59, 23, 0.12);
+        }
+
+        .gc-amt-input span { font-size: 11.5px; font-weight: 950; color: #3d1f10; }
+        .gc-amt-input input {
+          flex: 1;
+          min-width: 0;
+          border: 0;
+          outline: 0;
+          background: transparent;
+          font-size: 13px;
+          font-weight: 900;
+          color: #3d1f10;
+        }
+
+        .gc-amt-input input::placeholder { color: #8c522b; opacity: 0.65; }
+
+        .gc-text-input {
+          width: 100%;
+          height: 40px;
+          padding: 0 11px;
+          border-radius: 9px;
+          background: #faf7f2;
+          border: 1.5px solid #cbb499;
+          font-size: 12px;
+          font-weight: 800;
+          color: #3d1f10;
+          outline: 0;
+          transition: border-color 0.16s ease, background 0.16s ease;
+        }
+
+        .gc-text-input::placeholder { color: #8c522b; opacity: 0.65; }
+
+        .gc-text-input:focus {
+          border-color: #3d1f10;
+          background: #fff;
+          box-shadow: 0 0 0 2px rgba(113, 59, 23, 0.12);
+        }
+
+        .gc-price-strip {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 11px 13px;
+          border-radius: 11px;
+          background: #f5ece0;
+          border: 1.5px solid #d5b998;
+          font-size: 11px;
+        }
+
+        .gc-price-strip.highlight {
+          background: linear-gradient(135deg, #2b150b 0%, #713b17 100%);
+          border-color: #3d1f10;
+          color: #fff;
+          box-shadow: 0 8px 20px rgba(61, 31, 16, 0.2);
+        }
+
+        .gc-pay-meta {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+
+        .gc-price-strip.highlight span { color: #fff4e4; font-weight: 850; font-size: 10.5px; }
+        .gc-price-strip.highlight small { color: #f3c77c; font-size: 9.5px; font-weight: 750; }
+        .gc-price-strip.highlight strong { font-size: 15px; font-weight: 950; color: #f3c77c; white-space: nowrap; }
+
+        .gc-submit-compact {
+          height: 42px;
+          padding: 0 15px;
+          border-radius: 10px;
+          background: linear-gradient(135deg, #8c522b 0%, #713b17 55%, #3d1f10 100%);
+          color: #fff;
+          font-size: 12px;
+          font-weight: 900;
+          letter-spacing: 0.2px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          box-shadow: 0 6px 16px rgba(61, 31, 16, 0.24);
+          transition: transform 0.16s ease, box-shadow 0.16s ease;
+        }
+        .gc-submit-compact:hover:not(:disabled) {
+          transform: translateY(-1px);
+          box-shadow: 0 8px 20px rgba(61, 31, 16, 0.3);
+        }
+        .gc-submit-compact:active:not(:disabled) { transform: translateY(0); }
+        .gc-submit-compact.full { width: 100%; }
+        .gc-submit-compact:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+
+        .gc-ghost-btn {
+          height: 40px;
+          padding: 0 13px;
+          border-radius: 10px;
+          background: #faf7f2;
+          border: 1.5px solid #cbb499;
+          color: #3d1f10;
+          font-size: 11.5px;
+          font-weight: 850;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+        }
+        .gc-ghost-btn:hover { border-color: #713b17; background: #fff; }
+
+        .gc-foot-shield {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          font-size: 10px;
+          font-weight: 800;
+          color: #542c13;
+        }
+
+        .gc-success-compact { text-align: center; padding: 4px 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+        .gc-success-badge { width: 38px; height: 38px; border-radius: 50%; background: #3d1f10; color: #f3c77c; display: grid; place-items: center; }
+        .gc-success-compact h4 { margin: 0; font-size: 15px; font-weight: 950; color: #3d1f10; }
+        .gc-success-compact p { margin: 0; font-size: 11.5px; font-weight: 750; color: #713b17; }
+        .gc-success-compact p b { color: #3d1f10; font-weight: 950; }
+        .gc-code-banner { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px; border-radius: 9px; background: #f5ece0; border: 1.5px dashed #713b17; }
+        .gc-code-banner code { font-size: 12.5px; font-weight: 950; color: #3d1f10; word-break: break-all; }
+        .gc-copy-chip { display: inline-flex; align-items: center; gap: 3px; padding: 4px 9px; border-radius: 6px; background: #fff; border: 1.5px solid #cbb499; font-size: 10px; font-weight: 900; color: #3d1f10; flex-shrink: 0; }
+        .gc-claim-anchor { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 850; color: #713b17; text-decoration: none; }
+        .gc-success-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 2px; }
+
+        .gc-list-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 12px;
+          font-weight: 900;
+          color: #3d1f10;
+          margin-bottom: 8px;
+        }
+
+        .gc-count-pill {
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: #f2e4d2;
+          border: 1px solid #d5b998;
+          color: #3d1f10;
+          font-size: 10px;
+          font-weight: 950;
+        }
+
+        .gc-items-stack { display: flex; flex-direction: column; gap: 7px; }
+        .gc-row-item {
+          width: 100%;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          padding: 9px 11px;
+          border-radius: 10px;
+          background: #faf7f2;
+          border: 1.5px solid #dfd0bc;
+          text-align: left;
+          transition: all 0.16s ease;
+        }
+        .gc-row-item:hover {
+          background: #fff;
+          border-color: #713b17;
+          transform: translateX(2px);
+        }
+        .gc-row-left-group { display: flex; align-items: center; gap: 9px; min-width: 0; }
+        .gc-q-ico {
+          width: 30px;
+          height: 30px;
+          border-radius: 8px;
+          background: #f2e4d2;
+          color: #3d1f10;
+          display: grid;
+          place-items: center;
+          flex-shrink: 0;
+        }
+        .gc-row-item strong {
+          display: block;
+          font-size: 11.5px;
+          font-weight: 900;
+          color: #3d1f10;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .gc-row-item small { font-size: 10px; font-weight: 750; color: #713b17; }
+        .gc-row-right { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+        .gc-payout-ok { color: #3d1f10 !important; font-size: 11.5px; font-weight: 950; }
+        .gc-brown-val { color: #3d1f10 !important; font-weight: 950; }
+        .gc-code-inline { font-family: monospace; font-size: 11px; word-break: break-all; }
+
+        .status-pill { font-size: 9px; font-weight: 900; padding: 2px 7px; border-radius: 5px; text-transform: uppercase; }
+        .status-pill.success { background: #e8dccb; color: #3d1f10; }
+        .status-pill.pending { background: #3d1f10; color: #f3c77c; }
+
+        .modal-overlay {
+          position: fixed !important;
+          inset: 0 !important;
+          background: rgba(29, 14, 7, 0.72) !important;
+          backdrop-filter: blur(8px) !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          z-index: 999999 !important;
+          padding: 14px !important;
+        }
+        .modal {
+          background: #fff !important;
+          border: 1.5px solid #cbb499 !important;
+          border-radius: 16px !important;
+          width: 100% !important;
+          max-width: 390px !important;
+          padding: 18px !important;
+          color: #3d1f10 !important;
+        }
+        .modal-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+        .modal-kicker { font-size: 9px; font-weight: 900; color: #713b17; letter-spacing: 0.9px; }
+        .modal-header h2 { margin: 2px 0 0; font-size: 15px; font-weight: 950; color: #3d1f10; word-break: break-all; }
+        .modal-close { width: 28px; height: 28px; border-radius: 8px; background: #f5ece0; display: grid; place-items: center; color: #3d1f10; flex-shrink: 0; }
+        .gc-modal-kv { display: flex; flex-direction: column; gap: 7px; padding: 11px; border-radius: 10px; background: #faf7f2; border: 1px solid #e5d5c0; font-size: 11.5px; }
+        .gc-modal-kv > div { display: flex; justify-content: space-between; gap: 10px; }
+        .gc-modal-kv span { color: #713b17; font-weight: 800; flex-shrink: 0; }
+        .gc-modal-kv strong { color: #3d1f10; font-weight: 900; text-align: right; }
+        .gc-modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 12px; }
+
+        .gc-scroll-btn { position: fixed; right: 16px; bottom: 18px; width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%); color: #fff; display: grid; place-items: center; box-shadow: 0 8px 20px rgba(61, 31, 16, 0.28); z-index: 900; }
+
+        @media (max-width: 600px) {
+          .gc-compact-page { max-width: 100%; gap: 9px; }
+          .gc-status-bar {
+            max-width: 100%;
+            gap: 6px;
+            padding: 6px 7px;
+            border-radius: 12px;
+          }
+          .gc-pill {
+            height: 34px;
+            padding: 0 9px;
+            gap: 5px;
+            font-size: 10.5px;
+            border-radius: 9px;
+          }
+          .gc-pill.wallet {
+            padding: 0 10px;
+          }
+          .gc-wallet-prefix {
+            font-size: 9.5px;
+          }
+          .gc-pill.wallet strong {
+            font-size: 11px;
+          }
+          .gc-dd-menu.right-align {
+            width: 196px;
+          }
+          .gc-centered-flow { max-width: 100%; margin-top: 0; }
+          .gc-step-box { padding: 11px 12px !important; border-radius: 12px !important; }
+          .gc-dd-trigger { height: 40px; font-size: 11.5px; }
         }
       `}</style>
     </div>

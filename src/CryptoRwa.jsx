@@ -1,8 +1,20 @@
 // CryptoRwa.jsx
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
-  ShieldCheck, Check, X,
-  Wallet, Network, ArrowUpRight, ArrowDownLeft, Search, Copy, Coins, ChevronDown, Loader2, AlertCircle
+  ShieldCheck,
+  Check,
+  X,
+  Wallet,
+  Network,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Search,
+  Copy,
+  Coins,
+  ChevronDown,
+  Loader2,
+  AlertCircle,
+  Sparkles,
 } from "lucide-react";
 
 const resolveApiBase = () => {
@@ -39,11 +51,89 @@ const CURRENCIES = {
   NGN: { symbol: "₦", rate: 1500, label: "NGN (₦)", name: "Nigerian Naira" },
   USD: { symbol: "$", rate: 1, label: "USD ($)", name: "US Dollar" },
   EUR: { symbol: "€", rate: 0.92, label: "EUR (€)", name: "Euro" },
-  GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" }
+  GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" },
 };
 
+const QUICK_FIAT_AMOUNTS = [10000, 25000, 50000, 100000];
+
+const NON_CRYPTO_KEYWORDS = [
+  "airtime",
+  "data",
+  "electricity",
+  "electric",
+  "power",
+  "cable",
+  "tv",
+  "betting",
+  "flight",
+  "esim",
+  "gift card",
+  "giftcard",
+  "epin",
+  "education",
+  "bank transfer",
+  "kuda",
+  "cardnext transfer",
+];
+
+function isCryptoOrRwaTransaction(tx, assetSymbols = []) {
+  if (!tx || typeof tx !== "object") return false;
+
+  const combinedText = [
+    tx.category,
+    tx.service,
+    tx.product,
+    tx.type,
+    tx.title,
+    tx.description,
+    tx.asset,
+    tx.assetSymbol,
+    tx.symbol,
+    tx.network,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  if (!combinedText) return false;
+
+  if (NON_CRYPTO_KEYWORDS.some((kw) => combinedText.includes(kw))) {
+    return false;
+  }
+
+  if (
+    combinedText.includes("crypto") ||
+    combinedText.includes("rwa") ||
+    combinedText.includes("token") ||
+    combinedText.includes("usdt") ||
+    combinedText.includes("usdc") ||
+    combinedText.includes("btc") ||
+    combinedText.includes("eth") ||
+    combinedText.includes("sol") ||
+    combinedText.includes("onchain") ||
+    combinedText.includes("on-chain") ||
+    combinedText.includes("vault")
+  ) {
+    return true;
+  }
+
+  const normalizedSymbols = assetSymbols
+    .map((s) => String(s || "").trim().toLowerCase())
+    .filter((s) => s.length >= 2);
+
+  return normalizedSymbols.some((sym) => {
+    const regex = new RegExp(`(^|[^a-z0-9])${sym}([^a-z0-9]|$)`, "i");
+    return regex.test(combinedText);
+  });
+}
+
 function resolveCurrentUserId(currentUser) {
-  if (currentUser && typeof currentUser === "object" && currentUser.id != null && currentUser.id !== "") {
+  if (
+    currentUser &&
+    typeof currentUser === "object" &&
+    currentUser.id != null &&
+    currentUser.id !== ""
+  ) {
     return String(currentUser.id);
   }
   try {
@@ -72,6 +162,7 @@ export default function CryptoRwaPage({
   const [isProcessing, setIsProcessing] = useState(false);
   const [actionError, setActionError] = useState("");
   const [successModal, setSuccessModal] = useState(false);
+  const [lastReceiptSummary, setLastReceiptSummary] = useState(null);
   const [depositAddressGenerated, setDepositAddressGenerated] = useState(false);
   const [generatedAddressData, setGeneratedAddressData] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -80,6 +171,7 @@ export default function CryptoRwaPage({
   const [currentCurrency, setCurrentCurrency] = useState("NGN");
   const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
   const currencyDropdownRef = useRef(null);
+  const focusPaneRef = useRef(null);
 
   const [baseNetWorthUSD, setBaseNetWorthUSD] = useState(0);
   const [baseLiquidityUSD, setBaseLiquidityUSD] = useState(0);
@@ -104,7 +196,10 @@ export default function CryptoRwaPage({
 
   useEffect(() => {
     const handleClickOutside = (event) => {
-      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(event.target)) {
+      if (
+        currencyDropdownRef.current &&
+        !currencyDropdownRef.current.contains(event.target)
+      ) {
         setIsCurrencyDropdownOpen(false);
       }
     };
@@ -113,35 +208,70 @@ export default function CryptoRwaPage({
   }, []);
 
   useEffect(() => {
+    if (isSignedIn && selectedAsset && focusPaneRef.current) {
+      try {
+        focusPaneRef.current.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+          inline: "center",
+        });
+      } catch {
+        // Ignore scroll errors in non-browser environments
+      }
+    }
+  }, [isSignedIn, selectedAsset, tradeType]);
+
+  useEffect(() => {
     const activeUserId = resolveCurrentUserId(currentUser);
     setUserId(activeUserId);
 
+    let loadedSymbols = [];
+
     setIsLoadingAssets(true);
     fetch(`${API_BASE}/api/crypto/assets`)
-      .then(res => res.json())
-      .then(data => {
+      .then((res) => res.json())
+      .then((data) => {
         if (data?.success && data.data) {
-          const rawAssets = Array.isArray(data.data) ? data.data : (data.data.data || []);
+          const rawAssets = Array.isArray(data.data)
+            ? data.data
+            : data.data.data || [];
           if (rawAssets.length > 0) {
             const formattedAssets = rawAssets.map((item, idx) => {
               const sym = (item.symbol || "AST").toUpperCase();
+              const parsedPrice = Number(item.price_usd ?? item.basePriceUSD);
+              const fallbackFromMin = item.min_deposit_usd
+                ? Number(item.min_deposit_usd) * 100
+                : 1000;
               return {
                 id: `${sym.toLowerCase()}-${idx}`,
                 name: item.name || sym,
                 symbol: sym,
-                basePriceUSD: item.min_deposit_usd ? Number(item.min_deposit_usd) * 100 : 1000,
-                change: "+0.0%",
+                basePriceUSD:
+                  Number.isFinite(parsedPrice) && parsedPrice > 0
+                    ? parsedPrice
+                    : fallbackFromMin,
+                change: item.change_24h || item.change || "+0.0%",
                 balance: `0.000 ${sym}`,
                 icon: sym.slice(0, 1),
                 networks: Array.isArray(item.networks)
-                  ? item.networks.map(netSlug => ({
-                      label: typeof netSlug === "string" ? netSlug.toUpperCase() : (netSlug?.label || String(netSlug)),
-                      value: typeof netSlug === "string" ? netSlug : (netSlug?.value || String(netSlug))
+                  ? item.networks.map((netSlug) => ({
+                      label:
+                        typeof netSlug === "string"
+                          ? netSlug.toUpperCase()
+                          : netSlug?.label || String(netSlug),
+                      value:
+                        typeof netSlug === "string"
+                          ? netSlug
+                          : netSlug?.value || String(netSlug),
                     }))
-                  : []
+                  : [],
               };
             });
+            loadedSymbols = formattedAssets.map((a) => a.symbol);
             setCryptoAssets(formattedAssets);
+            setRecentTransactions((prev) =>
+              prev.filter((tx) => isCryptoOrRwaTransaction(tx, loadedSymbols))
+            );
             setIsServiceActive(true);
           } else {
             setIsServiceActive(false);
@@ -150,7 +280,7 @@ export default function CryptoRwaPage({
           setIsServiceActive(false);
         }
       })
-      .catch(err => {
+      .catch((err) => {
         console.error("Gateway connection error:", err);
         setIsServiceActive(false);
       })
@@ -168,8 +298,8 @@ export default function CryptoRwaPage({
     const encodedUserId = encodeURIComponent(activeUserId);
 
     fetch(`${API_BASE}/api/wallet/balance/${encodedUserId}`)
-      .then(res => res.json())
-      .then(data => {
+      .then((res) => res.json())
+      .then((data) => {
         if (data?.success) {
           const balance = Number(data.walletBalance || 0);
           setBaseNetWorthUSD(balance / CURRENCIES.NGN.rate);
@@ -179,20 +309,70 @@ export default function CryptoRwaPage({
       .catch(() => {});
 
     fetch(`${API_BASE}/api/wallet/transactions/${encodedUserId}`)
-      .then(res => res.json())
-      .then(data => {
+      .then((res) => res.json())
+      .then((data) => {
         if (data?.success && Array.isArray(data.transactions)) {
-          setRecentTransactions(data.transactions);
+          const cryptoOnly = data.transactions.filter((tx) =>
+            isCryptoOrRwaTransaction(tx, loadedSymbols)
+          );
+          setRecentTransactions(cryptoOnly);
         }
       })
       .catch(() => {});
   }, [currentUser, isGuestPreview]);
 
-  const formatCurrencyValue = (amountUSD) => {
-    const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-    const converted = Number(amountUSD || 0) * curr.rate;
-    return `${curr.symbol}${converted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
+  const activeCurrencyConfig = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
+
+  const formatCurrencyValue = useCallback(
+    (amountUSD) => {
+      const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
+      const converted = Number(amountUSD || 0) * curr.rate;
+      return `${curr.symbol}${converted.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+    },
+    [currentCurrency]
+  );
+
+  const tradeQuote = useMemo(() => {
+    const numericAmt = Number(amount);
+    if (!selectedAsset || !Number.isFinite(numericAmt) || numericAmt <= 0) {
+      return {
+        numericAmt: 0,
+        estimatedAssetQty: 0,
+        unitPriceInCurrency: 0,
+        fiatEquivalent: 0,
+      };
+    }
+
+    const unitPriceInCurrency =
+      Number(selectedAsset.basePriceUSD || 1000) * activeCurrencyConfig.rate;
+    const safeUnitPrice = unitPriceInCurrency > 0 ? unitPriceInCurrency : 1;
+
+    if (tradeType === "Buy") {
+      return {
+        numericAmt,
+        estimatedAssetQty: numericAmt / safeUnitPrice,
+        unitPriceInCurrency: safeUnitPrice,
+        fiatEquivalent: numericAmt,
+      };
+    }
+
+    return {
+      numericAmt,
+      estimatedAssetQty: numericAmt,
+      unitPriceInCurrency: safeUnitPrice,
+      fiatEquivalent: numericAmt * safeUnitPrice,
+    };
+  }, [amount, selectedAsset, activeCurrencyConfig.rate, tradeType]);
+
+  const appendCryptoLedgerEntry = useCallback(
+    (entry) => {
+      setRecentTransactions((prev) => [entry, ...prev]);
+    },
+    []
+  );
 
   const handleActionTrigger = async () => {
     setActionError("");
@@ -204,7 +384,10 @@ export default function CryptoRwaPage({
     if (!selectedAsset) return;
 
     if (tradeType === "Deposit") {
-      if (!selectedNetwork) return;
+      if (!selectedNetwork) {
+        setActionError("Select a network to generate a deposit address.");
+        return;
+      }
       setIsProcessing(true);
       try {
         const response = await fetch(`${API_BASE}/api/crypto/deposit-address`, {
@@ -213,8 +396,8 @@ export default function CryptoRwaPage({
           body: JSON.stringify({
             userId: Number.isNaN(Number(userId)) ? userId : Number(userId),
             asset: selectedAsset.symbol.toLowerCase(),
-            network: selectedNetwork
-          })
+            network: selectedNetwork,
+          }),
         });
         const result = await response.json().catch(() => null);
         if (response.ok && result?.success) {
@@ -246,17 +429,62 @@ export default function CryptoRwaPage({
             assetSymbol: selectedAsset.symbol,
             cryptoAmount: numericAmt,
             fiatCurrency: currentCurrency,
-            exchangeRate: selectedAsset.basePriceUSD * CURRENCIES[currentCurrency].rate
-          })
+            exchangeRate:
+              selectedAsset.basePriceUSD * activeCurrencyConfig.rate,
+          }),
         });
         const result = await response.json().catch(() => null);
         if (response.ok && result?.success) {
+          const fiatAmountNGN =
+            (tradeQuote.fiatEquivalent / activeCurrencyConfig.rate) *
+            CURRENCIES.NGN.rate;
+          setLastReceiptSummary({
+            mode: "Sell",
+            assetSymbol: selectedAsset.symbol,
+            assetName: selectedAsset.name,
+            amountText: `${numericAmt.toLocaleString()} ${selectedAsset.symbol}`,
+            payoutText: `${activeCurrencyConfig.symbol}${tradeQuote.fiatEquivalent.toLocaleString(
+              undefined,
+              { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+            )}`,
+          });
+          appendCryptoLedgerEntry({
+            id: `crypto-sell-${Date.now()}`,
+            category: "crypto",
+            type: "crypto_sell",
+            title: `Sold ${selectedAsset.symbol}`,
+            amount: fiatAmountNGN,
+            date: new Date().toLocaleDateString(),
+          });
           setSuccessModal(true);
         } else {
           setActionError(result?.message || "Trade execution failed.");
         }
       } else {
-        await new Promise(resolve => setTimeout(resolve, 900));
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        const paidInNGN =
+          (numericAmt / activeCurrencyConfig.rate) * CURRENCIES.NGN.rate;
+        setLastReceiptSummary({
+          mode: "Buy",
+          assetSymbol: selectedAsset.symbol,
+          assetName: selectedAsset.name,
+          amountText: `${activeCurrencyConfig.symbol}${numericAmt.toLocaleString(
+            undefined,
+            { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+          )}`,
+          payoutText: `≈ ${tradeQuote.estimatedAssetQty.toLocaleString(
+            undefined,
+            { minimumFractionDigits: 4, maximumFractionDigits: 6 }
+          )} ${selectedAsset.symbol}`,
+        });
+        appendCryptoLedgerEntry({
+          id: `crypto-buy-${Date.now()}`,
+          category: "crypto",
+          type: "crypto_buy",
+          title: `Bought ${selectedAsset.symbol}`,
+          amount: paidInNGN,
+          date: new Date().toLocaleDateString(),
+        });
         setSuccessModal(true);
       }
     } catch (err) {
@@ -272,29 +500,48 @@ export default function CryptoRwaPage({
     setAmount("");
     setActionError("");
     setSuccessModal(false);
+    setLastReceiptSummary(null);
     setDepositAddressGenerated(false);
     setSelectedNetwork("");
     setGeneratedAddressData(null);
     setCopied(false);
   };
 
-  const filteredAssets = cryptoAssets.filter(item =>
-    item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    item.symbol.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredAssets = cryptoAssets.filter(
+    (item) =>
+      item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      item.symbol.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const openQuickAction = (type, asset = null) => {
     if (!isSignedIn) {
-      const targetSym = asset?.symbol || cryptoAssets[0]?.symbol || "Crypto & RWA";
+      const targetSym =
+        asset?.symbol || cryptoAssets[0]?.symbol || "Crypto & RWA";
       promptSignIn(`${type} ${targetSym}`);
       return;
     }
     if (!isServiceActive || cryptoAssets.length === 0) return;
     const target = asset || cryptoAssets[0];
     setActionError("");
+    setSuccessModal(false);
+    setLastReceiptSummary(null);
+    setDepositAddressGenerated(false);
     setSelectedAsset(target);
     setTradeType(type);
-    setSelectedNetwork(type === "Deposit" ? (target.networks[0]?.value || "") : "");
+    setSelectedNetwork(
+      type === "Deposit" ? target.networks[0]?.value || "" : ""
+    );
+  };
+
+  const handleSelectAssetInPane = (asset) => {
+    setActionError("");
+    setAmount("");
+    setDepositAddressGenerated(false);
+    setGeneratedAddressData(null);
+    setSelectedAsset(asset);
+    if (tradeType === "Deposit") {
+      setSelectedNetwork(asset.networks?.[0]?.value || "");
+    }
   };
 
   const activeDepositAddress =
@@ -319,18 +566,28 @@ export default function CryptoRwaPage({
           <div className="custom-dropdown-container" ref={currencyDropdownRef}>
             <button
               type="button"
-              className={`currency-dropdown-toggle ${isCurrencyDropdownOpen ? "open" : ""}`}
-              onClick={() => setIsCurrencyDropdownOpen(v => !v)}
+              className={`currency-dropdown-toggle ${
+                isCurrencyDropdownOpen ? "open" : ""
+              }`}
+              onClick={() => setIsCurrencyDropdownOpen((v) => !v)}
             >
               <Coins size={14} className="currency-toggle-icon" />
-              <span className="currency-display-text">{currentCurrency} <small>({CURRENCIES[currentCurrency].symbol})</small></span>
-              <ChevronDown size={13} className={`chevron-icon ${isCurrencyDropdownOpen ? "rotate" : ""}`} />
+              <span className="currency-display-text">
+                {currentCurrency}{" "}
+                <small>({activeCurrencyConfig.symbol})</small>
+              </span>
+              <ChevronDown
+                size={13}
+                className={`chevron-icon ${
+                  isCurrencyDropdownOpen ? "rotate" : ""
+                }`}
+              />
             </button>
 
             {isCurrencyDropdownOpen && (
               <div className="currency-dropdown-menu">
                 <div className="dropdown-menu-header">Currency</div>
-                {Object.keys(CURRENCIES).map(code => {
+                {Object.keys(CURRENCIES).map((code) => {
                   const curr = CURRENCIES[code];
                   const isSelected = currentCurrency === code;
                   return (
@@ -338,12 +595,14 @@ export default function CryptoRwaPage({
                       key={code}
                       role="button"
                       tabIndex={0}
-                      className={`currency-dropdown-item ${isSelected ? "selected" : ""}`}
+                      className={`currency-dropdown-item ${
+                        isSelected ? "selected" : ""
+                      }`}
                       onClick={() => {
                         setCurrentCurrency(code);
                         setIsCurrencyDropdownOpen(false);
                       }}
-                      onKeyDown={e => {
+                      onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           setCurrentCurrency(code);
@@ -377,23 +636,38 @@ export default function CryptoRwaPage({
                     <span className="badge-currency-code">{currentCurrency}</span>
                   </div>
                   <div className="card-brand-emblem">
-                    <span className={`emblem-dot ${isServiceActive ? "" : "inactive-dot"}`} />
-                    <span className="emblem-text">{isServiceActive ? "VAULT" : "OFFLINE"}</span>
+                    <span
+                      className={`emblem-dot ${
+                        isServiceActive ? "" : "inactive-dot"
+                      }`}
+                    />
+                    <span className="emblem-text">
+                      {isServiceActive ? "VAULT" : "OFFLINE"}
+                    </span>
                   </div>
                 </div>
 
                 <div className="card-mid-row">
                   <small>Net Worth</small>
-                  <h3 className="vault-balance-display">{formatCurrencyValue(baseNetWorthUSD)}</h3>
+                  <h3 className="vault-balance-display">
+                    {formatCurrencyValue(baseNetWorthUSD)}
+                  </h3>
                 </div>
 
                 <div className="card-bot-row">
                   <div className="holder-meta">
                     <span>Holder</span>
-                    <strong>{isSignedIn ? "CARDNEXT USER" : "GUEST PREVIEW"}</strong>
+                    <strong>
+                      {isSignedIn ? "CARDNEXT USER" : "GUEST PREVIEW"}
+                    </strong>
                   </div>
-                  <div className={`vault-status-badge ${isServiceActive ? "" : "inactive-badge"}`}>
-                    <ShieldCheck size={11} /> <span>{isServiceActive ? "Active" : "Offline"}</span>
+                  <div
+                    className={`vault-status-badge ${
+                      isServiceActive ? "" : "inactive-badge"
+                    }`}
+                  >
+                    <ShieldCheck size={11} />{" "}
+                    <span>{isServiceActive ? "Active" : "Offline"}</span>
                   </div>
                 </div>
               </div>
@@ -408,14 +682,16 @@ export default function CryptoRwaPage({
                     tabIndex={0}
                     className="cat-item"
                     onClick={() => openQuickAction("Buy")}
-                    onKeyDown={e => {
+                    onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         openQuickAction("Buy");
                       }
                     }}
                   >
-                    <div className="cat-ico"><ArrowDownLeft size={15} /></div>
+                    <div className="cat-ico">
+                      <ArrowDownLeft size={15} />
+                    </div>
                     <span>Buy</span>
                   </div>
                   <div
@@ -423,14 +699,16 @@ export default function CryptoRwaPage({
                     tabIndex={0}
                     className="cat-item"
                     onClick={() => openQuickAction("Sell")}
-                    onKeyDown={e => {
+                    onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         openQuickAction("Sell");
                       }
                     }}
                   >
-                    <div className="cat-ico"><ArrowUpRight size={15} /></div>
+                    <div className="cat-ico">
+                      <ArrowUpRight size={15} />
+                    </div>
                     <span>Sell</span>
                   </div>
                   <div
@@ -438,14 +716,16 @@ export default function CryptoRwaPage({
                     tabIndex={0}
                     className="cat-item"
                     onClick={() => openQuickAction("Deposit")}
-                    onKeyDown={e => {
+                    onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         openQuickAction("Deposit");
                       }
                     }}
                   >
-                    <div className="cat-ico"><Wallet size={15} /></div>
+                    <div className="cat-ico">
+                      <Wallet size={15} />
+                    </div>
                     <span>Deposit</span>
                   </div>
                 </div>
@@ -456,12 +736,15 @@ export default function CryptoRwaPage({
               <div className="widget-card">
                 <div className="card-section-title">
                   <span>Assets</span>
-                  <span className="more-link">{isServiceActive ? "Live" : "Offline"}</span>
+                  <span className="more-link">
+                    {isServiceActive ? "Live" : "Offline"}
+                  </span>
                 </div>
                 <div className="mini-asset-list no-scrollbar">
                   {isLoadingAssets ? (
                     <div className="empty-state-box">
-                      <Loader2 size={15} className="spinning-loader" /> <span>Loading...</span>
+                      <Loader2 size={15} className="spinning-loader" />{" "}
+                      <span>Loading...</span>
                     </div>
                   ) : !isServiceActive ? (
                     <div className="service-inactive-box">
@@ -472,17 +755,17 @@ export default function CryptoRwaPage({
                       </div>
                     </div>
                   ) : filteredAssets.length > 0 ? (
-                    filteredAssets.map(item => (
+                    filteredAssets.map((item) => (
                       <div
                         role="button"
                         tabIndex={0}
                         className="mini-asset-row"
                         key={item.id}
-                        onClick={() => openQuickAction("Deposit", item)}
-                        onKeyDown={e => {
+                        onClick={() => openQuickAction("Buy", item)}
+                        onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            openQuickAction("Deposit", item);
+                            openQuickAction("Buy", item);
                           }
                         }}
                       >
@@ -490,7 +773,9 @@ export default function CryptoRwaPage({
                           <span className="symbol-badge">{item.icon}</span>
                           <div>
                             <strong>{item.name}</strong>
-                            <small>{item.symbol} · {(item.networks || []).length} nets</small>
+                            <small>
+                              {item.symbol} · {(item.networks || []).length} nets
+                            </small>
                           </div>
                         </div>
                         <div className="right-info">
@@ -507,31 +792,57 @@ export default function CryptoRwaPage({
 
               <div className="widget-card">
                 <div className="card-section-title">
-                  <span>Activity</span>
-                  <span className="more-link">Ledger</span>
+                  <span>Crypto Activity</span>
+                  <span className="more-link">Crypto & RWA</span>
                 </div>
                 <div className="mini-tx-list no-scrollbar">
                   {recentTransactions.length > 0 ? (
                     recentTransactions.map((tx, idx) => {
                       const txType = (tx.type || "").toLowerCase();
-                      const isCredit = ["deposit", "credit", "bank_deposit"].includes(txType);
+                      const isCredit = [
+                        "deposit",
+                        "credit",
+                        "crypto_deposit",
+                        "crypto_sell",
+                      ].includes(txType);
                       const Icon = isCredit ? ArrowDownLeft : ArrowUpRight;
                       return (
-                        <div className="mini-tx-row" key={tx.id || tx.reference || idx}>
-                          <div className="tx-ico-wrap"><Icon size={13} /></div>
-                          <div className="tx-info">
-                            <strong>{tx.title || tx.type || "Order"}</strong>
-                            <small>{tx.date || (tx.created_at ? new Date(tx.created_at).toLocaleDateString() : "")}</small>
+                        <div
+                          className="mini-tx-row"
+                          key={tx.id || tx.reference || idx}
+                        >
+                          <div className="tx-ico-wrap">
+                            <Icon size={13} />
                           </div>
-                          <span className={`tx-amt ${isCredit ? "credit" : "neutral"}`}>
-                            {isCredit ? "+" : "-"}{formatCurrencyValue(Number(tx.amount || 0) / CURRENCIES.NGN.rate)}
+                          <div className="tx-info">
+                            <strong>
+                              {tx.title || tx.type || "Crypto Order"}
+                            </strong>
+                            <small>
+                              {tx.date ||
+                                (tx.created_at
+                                  ? new Date(tx.created_at).toLocaleDateString()
+                                  : "")}
+                            </small>
+                          </div>
+                          <span
+                            className={`tx-amt ${
+                              isCredit ? "credit" : "neutral"
+                            }`}
+                          >
+                            {isCredit ? "+" : "-"}
+                            {formatCurrencyValue(
+                              Number(tx.amount || 0) / CURRENCIES.NGN.rate
+                            )}
                           </span>
                         </div>
                       );
                     })
                   ) : (
                     <div className="empty-state-box">
-                      {isSignedIn ? "No recent activity." : "Sign in to view your account activity."}
+                      {isSignedIn
+                        ? "No crypto or RWA transactions yet."
+                        : "Sign in to view your crypto & RWA activity."}
                     </div>
                   )}
                 </div>
@@ -548,7 +859,9 @@ export default function CryptoRwaPage({
                 <div className="circular-progress-ring">
                   <div className="ring-inner">
                     <small>Available</small>
-                    <h3 className="liquidity-val-display">{formatCurrencyValue(baseLiquidityUSD)}</h3>
+                    <h3 className="liquidity-val-display">
+                      {formatCurrencyValue(baseLiquidityUSD)}
+                    </h3>
                   </div>
                 </div>
               </div>
@@ -567,7 +880,12 @@ export default function CryptoRwaPage({
                   <div className="bar-col" style={{ height: "20%" }} />
                 </div>
                 <div className="chart-months-row">
-                  <span>Jan</span><span>Feb</span><span>Mar</span><span>Apr</span><span>May</span><span>Jun</span>
+                  <span>Jan</span>
+                  <span>Feb</span>
+                  <span>Mar</span>
+                  <span>Apr</span>
+                  <span>May</span>
+                  <span>Jun</span>
                 </div>
               </div>
             </div>
@@ -576,20 +894,42 @@ export default function CryptoRwaPage({
       </div>
 
       {isSignedIn && selectedAsset && (
-        <div className="modal-overlay animate-fade-in" onClick={closeModal}>
-          <div className="modal luxury-modal animate-scale-up" onClick={e => e.stopPropagation()}>
+        <div
+          className="modal-overlay center-focus-overlay animate-fade-in"
+          onClick={closeModal}
+        >
+          <div
+            ref={focusPaneRef}
+            className="modal luxury-modal centered-focus-pane animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-header">
-              <div>
-                <span className="modal-kicker">{currentCurrency} GATEWAY</span>
-                <h2>{tradeType === "Deposit" ? `Deposit ${selectedAsset.name}` : `${tradeType} ${selectedAsset.name}`}</h2>
-                <p>{selectedAsset.symbol} · {(selectedAsset.networks || []).length} networks</p>
+              <div className="modal-title-group">
+                <div className="modal-kicker-row">
+                  <span className="modal-kicker">{currentCurrency} DESK</span>
+                  <span className="modal-asset-chip">{selectedAsset.symbol}</span>
+                </div>
+                <h2>
+                  {tradeType === "Deposit"
+                    ? `Deposit ${selectedAsset.name}`
+                    : `${tradeType} ${selectedAsset.name}`}
+                </h2>
+                <p>
+                  {(selectedAsset.networks || []).length} supported networks ·
+                  Focused order desk
+                </p>
               </div>
-              <button type="button" className="modal-close" onClick={closeModal} aria-label="Close modal">
+              <button
+                type="button"
+                className="modal-close"
+                onClick={closeModal}
+                aria-label="Close modal"
+              >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="modal-scrollable-body">
+            <div className="modal-scrollable-body no-scrollbar">
               {successModal ? (
                 <div className="success-state-container animate-pop">
                   <div className="success-icon-glow-ring">
@@ -598,10 +938,22 @@ export default function CryptoRwaPage({
                     </div>
                   </div>
                   <div className="success-text-block">
-                    <h3>Order Executed</h3>
-                    <p>Balances synced.</p>
+                    <h3>
+                      {lastReceiptSummary?.mode === "Sell"
+                        ? "Sale Submitted"
+                        : "Order Executed"}
+                    </h3>
+                    <p>
+                      {lastReceiptSummary
+                        ? `${lastReceiptSummary.amountText} → ${lastReceiptSummary.payoutText}`
+                        : "Your crypto vault balances are up to date."}
+                    </p>
                   </div>
-                  <button type="button" className="modal-submit premium-btn success-action-btn" onClick={closeModal}>
+                  <button
+                    type="button"
+                    className="modal-submit premium-btn success-action-btn"
+                    onClick={closeModal}
+                  >
                     Done
                   </button>
                 </div>
@@ -610,83 +962,149 @@ export default function CryptoRwaPage({
                   <div className="deposit-vault-card">
                     <div className="vault-glow-accent" />
                     <div className="deposit-header-tag">
-                      <span className="asset-badge-mini">{selectedAsset.symbol}</span>
-                      <span className="network-tag-badge"><b>{selectedNetwork.toUpperCase()}</b></span>
+                      <span className="asset-badge-mini">
+                        {selectedAsset.symbol}
+                      </span>
+                      <span className="network-tag-badge">
+                        Network: <b>{selectedNetwork.toUpperCase()}</b>
+                      </span>
                     </div>
 
                     <div className="address-display-area">
-                      <small>Deposit Address</small>
+                      <small>Dedicated Deposit Address</small>
                       <code>{activeDepositAddress}</code>
                     </div>
 
                     <button
                       type="button"
-                      className={`copy-address-btn ${copied ? "copied-state" : ""}`}
+                      className={`copy-address-btn ${
+                        copied ? "copied-state" : ""
+                      }`}
                       onClick={async () => {
                         try {
-                          await navigator.clipboard.writeText(activeDepositAddress);
+                          await navigator.clipboard.writeText(
+                            activeDepositAddress
+                          );
                         } catch {}
                         setCopied(true);
                         setTimeout(() => setCopied(false), 2000);
                       }}
                     >
-                      <Copy size={13} style={{ marginRight: "5px", display: "inline", verticalAlign: "middle" }} />
-                      {copied ? "Copied" : "Copy Address"}
+                      <Copy
+                        size={13}
+                        style={{
+                          marginRight: "5px",
+                          display: "inline",
+                          verticalAlign: "middle",
+                        }}
+                      />
+                      {copied ? "Copied to clipboard" : "Copy Deposit Address"}
                     </button>
                   </div>
 
                   <div className="vault-info-banner">
                     <ShieldCheck size={14} className="banner-ico" />
-                    <span>Send only <b>{selectedAsset.symbol}</b> on <b>{selectedNetwork.toUpperCase()}</b>.</span>
+                    <span>
+                      Send only <b>{selectedAsset.symbol}</b> over{" "}
+                      <b>{selectedNetwork.toUpperCase()}</b> to avoid permanent
+                      loss.
+                    </span>
                   </div>
 
-                  <button type="button" className="modal-submit premium-btn" onClick={closeModal} style={{ marginTop: "14px" }}>
+                  <button
+                    type="button"
+                    className="modal-submit premium-btn"
+                    onClick={closeModal}
+                    style={{ marginTop: "14px" }}
+                  >
                     Done
                   </button>
                 </div>
               ) : (
-                <>
-                  <div className="trip-tabs" style={{ marginBottom: "16px" }}>
+                <div className="trade-pane-stack">
+                  <div className="trip-tabs" role="tablist" aria-label="Order side">
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={tradeType === "Buy"}
                       className={tradeType === "Buy" ? "active" : ""}
-                      onClick={() => { setActionError(""); setTradeType("Buy"); }}
+                      onClick={() => {
+                        setActionError("");
+                        setTradeType("Buy");
+                      }}
                     >
                       Buy
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={tradeType === "Sell"}
                       className={tradeType === "Sell" ? "active" : ""}
-                      onClick={() => { setActionError(""); setTradeType("Sell"); }}
+                      onClick={() => {
+                        setActionError("");
+                        setTradeType("Sell");
+                      }}
                     >
                       Sell
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={tradeType === "Deposit"}
                       className={tradeType === "Deposit" ? "active" : ""}
                       onClick={() => {
                         setActionError("");
                         setTradeType("Deposit");
-                        if (selectedAsset.networks.length > 0) setSelectedNetwork(selectedAsset.networks[0].value);
+                        if (selectedAsset.networks.length > 0) {
+                          setSelectedNetwork(selectedAsset.networks[0].value);
+                        }
                       }}
                     >
                       Deposit
                     </button>
                   </div>
 
+                  {cryptoAssets.length > 1 && (
+                    <div className="pane-asset-switcher">
+                      <span className="field-sub-label">Asset</span>
+                      <div className="pane-asset-pills no-scrollbar">
+                        {cryptoAssets.slice(0, 6).map((asset) => {
+                          const active = asset.id === selectedAsset.id;
+                          return (
+                            <button
+                              key={asset.id}
+                              type="button"
+                              className={`pane-asset-pill ${
+                                active ? "active" : ""
+                              }`}
+                              onClick={() => handleSelectAssetInPane(asset)}
+                            >
+                              <span className="pill-dot">{asset.icon}</span>
+                              <span>{asset.symbol}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {tradeType === "Deposit" ? (
-                    <div className="form-group" style={{ marginBottom: "16px" }}>
-                      <label className="dropdown-label"><Network size={13} /> Network</label>
-                      <div className="network-grid-selector">
+                    <div className="form-group">
+                      <label className="dropdown-label">
+                        <Network size={13} /> Select Network
+                      </label>
+                      <div className="network-grid-selector no-scrollbar">
                         {(selectedAsset.networks || []).length > 0 ? (
-                          selectedAsset.networks.map(net => (
+                          selectedAsset.networks.map((net) => (
                             <div
                               key={net.value}
                               role="button"
                               tabIndex={0}
-                              className={`network-pill-card ${selectedNetwork === net.value ? "active" : ""}`}
+                              className={`network-pill-card ${
+                                selectedNetwork === net.value ? "active" : ""
+                              }`}
                               onClick={() => setSelectedNetwork(net.value)}
-                              onKeyDown={e => {
+                              onKeyDown={(e) => {
                                 if (e.key === "Enter" || e.key === " ") {
                                   e.preventDefault();
                                   setSelectedNetwork(net.value);
@@ -695,48 +1113,148 @@ export default function CryptoRwaPage({
                             >
                               <span className="net-radio-dot" />
                               <span className="net-name">{net.label}</span>
+                              <span className="net-tag-hint">Direct</span>
                             </div>
                           ))
                         ) : (
-                          <div className="empty-state-box">No networks available.</div>
+                          <div className="empty-state-box">
+                            No networks available.
+                          </div>
                         )}
                       </div>
                     </div>
                   ) : (
-                    <div className="form-group" style={{ marginBottom: "16px" }}>
-                      <label className="field-sub-label">Amount ({currentCurrency})</label>
-                      <div className="bills-input-wrap">
-                        <span>{CURRENCIES[currentCurrency].symbol}</span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          placeholder="0.00"
-                          value={amount}
-                          onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
-                        />
+                    <>
+                      <div className="form-group">
+                        <div className="field-label-row">
+                          <label
+                            className="field-sub-label"
+                            htmlFor="trade-amount-input"
+                          >
+                            {tradeType === "Buy"
+                              ? `You Pay (${currentCurrency})`
+                              : `You Sell (${selectedAsset.symbol})`}
+                          </label>
+                          <span className="field-hint-badge">
+                            {tradeType === "Buy"
+                              ? `Wallet: ${formatCurrencyValue(baseLiquidityUSD)}`
+                              : `Asset: ${selectedAsset.symbol}`}
+                          </span>
+                        </div>
+
+                        <div className="bills-input-wrap">
+                          <span>
+                            {tradeType === "Buy"
+                              ? activeCurrencyConfig.symbol
+                              : selectedAsset.symbol}
+                          </span>
+                          <input
+                            id="trade-amount-input"
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="0.00"
+                            value={amount}
+                            onChange={(e) =>
+                              setAmount(e.target.value.replace(/[^\d.]/g, ""))
+                            }
+                          />
+                        </div>
+
+                        {tradeType === "Buy" && currentCurrency === "NGN" && (
+                          <div className="quick-preset-row">
+                            {QUICK_FIAT_AMOUNTS.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className="quick-preset-btn"
+                                onClick={() => setAmount(String(preset))}
+                              >
+                                ₦{(preset / 1000).toFixed(0)}k
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
+
+                      <div className="order-quote-card">
+                        <div className="quote-row">
+                          <span>
+                            {tradeType === "Buy"
+                              ? "Estimated Receive"
+                              : "Estimated Payout"}
+                          </span>
+                          <strong className="quote-highlight">
+                            {tradeQuote.numericAmt > 0
+                              ? tradeType === "Buy"
+                                ? `≈ ${tradeQuote.estimatedAssetQty.toLocaleString(
+                                    undefined,
+                                    {
+                                      minimumFractionDigits: 4,
+                                      maximumFractionDigits: 6,
+                                    }
+                                  )} ${selectedAsset.symbol}`
+                                : `${
+                                    activeCurrencyConfig.symbol
+                                  }${tradeQuote.fiatEquivalent.toLocaleString(
+                                    undefined,
+                                    {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    }
+                                  )}`
+                              : tradeType === "Buy"
+                              ? `0.0000 ${selectedAsset.symbol}`
+                              : `${activeCurrencyConfig.symbol}0.00`}
+                          </strong>
+                        </div>
+                        <div className="quote-divider" />
+                        <div className="quote-row subtle">
+                          <span>Indicative Desk Rate</span>
+                          <span>
+                            1 {selectedAsset.symbol} ≈{" "}
+                            {activeCurrencyConfig.symbol}
+                            {tradeQuote.unitPriceInCurrency.toLocaleString(
+                              undefined,
+                              {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              }
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    </>
                   )}
 
                   {actionError && (
-                    <div className="modal-error-banner animate-pop" style={{ marginBottom: "14px" }}>
+                    <div className="modal-error-banner animate-pop">
                       <AlertCircle size={14} /> <span>{actionError}</span>
                     </div>
                   )}
 
-                  <p className="secure-note" style={{ marginBottom: "16px" }}>
-                    <ShieldCheck size={13} /> <span>Protected execution.</span>
+                  <p className="secure-note">
+                    <Sparkles size={13} className="note-gold-ico" />
+                    <span>Protected execution · Transparent desk pricing</span>
                   </p>
 
                   <button
                     type="button"
                     className="modal-submit premium-btn"
                     onClick={handleActionTrigger}
-                    disabled={isProcessing || (tradeType !== "Deposit" && (!amount || Number(amount) <= 0))}
+                    disabled={
+                      isProcessing ||
+                      (tradeType !== "Deposit" &&
+                        (!amount || Number(amount) <= 0)) ||
+                      (tradeType === "Deposit" && !selectedNetwork)
+                    }
                   >
-                    {isProcessing ? "Processing..." : tradeType === "Deposit" ? "Generate Address" : `Confirm ${tradeType}`}
+                    {isProcessing
+                      ? "Processing..."
+                      : tradeType === "Deposit"
+                      ? "Generate Deposit Address"
+                      : `${tradeType} ${selectedAsset.symbol}`}
                   </button>
-                </>
+                </div>
               )}
             </div>
           </div>
@@ -749,7 +1267,7 @@ export default function CryptoRwaPage({
           to { opacity: 1; transform: translateY(0); }
         }
         @keyframes scaleUp {
-          from { opacity: 0; transform: scale(0.95); }
+          from { opacity: 0; transform: scale(0.96); }
           to { opacity: 1; transform: scale(1); }
         }
         @keyframes popIn {
@@ -761,7 +1279,7 @@ export default function CryptoRwaPage({
         }
 
         .animate-fade-in { animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-        .animate-scale-up { animation: scaleUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        .animate-scale-up { animation: scaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .animate-pop { animation: popIn 0.18s ease-out forwards; }
         .spinning-loader { animation: spin 1s linear infinite; display: inline-block; }
 
@@ -890,53 +1408,81 @@ export default function CryptoRwaPage({
         .bar-col.active { background: linear-gradient(to top, #8c4a1e, #f3dfc1); box-shadow: 0 0 12px rgba(140,74,30,0.5); }
         .chart-months-row { display: flex; justify-content: space-between; font-size: 9px; color: #8c7a6b; padding: 0 4px; }
 
-        .modal-overlay { position: fixed; inset: 0; background: rgba(5,4,3,0.85); backdrop-filter: blur(10px); display: grid; place-items: center; z-index: 1000; padding: 16px; box-sizing: border-box; }
-        .luxury-modal { background: #16120e; border: 1px solid #3d2416; border-radius: 22px; width: 100%; max-width: 420px; max-height: 85vh; padding: 24px; box-shadow: 0 30px 70px rgba(0,0,0,0.85); position: relative; display: flex; flex-direction: column; box-sizing: border-box; }
-        .modal-scrollable-body { overflow-y: auto; max-height: calc(85vh - 90px); }
+        .modal-overlay.center-focus-overlay { position: fixed; inset: 0; background: rgba(5,4,3,0.88); backdrop-filter: blur(12px); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; box-sizing: border-box; overflow-y: auto; }
+        .luxury-modal.centered-focus-pane { margin: auto; background: linear-gradient(165deg, #1b1510 0%, #120e0b 100%); border: 1px solid rgba(243, 223, 193, 0.2); border-radius: 24px; width: 100%; max-width: 440px; max-height: calc(100dvh - 40px); padding: 24px; box-shadow: 0 34px 84px rgba(0,0,0,0.92), inset 0 1px 0 rgba(255,255,255,0.08); position: relative; display: flex; flex-direction: column; box-sizing: border-box; }
+        .modal-scrollable-body { overflow-y: auto; max-height: calc(100dvh - 140px); padding-right: 2px; }
 
-        .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 16px; flex-shrink: 0; }
-        .modal-kicker { font-size: 9px; font-weight: 800; color: #f3dfc1; letter-spacing: 1.2px; display: block; margin-bottom: 3px; }
-        .modal-header h2 { margin: 0; font-size: 17px; font-weight: 800; color: #fff; }
-        .modal-header p { margin: 3px 0 0; font-size: 11px; color: #8c7a6b; }
-        .modal-close { background: #241d17; border: 1px solid #3d2416; color: #fff; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; cursor: pointer; transition: 0.2s; flex-shrink: 0; }
-        .modal-close:hover { background: #2f251e; }
+        .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+        .modal-title-group { min-width: 0; }
+        .modal-kicker-row { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; }
+        .modal-kicker { font-size: 9px; font-weight: 800; color: #f3dfc1; letter-spacing: 1.2px; text-transform: uppercase; }
+        .modal-asset-chip { font-size: 9.5px; font-weight: 800; color: #fff; background: rgba(140, 74, 30, 0.35); border: 1px solid rgba(243, 223, 193, 0.2); padding: 1.5px 7px; border-radius: 999px; }
+        .modal-header h2 { margin: 0; font-size: 18px; font-weight: 850; color: #fff; letter-spacing: -0.3px; }
+        .modal-header p { margin: 3px 0 0; font-size: 11px; color: #9c8a7b; }
+        .modal-close { background: #241d17; border: 1px solid #3d2416; color: #f3dfc1; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; cursor: pointer; transition: 0.2s; flex-shrink: 0; }
+        .modal-close:hover { background: #33271e; color: #fff; }
 
-        .trip-tabs { display: flex; gap: 4px; background: #1c1713; padding: 4px; border-radius: 11px; border: 1px solid #28201a; }
-        .trip-tabs button { flex: 1; padding: 8px; border-radius: 9px; background: transparent; border: 0; color: #8c7a6b; font-size: 11px; font-weight: 700; cursor: pointer; transition: 0.2s; }
-        .trip-tabs button.active { background: #8c4a1e; color: #fff; box-shadow: 0 4px 12px rgba(140,74,30,0.4); }
+        .trade-pane-stack { display: flex; flex-direction: column; gap: 14px; }
 
-        .dropdown-label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 750; color: #fff; margin-bottom: 8px; }
-        .field-sub-label { font-size: 10.5px; color: #8c7a6b; display: block; margin-bottom: 6px; font-weight: 700; }
-        .network-grid-selector { display: flex; flex-direction: column; gap: 6px; max-height: 160px; overflow-y: auto; }
+        .trip-tabs { display: flex; gap: 4px; background: #17120e; padding: 4px; border-radius: 12px; border: 1px solid #2b2119; }
+        .trip-tabs button { flex: 1; padding: 8px 10px; border-radius: 9px; background: transparent; border: 0; color: #8c7a6b; font-size: 11px; font-weight: 750; cursor: pointer; transition: all 0.2s ease; }
+        .trip-tabs button.active { background: linear-gradient(135deg, #9c5222 0%, #713b17 100%); color: #fff; box-shadow: 0 4px 14px rgba(113,59,23,0.45); }
 
-        .network-pill-card { display: flex; align-items: center; gap: 10px; padding: 11px 14px; background: #1c1713; border: 1px solid #28201a; border-radius: 12px; cursor: pointer; transition: 0.2s; box-sizing: border-box; }
-        .network-pill-card:hover { border-color: #55331c; }
-        .network-pill-card.active { border-color: #8c4a1e; background: #241d17; }
-        .net-radio-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #8c7a6b; display: inline-block; }
-        .network-pill-card.active .net-radio-dot { border-color: #f3dfc1; background: #8c4a1e; }
-        .net-name { font-size: 11.5px; font-weight: 750; color: #fff; }
+        .pane-asset-switcher { display: flex; flex-direction: column; gap: 6px; }
+        .pane-asset-pills { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+        .pane-asset-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: #1c1611; border: 1px solid #2d231b; color: #c7b6a6; font-size: 10.5px; font-weight: 750; cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: all 0.16s ease; }
+        .pane-asset-pill:hover { border-color: #6f3f1e; color: #fff; }
+        .pane-asset-pill.active { background: rgba(140, 74, 30, 0.28); border-color: #c8864b; color: #fff; }
+        .pill-dot { width: 16px; height: 16px; border-radius: 50%; background: rgba(243, 223, 193, 0.14); color: #f3dfc1; display: grid; place-items: center; font-size: 9px; font-weight: 850; }
 
-        .bills-input-wrap { display: flex; align-items: center; background: #1c1713; border: 1px solid #28201a; border-radius: 12px; padding: 0 14px; transition: 0.2s; box-sizing: border-box; }
-        .bills-input-wrap:focus-within { border-color: #8c4a1e; box-shadow: 0 0 0 3px rgba(140,74,30,0.2); }
-        .bills-input-wrap span { color: #f3dfc1; font-weight: 800; font-size: 15px; }
-        .bills-input-wrap input { width: 100%; background: transparent; border: 0; padding: 12px 10px; color: #fff; font-size: 15px; font-weight: 700; outline: none; box-sizing: border-box; }
+        .field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+        .field-hint-badge { font-size: 10px; font-weight: 700; color: #c9b5a4; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.07); padding: 2px 8px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+
+        .dropdown-label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 750; color: #f3dfc1; margin-bottom: 8px; }
+        .field-sub-label { font-size: 10.5px; color: #9c8a7b; font-weight: 750; }
+        .network-grid-selector { display: flex; flex-direction: column; gap: 7px; max-height: 170px; overflow-y: auto; }
+
+        .network-pill-card { display: flex; align-items: center; gap: 10px; padding: 11px 14px; background: #1b1510; border: 1px solid #2c221a; border-radius: 12px; cursor: pointer; transition: 0.2s; box-sizing: border-box; }
+        .network-pill-card:hover { border-color: #6b4123; background: #211a14; }
+        .network-pill-card.active { border-color: #c68247; background: rgba(140, 74, 30, 0.2); }
+        .net-radio-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #8c7a6b; display: inline-block; flex-shrink: 0; }
+        .network-pill-card.active .net-radio-dot { border-color: #f3dfc1; background: #c68247; }
+        .net-name { font-size: 11.5px; font-weight: 800; color: #fff; flex: 1; }
+        .net-tag-hint { font-size: 9.5px; font-weight: 700; color: #f3dfc1; opacity: 0.85; }
+
+        .bills-input-wrap { display: flex; align-items: center; background: #120e0b; border: 1px solid #33271e; border-radius: 13px; padding: 0 14px; transition: 0.2s; box-sizing: border-box; }
+        .bills-input-wrap:focus-within { border-color: #c68247; box-shadow: 0 0 0 3px rgba(140,74,30,0.24); }
+        .bills-input-wrap span { color: #f3dfc1; font-weight: 850; font-size: 14px; }
+        .bills-input-wrap input { width: 100%; background: transparent; border: 0; padding: 12px 10px; color: #fff; font-size: 16px; font-weight: 800; outline: none; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+
+        .quick-preset-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+        .quick-preset-btn { padding: 6px 4px; border-radius: 8px; background: #1c1611; border: 1px solid #2d231b; color: #d5c4b4; font-size: 10.5px; font-weight: 750; cursor: pointer; transition: all 0.15s ease; font-variant-numeric: tabular-nums; }
+        .quick-preset-btn:hover { border-color: #9c5222; background: rgba(140,74,30,0.22); color: #fff; }
+
+        .order-quote-card { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(243, 223, 193, 0.12); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+        .quote-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 11px; color: #cbb9a9; }
+        .quote-row strong { color: #fff; font-weight: 800; font-variant-numeric: tabular-nums; }
+        .quote-row strong.quote-highlight { color: #f3dfc1; font-size: 12.5px; }
+        .quote-row.subtle { font-size: 10px; color: #8c7a6b; }
+        .quote-divider { height: 1px; background: rgba(255, 255, 255, 0.07); }
 
         .modal-error-banner { display: flex; align-items: center; gap: 7px; background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35); color: #fca5a5; padding: 9px 12px; border-radius: 10px; font-size: 11px; font-weight: 700; box-sizing: border-box; }
-        .secure-note { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: #8c7a6b; margin: 0; }
+        .secure-note { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: #9c8a7b; margin: 0; }
+        .note-gold-ico { color: #f3dfc1; flex-shrink: 0; }
 
-        .premium-btn { width: 100%; padding: 12px; background: linear-gradient(135deg, #8c4a1e 0%, #713b17 100%); color: #fff; font-weight: 800; border-radius: 12px; border: 1px solid rgba(243,223,193,0.15); cursor: pointer; font-size: 12.5px; box-shadow: 0 6px 20px rgba(113,59,23,0.45); transition: all 0.2s ease; box-sizing: border-box; }
-        .premium-btn:hover:not(:disabled) { background: linear-gradient(135deg, #a25522, #8c4a1e); }
-        .premium-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .premium-btn { width: 100%; padding: 13px; background: linear-gradient(135deg, #9c5222 0%, #713b17 100%); color: #fff; font-weight: 800; border-radius: 13px; border: 1px solid rgba(243,223,193,0.22); cursor: pointer; font-size: 12.5px; box-shadow: 0 8px 22px rgba(113,59,23,0.45); transition: all 0.2s ease; box-sizing: border-box; }
+        .premium-btn:hover:not(:disabled) { background: linear-gradient(135deg, #b05e28, #85461c); transform: translateY(-1px); }
+        .premium-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
 
         .success-state-container { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 8px 0 4px; }
         .success-icon-glow-ring { width: 64px; height: 64px; border-radius: 50%; background: rgba(74,222,128,0.08); border: 1px solid rgba(74,222,128,0.25); display: grid; place-items: center; margin-bottom: 14px; }
         .success-icon-inner { width: 46px; height: 46px; border-radius: 50%; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #fff; display: grid; place-items: center; }
         .success-text-block h3 { margin: 0 0 6px; font-size: 18px; font-weight: 850; color: #fff; }
-        .success-text-block p { margin: 0 0 18px; font-size: 12px; color: #a39081; }
+        .success-text-block p { margin: 0 0 18px; font-size: 12px; color: #b6a393; font-variant-numeric: tabular-nums; }
         .success-action-btn { margin-top: 2px; }
 
         .deposit-vault-card { position: relative; background: linear-gradient(135deg, #1c1713 0%, #120e0b 100%); border: 1px solid #3d2416; border-radius: 16px; padding: 16px; text-align: center; margin-bottom: 12px; overflow: hidden; box-sizing: border-box; }
-        .vault-glow-accent { position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #8c4a1e, transparent); }
+        .vault-glow-accent { position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #c68247, transparent); }
         .deposit-header-tag { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 10.5px; }
         .asset-badge-mini { background: rgba(140,74,30,0.25); color: #f3dfc1; padding: 2px 8px; border-radius: 6px; font-weight: 800; border: 1px solid rgba(140,74,30,0.4); }
         .network-tag-badge { color: #bca897; }
@@ -1001,7 +1547,8 @@ export default function CryptoRwaPage({
           .bar-col { width: 8px; }
           .chart-header-row, .chart-months-row { font-size: 8px; }
 
-          .luxury-modal { padding: 18px 16px; border-radius: 18px; }
+          .luxury-modal.centered-focus-pane { padding: 18px 16px; border-radius: 20px; }
+          .quick-preset-row { grid-template-columns: repeat(2, 1fr); }
         }
       `}</style>
     </div>

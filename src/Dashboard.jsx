@@ -2,8 +2,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Plane, Smartphone, ReceiptText, Bitcoin, ArrowDownLeft,
-  Wallet, CreditCard, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
-  Bell, ChevronDown, Plus, X, LayoutDashboard, Settings, MoreVertical, Clock,
+  Wallet, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
+  Bell, ChevronDown, Plus, Copy, X, LayoutDashboard, Settings, MoreVertical, Clock,
   Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut, Lock, ShoppingBag, Coins
 } from "lucide-react";
 import Sidebar from "./SideBar";
@@ -63,7 +63,6 @@ const NAV_ITEMS = [
   { key: "Help & Support", label: "Help & Support", icon: HelpCircle },
 ];
 
-// Single-icon items for the compact mobile rail (Gift Cards expands into Buy & Sell subsection)
 const MOBILE_RAIL_ITEMS = [
   { key: "Dashboard", label: "Dashboard", icon: LayoutDashboard },
   { key: "Wallet & Cards", label: "Wallet & Cards", icon: Wallet },
@@ -905,73 +904,242 @@ function GuestAuthPromptModal({ actionLabel, onSignIn, close }) {
   );
 }
 
-function AddMoneyModal({ close }) {
-  const [amount, setAmount] = useState("100000");
-  const [method, setMethod] = useState("Bank card");
-  const [notice, setNotice] = useState(false);
+function AddMoneyModal({
+  userId,
+  currentUser,
+  walletBalance,
+  onWalletSynced,
+  close,
+}) {
+  const cached = readInitialWalletCache();
+  const cachedBal = cached?.balanceData || {};
+
+  const [accountNumber, setAccountNumber] = useState(() => cachedBal.accountNumber || "");
+  const [accountName, setAccountName] = useState(
+    () => cachedBal.accountName || currentUser?.name || currentUser?.fullName || "Account Holder"
+  );
+  const [copiedAcc, setCopiedAcc] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+
+  const prevBalanceRef = useRef(Number(walletBalance || cachedBal.walletBalance || 0));
+  const provisioningRef = useRef(false);
+
+  const handleSleekClose = useCallback(() => {
+    setIsClosing(true);
+    setTimeout(() => {
+      close();
+    }, 300);
+  }, [close]);
+
+  const handleCopyAccount = async () => {
+    if (!accountNumber) return;
+    try {
+      await navigator.clipboard.writeText(accountNumber);
+    } catch {}
+    setCopiedAcc(true);
+    setTimeout(() => setCopiedAcc(false), 2000);
+  };
+
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+
+    const provisionQuietly = async (baseBalData = {}) => {
+      if (provisioningRef.current) return;
+      provisioningRef.current = true;
+      try {
+        const res = await fetch(`${API_BASE_URL}/wallet/virtual-account`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: Number(userId) }),
+        });
+        const data = await readJsonIfOk(res);
+        if (active && data?.success && data.accountNumber) {
+          setAccountNumber(data.accountNumber);
+          if (data.accountName) setAccountName(data.accountName);
+
+          const nextBal = {
+            ...baseBalData,
+            accountNumber: data.accountNumber,
+            accountName: data.accountName || baseBalData.accountName || accountName,
+          };
+          const prevCache = readInitialWalletCache() || {};
+          try {
+            localStorage.setItem(
+              WALLET_CACHE_KEY,
+              JSON.stringify({
+                ...prevCache,
+                balanceData: nextBal,
+                updatedAt: Date.now(),
+              })
+            );
+          } catch {}
+          window.dispatchEvent(
+            new CustomEvent(WALLET_UPDATED_EVENT, {
+              detail: {
+                balanceData: nextBal,
+                transactions: Array.isArray(prevCache.transactions) ? prevCache.transactions : undefined,
+                walletBalance: Number(nextBal.walletBalance || prevBalanceRef.current || 0),
+              },
+            })
+          );
+        }
+      } catch (err) {
+        console.error("Quiet virtual account error:", err);
+      } finally {
+        provisioningRef.current = false;
+      }
+    };
+
+    const syncAndCheckBalance = async () => {
+      try {
+        try {
+          await fetch(`${API_BASE_URL}/wallet/sync-dva`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: Number(userId) }),
+          });
+        } catch {}
+
+        const balRes = await fetch(`${API_BASE_URL}/wallet/balance/${encodeURIComponent(userId)}`);
+        const balData = await readJsonIfOk(balRes);
+        if (!active || !balData?.success) return;
+
+        if (balData.accountNumber) {
+          setAccountNumber(balData.accountNumber);
+        }
+        if (balData.accountName) {
+          setAccountName(balData.accountName);
+        }
+
+        const nextBalNum = Number(balData.walletBalance ?? balData.balance ?? 0);
+        const prevBalNum = Number(prevBalanceRef.current || 0);
+
+        if (Number.isFinite(nextBalNum)) {
+          prevBalanceRef.current = nextBalNum;
+          if (typeof onWalletSynced === "function") {
+            onWalletSynced(nextBalNum);
+          }
+
+          const prevCache = readInitialWalletCache() || {};
+          const mergedBalData = {
+            ...(prevCache.balanceData || {}),
+            ...balData,
+            walletBalance: nextBalNum,
+            netWorthUSD: nextBalNum / 1500,
+            liquidity: `₦${nextBalNum.toLocaleString()}`,
+          };
+
+          try {
+            localStorage.setItem(
+              WALLET_CACHE_KEY,
+              JSON.stringify({
+                ...prevCache,
+                balanceData: mergedBalData,
+                updatedAt: Date.now(),
+              })
+            );
+          } catch {}
+
+          window.dispatchEvent(
+            new CustomEvent(WALLET_UPDATED_EVENT, {
+              detail: {
+                balanceData: mergedBalData,
+                transactions: Array.isArray(prevCache.transactions) ? prevCache.transactions : undefined,
+                walletBalance: nextBalNum,
+              },
+            })
+          );
+
+          if (nextBalNum > prevBalNum && prevBalNum >= 0) {
+            handleSleekClose();
+            return;
+          }
+        }
+
+        if (!balData.accountNumber) {
+          await provisionQuietly(balData);
+        }
+      } catch (err) {
+        console.error("Fund wallet sync error:", err);
+      }
+    };
+
+    syncAndCheckBalance();
+    const interval = setInterval(syncAndCheckBalance, 6000);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [userId, accountName, onWalletSynced, handleSleekClose]);
+
   return (
     <div
-      className="modal-overlay"
+      className={`modal-overlay ${isClosing ? "closing" : ""}`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target === e.currentTarget) handleSleekClose();
       }}
       role="presentation"
     >
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="add-money-title">
-        <div className="modal-header">
+      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="fund-wallet-title">
+        <div className="modal-header" style={{ marginBottom: "18px" }}>
           <div>
             <span className="modal-kicker">WALLET FUNDING</span>
-            <h2 id="add-money-title">Add money</h2>
-            <p>Choose an amount and preferred funding method.</p>
+            <h2 id="fund-wallet-title" style={{ fontSize: "19px", fontWeight: "900", color: "#111827", margin: 0 }}>
+              Fund Your Wallet
+            </h2>
+            <p style={{ fontSize: "12px", color: "#6b7280", margin: "2px 0 0" }}>
+              Instant automated deposit via your dedicated account
+            </p>
           </div>
-          <button type="button" className="modal-close" aria-label="Close modal" onClick={close}>
+          <button type="button" className="modal-close" aria-label="Close modal" onClick={handleSleekClose}>
             <X size={19} />
           </button>
         </div>
-        <label className="modal-label" htmlFor="fund-amount">
-          Amount to add
-        </label>
-        <div className="modal-input">
-          <span>₦</span>
-          <input
-            id="fund-amount"
-            inputMode="decimal"
-            value={amount}
-            onChange={(e) => {
-              setAmount(e.target.value.replace(/[^\d.]/g, ""));
-              setNotice(false);
-            }}
-          />
-        </div>
-        <div className="fund-options">
-          {["Bank card", "Bank transfer"].map((item, index) => (
-            <button
-              type="button"
-              key={item}
-              className={`fund-option ${method === item ? "selected" : ""}`}
-              onClick={() => setMethod(item)}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px", textAlign: "center", padding: "6px 0" }}>
+          <p style={{ fontSize: "12px", color: "#4b5563", margin: 0 }}>
+            Transfer any amount from your mobile banking app to your permanent account below. Once funds land, this
+            panel will close automatically and animate your balance:
+          </p>
+
+          <div style={{ padding: "18px", background: "#fdfbf7", borderRadius: "14px", border: "1px solid #eae5de" }}>
+            <span
+              style={{
+                fontSize: "10px",
+                color: "#b45309",
+                fontWeight: "800",
+                letterSpacing: "1px",
+                display: "block",
+                marginBottom: "6px",
+              }}
             >
-              {index === 0 ? <CreditCard size={19} /> : <Wallet size={19} />}
-              <span>
-                {item}
-                <small>{index === 0 ? "Use a debit or credit card" : "Transfer from your bank app"}</small>
-              </span>
-              {method === item && <Check size={17} />}
-            </button>
-          ))}
+              DEDICATED ACCOUNT NUMBER
+            </span>
+            <strong style={{ fontSize: "22px", fontFamily: "monospace", color: "#111827" }}>
+              {accountNumber || "Provisioning..."}
+            </strong>
+            <span style={{ fontSize: "12px", color: "#6b7280", display: "block", marginTop: "6px" }}>
+              Kuda Bank · {accountName || "Account Holder"}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            className="modal-submit"
+            style={{
+              height: "44px",
+              justifyContent: "center",
+              borderRadius: "12px",
+              background: "#202633",
+            }}
+            onClick={handleCopyAccount}
+            disabled={!accountNumber}
+          >
+            <Copy size={15} /> {copiedAcc ? "Copied Account Number!" : "Copy Account Number"}
+          </button>
         </div>
-        {notice && <p className="modal-notice">Demo only: connect a payment provider to fund the wallet securely.</p>}
-        <button
-          type="button"
-          className="modal-submit"
-          onClick={() => setNotice(true)}
-          disabled={!amount || Number(amount) <= 0}
-        >
-          Continue with {method.toLowerCase()} <span style={{ marginLeft: "5px" }}>→</span>
-        </button>
-        <p className="secure-note">
-          <Check size={13} /> Secure demo flow · No payment will be processed
-        </p>
       </section>
     </div>
   );
@@ -2182,11 +2350,6 @@ export default function Dashboard() {
           @keyframes paneFadeIn { from { transform: translateY(8px) scale(0.99); } to { transform: translateY(0) scale(1); } }
           .pane-fade-in { animation: paneFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
-          @keyframes spinSwap { 0% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(180deg) scale(1.1); } 100% { transform: rotate(360deg) scale(1); } }
-          .swap-invert-btn { width: 32px; height: 32px; border-radius: 50%; background: #f3ece3; color: var(--brown); display: grid; place-items: center; border: 1px solid #e5dcd0; cursor: pointer; transition: background 0.2s, transform 0.2s; z-index: 2; }
-          .swap-invert-btn:hover { background: #ebdccf; transform: scale(1.05); }
-          .swap-invert-btn.spinning svg { animation: spinSwap 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
-
           @keyframes arrowPulseGlow {
             0%, 100% {
               filter: drop-shadow(0 0 5px rgba(217, 155, 56, 0.55)) drop-shadow(0 0 11px rgba(243, 199, 124, 0.28));
@@ -2442,7 +2605,6 @@ export default function Dashboard() {
 
             .card { padding: 10px !important; border-radius: 11px !important; }
             .transactions-card { padding: 10px 12px !important; border-radius: 12px !important; }
-            .executive-calc-card { padding: 10px !important; }
             .section-heading { margin-bottom: 7px !important; gap: 4px !important; flex-wrap: wrap; }
             .section-heading h3 { font-size: 11.5px !important; gap: 5px !important; }
             .section-heading p { font-size: 9px !important; margin-top: 1px !important; }
@@ -2459,41 +2621,6 @@ export default function Dashboard() {
             .transaction-more { width: 16px !important; height: 16px !important; }
             .mobile-full-history-btn { min-height: 30px !important; font-size: 9px !important; margin-top: 7px !important; padding: 0 8px !important; }
             .empty-state { padding: 14px 6px !important; font-size: 10px !important; }
-
-            .market-heading-wrap { align-items: center !important; }
-            .crypto-vault-banner { padding: 6px 8px !important; border-radius: 8px !important; margin-bottom: 7px !important; gap: 5px !important; }
-            .crypto-banner-badge { width: 20px !important; height: 20px !important; border-radius: 6px !important; }
-            .crypto-banner-left small { font-size: 7px !important; }
-            .crypto-banner-left strong { font-size: 10.5px !important; }
-            .crypto-banner-pill { padding: 2.5px 5px !important; font-size: 8px !important; }
-            .rates-sleek-list { gap: 5px !important; }
-            .rate-sleek-row { padding: 5.5px 7px !important; border-radius: 8px !important; gap: 4px !important; }
-            .rate-currency { gap: 5px !important; }
-            .rate-currency strong { font-size: 9.5px !important; }
-            .rate-asset-stack small { font-size: 8px !important; }
-            .rate-price-col span, .rate-sleek-row > span { font-size: 9.5px !important; }
-            .rate-price-col small { font-size: 8px !important; }
-            .live-tag { padding: 1px 5px !important; font-size: 7.5px !important; }
-
-            .calculator-heading-wrap { flex-direction: column !important; align-items: flex-start !important; justify-content: flex-start !important; gap: 5px !important; }
-            .calc-mode-switch { width: 100%; justify-content: space-between; padding: 3px !important; gap: 2px !important; }
-            .calc-mode-switch button { flex: 1; padding: 4px 4px !important; font-size: 8.5px !important; border-radius: 6px !important; }
-            .currency-content { grid-template-columns: 1fr !important; gap: 6px !important; }
-            .converter-box { padding: 8px !important; border-radius: 9px !important; }
-            .converter-box label { font-size: 8px !important; margin-bottom: 3.5px !important; }
-            .picker-trigger { height: 34px !important; padding: 0 7px !important; font-size: 9.5px !important; border-radius: 8px !important; }
-            .currency-input { height: 35px !important; padding: 0 7px !important; gap: 5px !important; border-radius: 8px !important; }
-            .currency-input input, .currency-input output { font-size: 12px !important; }
-            .currency-code { padding: 4px 6px !important; font-size: 8.5px !important; border-radius: 6px !important; }
-            .calc-payout-surface { padding: 8px !important; border-radius: 8px !important; margin-bottom: 8px !important; }
-            .calc-payout-meta > span:first-child, .calc-payout-row small { font-size: 8px !important; }
-            .calc-payout-amount { font-size: clamp(14px, 4vw, 17px) !important; word-break: break-word; }
-            .convert-button { min-height: 34px !important; font-size: 9.5px !important; padding: 0 8px !important; border-radius: 8px !important; gap: 5px !important; }
-
-            .esim-pass-item { padding: 8px !important; border-radius: 9px !important; gap: 5px !important; }
-            .esim-country-info { font-size: 10.5px !important; gap: 5px !important; }
-            .esim-status-pill { padding: 2px 6px !important; font-size: 8px !important; }
-            .esim-progress-info { font-size: 9px !important; }
 
             .app-footer { margin-top: 12px !important; padding-top: 8px !important; flex-direction: column; align-items: center; text-align: center; gap: 2px !important; font-size: 8.5px !important; }
           }
@@ -2589,14 +2716,7 @@ export default function Dashboard() {
             .dashboard-balance-row, .dashboard-sub-grid { gap: 8px; }
           }
 
-          .left-column, .right-column { display: flex; flex-direction: column; gap: 28px; min-width: 0; width: 100%; max-width: 100%; }
-          @media (max-width: 900px) { .left-column, .right-column { gap: 8px; } }
-
           .card { min-width: 0; max-width: 100%; padding: 28px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); width: 100%; }
-
-          .executive-calc-card { background: linear-gradient(135deg, #ffffff 0%, #fcfbf9 100%); border: 1px solid #e2ded5; box-shadow: 0 12px 35px rgba(45, 33, 20, 0.05); padding: 32px; position: relative; z-index: 20; }
-          .executive-market-card { background: linear-gradient(135deg, #ffffff 0%, #faf8f5 100%); border: 1px solid #e2ded5; }
-          .market-list-container { max-height: 280px; overflow-y: auto; }
 
           .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 24px; }
           .section-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #242933; font-size: 16px; font-weight: 750; letter-spacing: -.25px; }
@@ -2730,31 +2850,6 @@ export default function Dashboard() {
             border-radius: 6px; background: #ffffff; border: 1px solid #e6dfd3;
             font-size: 9px; font-weight: 700; color: #333842;
           }
-
-          .crypto-vault-banner {
-            display: flex; align-items: center; justify-content: space-between; gap: 10px;
-            padding: 11px 14px; border-radius: 12px; margin-bottom: 12px;
-            background: #faf9f6;
-            border: 1px solid var(--border); color: var(--text);
-          }
-          .crypto-banner-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-          .crypto-banner-badge {
-            width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
-            background: #fff1dc; color: #c57c23; flex-shrink: 0;
-          }
-          .crypto-banner-left small { display: block; font-size: 8.5px; font-weight: 800; letter-spacing: 0.9px; color: var(--brown); }
-          .crypto-banner-left strong { display: block; font-size: 14px; font-weight: 850; color: var(--text); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-          .crypto-banner-pill {
-            padding: 4px 8px; border-radius: 7px; background: #f3efe8;
-            color: var(--brown); font-size: 9.5px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
-          }
-
-          .calc-payout-surface { background: #f6efe6; padding: 16px; border-radius: 12px; margin-bottom: 16px; }
-          .calc-payout-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
-          .calc-payout-meta > span:first-child { color: #8c522b; font-weight: 750; text-transform: uppercase; font-size: 10px; }
-          .calc-payout-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-          .calc-payout-row small { color: #8c522b; font-weight: 750; text-transform: uppercase; font-size: 9.5px; display: block; margin-bottom: 2px; }
-          .calc-payout-amount { font-size: 24px; font-weight: 850; color: #3d1f10; }
 
           .balance-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 18px; border: 1px solid var(--border); border-radius: 9px; color: var(--brown); background: #faf9f6; font-size: 12px; font-weight: 600; transition: background .18s; cursor: pointer; }
           .balance-button:hover { background: #f3efe8; }
@@ -2894,64 +2989,6 @@ export default function Dashboard() {
           .transaction-more:hover { background: #efeae2; color: var(--brown); }
           .empty-state { padding: 24px 10px; color: var(--muted); font-size: 11.5px; text-align: center; }
 
-          .widget-card { display: flex; flex-direction: column; gap: 12px; }
-          .esim-widget-list { display: flex; flex-direction: column; gap: 10px; }
-          .esim-pass-item { padding: 12px; background: #faf9f6; border: 1px solid #f0ede6; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; transition: border-color 0.15s ease, background 0.15s ease; }
-          .esim-pass-item:hover { border-color: #d7c1a8; background: #fdfbf8; }
-          .esim-pass-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-          .esim-country-info { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #2e343d; font-weight: 750; min-width: 0; }
-          .esim-country-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-          .esim-flag { font-size: 16px; flex-shrink: 0; }
-          .esim-status-pill { padding: 3px 8px; background: #e9f8f0; color: #139768; font-size: 9.5px; font-weight: 750; border-radius: 6px; flex-shrink: 0; }
-          .esim-status-pill.expired { background: #fef2f2; color: #dc2626; }
-          .esim-progress-info { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--muted); flex-wrap: wrap; }
-          .esim-progress-info strong { color: var(--text); font-weight: 700; }
-          .esim-progress-bar-bg { width: 100%; height: 6px; background: #e9e5de; border-radius: 3px; overflow: hidden; }
-          .esim-progress-bar-fill { height: 100%; background: var(--brown); border-radius: 3px; transition: width 0.3s ease; }
-
-          .calc-mode-switch { display: flex; gap: 4px; padding: 4px; background: #f0ece6; border-radius: 10px; }
-          .calc-mode-switch button { padding: 7px 14px; border-radius: 8px; color: #858b95; background: transparent; font-size: 11px; font-weight: 750; cursor: pointer; transition: all 0.15s; white-space: nowrap; }
-          .calc-mode-switch button.active { background: white; color: var(--brown); box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
-
-          .currency-card .section-heading { align-items: center; }
-          .currency-card .section-heading h3 svg { color: #a76d3c; flex-shrink: 0; }
-          .live-status { display: inline-flex; align-items: center; gap: 6px; color: #818780; font-size: 10px; }
-          .live-status i { width: 6px; height: 6px; border-radius: 50%; background: #139768; }
-          .currency-content { display: block; width: 100%; }
-          .converter-box { position: relative; min-width: 0; max-width: 100%; padding: 22px; border: 1px solid #e8e4dc; border-radius: 14px; background: #ffffff; width: 100%; box-shadow: 0 4px 16px rgba(0,0,0,0.02); overflow: visible; }
-          .converter-box label { display: block; margin-bottom: 8px; color: #777d85; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
-          .currency-input { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; height: 50px; padding: 0 14px; border: 1px solid #e5e1d8; border-radius: 10px; background: #faf9f6; position: relative; }
-          .currency-input input, .currency-input output { width: 100%; min-width: 0; overflow: hidden; border: 0; outline: 0; color: #282d35; background: transparent; font-size: 16px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
-          .currency-code { flex: 0 0 auto; padding: 7px 10px; border-radius: 7px; color: #6c5744; background: #f3ece3; font-size: 10.5px; font-weight: 750; }
-
-          .custom-currency-picker { position: relative; flex-shrink: 0; }
-          .picker-trigger { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 14px; background: #faf9f6; border: 1px solid #e5e1d8; border-radius: 10px; color: #333842; font-size: 12px; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s; max-width: 100%; }
-          .picker-trigger:hover { background: #f3ede4; border-color: #d6c8b6; }
-          .picker-dropdown { position: absolute; right: 0; top: calc(100% + 8px); z-index: 90; width: 100%; min-width: 0; max-width: calc(100vw - 74px); background: #14171f; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 14px; box-shadow: 0 22px 50px rgba(15, 17, 22, 0.45); animation: paneFadeIn 0.15s ease-out; overflow: hidden; }
-          .picker-list { max-height: 230px; overflow-y: auto; padding: 6px; }
-          .picker-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; transition: background .12s; }
-          .picker-item:hover, .picker-item.active { background: rgba(255, 255, 255, 0.1); }
-          .item-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-          .item-info strong { font-size: 12.5px; color: #f6f3ee; font-weight: 750; }
-          .item-info small { font-size: 10.5px; color: #959ba6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .item-check { color: #f3c77c; margin-left: auto; flex-shrink: 0; }
-
-          .convert-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 46px; border-radius: 10px; color: white; background: var(--brown); font-size: 12px; font-weight: 750; transition: .18s; cursor: pointer; box-shadow: 0 4px 12px rgba(113, 59, 23, 0.2); }
-          .convert-button:hover { background: #562c10; }
-
-          .rates-sleek-list { display: flex; flex-direction: column; gap: 8px; }
-          .rate-sleek-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; background: #faf9f6; border: 1px solid #f2ede6; border-radius: 10px; transition: background 0.15s; min-width: 0; }
-          .rate-sleek-row:hover { background: #f4efe6; }
-          .crypto-rate-row { border-left: 3px solid #d99b38; }
-          .rate-currency { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
-          .rate-currency strong { color: #333842; font-size: 11.5px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-          .rate-asset-stack { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-          .rate-asset-stack small { font-size: 9.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-          .rate-price-col { display: flex; align-items: baseline; gap: 3px; flex-shrink: 0; }
-          .rate-price-col span, .rate-sleek-row > span { color: #3d2414; font-size: 11.5px; font-weight: 750; white-space: nowrap; }
-          .rate-price-col small { font-size: 9.5px; color: var(--muted); }
-          .live-tag { color: var(--green); font-size: 9.5px; font-weight: 750; background: #e9f8f0; padding: 2px 8px; border-radius: 6px; flex-shrink: 0; }
-
           .app-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 40px; padding: 20px 0 0; border-top: 1px solid #e9e6df; color: #a0a19d; font-size: 10px; width: 100%; box-sizing: border-box; }
           .app-footer span:last-child { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: center; }
           .app-footer i { width: 4px; height: 4px; border-radius: 50%; background: #c6a77e; }
@@ -2963,19 +3000,7 @@ export default function Dashboard() {
           .modal-header h2 { margin: 7px 0 6px; color: #272b31; font-size: 24px; letter-spacing: -.6px; }
           .modal-header p { margin: 0; color: #888e95; font-size: 11px; line-height: 1.6; }
           .modal-close { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; color: #666b72; background: #f5f3ef; cursor: pointer; }
-          .modal-label { display: block; margin-bottom: 8px; color: #42464d; font-size: 11px; font-weight: 700; }
-          .modal-input { display: flex; align-items: center; gap: 10px; height: 56px; margin-bottom: 20px; padding: 0 16px; border: 1px solid #dedbd4; border-radius: 10px; }
-          .modal-input:focus-within { border-color: #a87951; box-shadow: 0 0 0 3px #a8795118; }
-          .modal-input span { color: #5b412b; font-size: 20px; font-weight: 750; }
-          .modal-input input { width: 100%; min-width: 0; border: 0; outline: 0; color: #272b31; font-size: 22px; font-weight: 750; background: transparent; }
-          .fund-options { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
-          .fund-option { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 16px; border: 1px solid #e8e5df; border-radius: 11px; color: #696f76; background: white; text-align: left; cursor: pointer; }
-          .fund-option.selected { border-color: #9c6b43; color: var(--brown); background: #fcf8f3; box-shadow: 0 0 0 1px #9c6b4310; }
-          .fund-option > span { display: flex; flex: 1; flex-direction: column; gap: 4px; color: #363a42; font-size: 12px; font-weight: 700; }
-          .fund-option small { color: #969a9e; font-size: 10px; font-weight: 400; }
-          .modal-submit { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; border-radius: 10px; color: white; background: var(--brown); font-size: 12px; font-weight: 700; transition: .18s; cursor: pointer; }
-          .modal-notice { margin: 0 0 14px; padding: 12px; border-radius: 9px; color: #735329; background: #fbf2df; font-size: 11px; line-height: 1.5; }
-          .secure-note { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 14px 0 0; color: #92979b; font-size: 9px; }
+          .modal-submit { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 18px; border-radius: 10px; color: white; background: var(--brown); font-size: 12px; font-weight: 700; transition: .18s; cursor: pointer; }
 
           .coming-soon-modal { text-align: center; padding: 40px 30px 30px; }
           .coming-soon-icon-badge { display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 20px; background: #f7eee3; color: var(--brown); border-radius: 20px; box-shadow: 0 8px 20px rgba(113, 59, 23, 0.1); }
@@ -3198,7 +3223,15 @@ export default function Dashboard() {
               close={() => setGuestPromptAction(null)}
             />
           )}
-          {showAddMoney && <AddMoneyModal close={() => setShowAddMoney(false)} />}
+          {showAddMoney && isSignedIn && (
+            <AddMoneyModal
+              userId={loggedInUserId}
+              currentUser={currentUser}
+              walletBalance={walletBalance}
+              onWalletSynced={(nextBal) => setWalletBalance(nextBal)}
+              close={() => setShowAddMoney(false)}
+            />
+          )}
           {comingSoonFeature && <ComingSoonModal featureName={comingSoonFeature} close={() => setComingSoonFeature(null)} />}
         </div>
       </>

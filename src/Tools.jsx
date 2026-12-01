@@ -8,7 +8,8 @@ import {
   Check,
   ArrowDownUp,
   CircleDollarSign,
-  Wrench
+  Wrench,
+  RefreshCw
 } from "lucide-react";
 
 const RAW_API_BASE =
@@ -148,6 +149,10 @@ function CurrencyIcon({ currency, size = 22 }) {
     `https://flagcdn.com/w80/${code}.png`
   ];
 
+  useEffect(() => {
+    setSourceIndex(0);
+  }, [code]);
+
   if (sourceIndex >= sources.length) {
     return (
       <div
@@ -199,6 +204,10 @@ function CoinsIcon({ symbol, size = 24 }) {
   const upperSym = (symbol || "").toUpperCase();
   const [imgError, setImgError] = useState(false);
   const iconUrl = `https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/svg/color/${sym}.svg`;
+
+  useEffect(() => {
+    setImgError(false);
+  }, [sym]);
 
   if (!sym || imgError) {
     let bg = "#eaf3ff",
@@ -266,49 +275,6 @@ function CoinsIcon({ symbol, size = 24 }) {
 
 function GiftCardIcon({ name }) {
   const meta = getCardMeta(name);
-  const [imgError, setImgError] = useState(false);
-  const domainMap = {
-    itunes: "apple.com",
-    amazon: "amazon.com",
-    steam: "steampowered.com",
-    "google-play": "play.google.com",
-    sephora: "sephora.com",
-    roblox: "roblox.com",
-    vanilla: "vanillagift.com",
-    amex: "americanexpress.com",
-    nike: "nike.com",
-    xbox: "xbox.com",
-    playstation: "playstation.com",
-    footlocker: "footlocker.com",
-    lululemon: "lululemon.com",
-    macys: "macys.com",
-    nordstrom: "nordstrom.com",
-    walmart: "walmart.com",
-    ebay: "ebay.com"
-  };
-  const domain = domainMap[meta.slug];
-  const logoUrl = domain ? `https://logo.clearbit.com/${domain}` : null;
-
-  if (!logoUrl || imgError) {
-    return (
-      <div
-        style={{
-          width: "24px",
-          height: "24px",
-          borderRadius: "50%",
-          background: "#fbf2df",
-          color: "#8c522b",
-          display: "grid",
-          placeItems: "center",
-          fontSize: "12px",
-          flexShrink: 0,
-          border: "1px solid #f0e2cd"
-        }}
-      >
-        {meta.emoji || "🎁"}
-      </div>
-    );
-  }
 
   return (
     <div
@@ -316,20 +282,16 @@ function GiftCardIcon({ name }) {
         width: "24px",
         height: "24px",
         borderRadius: "50%",
+        background: "#fbf2df",
+        color: "#8c522b",
         display: "grid",
         placeItems: "center",
+        fontSize: "12px",
         flexShrink: 0,
-        overflow: "hidden",
-        background: "#fff",
-        border: "1px solid #eee"
+        border: "1px solid #f0e2cd"
       }}
     >
-      <img
-        src={logoUrl}
-        alt={name || "Gift Card"}
-        onError={() => setImgError(true)}
-        style={{ width: "16px", height: "16px", objectFit: "contain" }}
-      />
+      {meta.emoji || "🎁"}
     </div>
   );
 }
@@ -458,7 +420,7 @@ export function WealthAndAssetsMarketWidget({
       <div className="section-heading market-heading-wrap compact-section-heading">
         <div>
           <span className="section-kicker compact-kicker">
-            <Bitcoin size={11} /> WEALTH & ASSETS
+            <Bitcoin size={11} /> WEALTH &amp; ASSETS
           </span>
           <h3>Live Market Rates</h3>
           <p>Real-time feeds in {activeCurrency.currency}</p>
@@ -516,7 +478,7 @@ export function WealthAndAssetsMarketWidget({
                   <div className="rate-price-col">
                     <span className="tabular-nums">
                       {activeCurrency.symbol}
-                      {convertRate(c.displayRateForUser || 0).toLocaleString(undefined, {
+                      {convertRate(Number(c.displayRateForUser) || 0).toLocaleString(undefined, {
                         maximumFractionDigits: 2
                       })}
                     </span>
@@ -537,7 +499,7 @@ export function WealthAndAssetsMarketWidget({
           <div key="giftcards" className="market-list-container compact-market-list stretch-market-list no-scrollbar pane-fade-in">
             <div className="rates-sleek-list compact-rates-list">
               {giftCardRates.map((b) => (
-                <div className="rate-sleek-row compact-rate-row" key={b.id || b.slug}>
+                <div className="rate-sleek-row compact-rate-row" key={b.id || b.slug || b.name}>
                   <div className="rate-currency">
                     <GiftCardIcon name={b.name} />
                     <strong>{b.name}</strong>
@@ -606,14 +568,28 @@ export function AdvancedCalculator({
   const toRef = useRef(null);
 
   useEffect(() => {
-    if (!selectedCrypto && Array.isArray(cryptoRates) && cryptoRates.length > 0) {
+    if (!Array.isArray(cryptoRates) || cryptoRates.length === 0) return;
+    if (!selectedCrypto) {
       setSelectedCrypto(cryptoRates[0]);
+      return;
+    }
+    const updatedMatch = cryptoRates.find((item) => item.symbol === selectedCrypto.symbol);
+    if (updatedMatch) {
+      setSelectedCrypto(updatedMatch);
     }
   }, [cryptoRates, selectedCrypto]);
 
   useEffect(() => {
-    if (!selectedBrand && Array.isArray(giftCardRates) && giftCardRates.length > 0) {
+    if (!Array.isArray(giftCardRates) || giftCardRates.length === 0) return;
+    if (!selectedBrand) {
       setSelectedBrand(giftCardRates[0]);
+      return;
+    }
+    const updatedMatch = giftCardRates.find(
+      (item) => (item.slug && item.slug === selectedBrand.slug) || item.name === selectedBrand.name
+    );
+    if (updatedMatch) {
+      setSelectedBrand(updatedMatch);
     }
   }, [giftCardRates, selectedBrand]);
 
@@ -636,15 +612,15 @@ export function AdvancedCalculator({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const cleanCryptoUSD = Number(cryptoAmountUSD.replace(/,/g, "")) || 0;
+  const cleanCryptoUSD = Number(String(cryptoAmountUSD).replace(/,/g, "")) || 0;
   const netUserReceivesNGN =
-    cleanCryptoUSD * (selectedCrypto ? selectedCrypto.displayRateForUser / 100 : 0);
+    cleanCryptoUSD * ((Number(selectedCrypto?.displayRateForUser) || 0) / 100);
   const netUserReceivesGlobal =
     activeCurrency.currency === "NGN"
       ? netUserReceivesNGN
       : (netUserReceivesNGN * TOOL_CURRENCIES[0].rateToUSD) / (activeCurrency.rateToUSD || 1);
 
-  const cleanCardUSD = Number(cardAmountUSD.replace(/,/g, "")) || 0;
+  const cleanCardUSD = Number(String(cardAmountUSD).replace(/,/g, "")) || 0;
   const cardRatePerUSDNGN = Number(selectedBrand?.rate || 0);
   const totalPayoutNGN = cleanCardUSD * cardRatePerUSDNGN;
   const totalPayoutGlobal =
@@ -656,7 +632,7 @@ export function AdvancedCalculator({
       ? cardRatePerUSDNGN
       : (cardRatePerUSDNGN * TOOL_CURRENCIES[0].rateToUSD) / (activeCurrency.rateToUSD || 1);
 
-  const cleanForexAmount = Number(forexAmount.replace(/,/g, "")) || 0;
+  const cleanForexAmount = Number(String(forexAmount).replace(/,/g, "")) || 0;
   const convertedForexAmount =
     (cleanForexAmount * (fromCurrency.rateToUSD || 1)) / (toCurrency.rateToUSD || 1);
 
@@ -850,7 +826,7 @@ export function AdvancedCalculator({
                           <div className="picker-list no-scrollbar">
                             {giftCardRates.map((b) => (
                               <button
-                                key={b.id || b.slug}
+                                key={b.id || b.slug || b.name}
                                 type="button"
                                 className={`picker-item ${
                                   selectedBrand?.slug === b.slug ? "active" : ""
@@ -1082,7 +1058,7 @@ export function AdvancedCalculator({
                 className="convert-button compact-submit-btn"
                 onClick={() => setActivePage && setActivePage("Wallet & Cards")}
               >
-                Go to Wallet & Cards <ArrowRight size={14} />
+                Go to Wallet &amp; Cards <ArrowRight size={14} />
               </button>
             </div>
           </div>
@@ -1142,6 +1118,7 @@ export default function ToolsPage({
   const [loadingMarket, setLoadingMarket] = useState(
     !(Array.isArray(propCryptoRates) && propCryptoRates.length > 0)
   );
+  const [isRefreshingFeeds, setIsRefreshingFeeds] = useState(false);
 
   useEffect(() => {
     if (isGuest) {
@@ -1208,11 +1185,8 @@ export default function ToolsPage({
     }
   }, [isGuest]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    const loadMarket = async () => {
+  const loadMarketFeeds = useCallback(async ({ forceRefresh = false, signal = undefined } = {}) => {
+    if (!forceRefresh) {
       try {
         const cachedRaw = sessionStorage.getItem(MARKET_SESSION_CACHE_KEY);
         if (cachedRaw) {
@@ -1225,84 +1199,98 @@ export default function ToolsPage({
           }
         }
       } catch {}
+    }
 
-      try {
-        const [resCrypto, resCards] = await Promise.all([
-          fetch(`${API_BASE_URL}/dashboard-crypto-rates`, { signal }),
-          fetch(`${API_BASE_URL}/dashboard-gift-card-rates`, { signal })
-        ]);
-        const dataCrypto = await readJsonIfOk(resCrypto);
-        const dataCards = await readJsonIfOk(resCards);
-        if (signal.aborted) return;
+    if (forceRefresh) {
+      setIsRefreshingFeeds(true);
+    } else {
+      setLoadingMarket(true);
+    }
 
-        const resolvedCrypto =
-          dataCrypto?.success && Array.isArray(dataCrypto.rates) ? dataCrypto.rates : [];
-        const resolvedCards =
-          dataCards?.success && Array.isArray(dataCards.cards)
-            ? dataCards.cards
-                .map((b) => {
-                  const meta = getCardMeta(b.name);
-                  return {
-                    ...b,
-                    slug: meta.slug,
-                    icon: meta.emoji,
-                    priority: meta.priority,
-                    rate: Number(b.rate || 0)
-                  };
-                })
-                .sort((a, b) => b.priority - a.priority)
-            : [];
+    try {
+      const [resCrypto, resCards] = await Promise.all([
+        fetch(`${API_BASE_URL}/dashboard-crypto-rates`, { signal }),
+        fetch(`${API_BASE_URL}/dashboard-gift-card-rates`, { signal })
+      ]);
+      const dataCrypto = await readJsonIfOk(resCrypto);
+      const dataCards = await readJsonIfOk(resCards);
+      if (signal?.aborted) return;
 
-        setCryptoRates(resolvedCrypto);
-        setGiftCardRates(resolvedCards);
-
-        if (resolvedCrypto.length > 0 || resolvedCards.length > 0) {
-          try {
-            sessionStorage.setItem(
-              MARKET_SESSION_CACHE_KEY,
-              JSON.stringify({
-                timestamp: Date.now(),
-                cryptoRates: resolvedCrypto,
-                giftCardRates: resolvedCards
+      const resolvedCrypto =
+        dataCrypto?.success && Array.isArray(dataCrypto.rates) ? dataCrypto.rates : [];
+      const resolvedCards =
+        dataCards?.success && Array.isArray(dataCards.cards)
+          ? dataCards.cards
+              .map((b) => {
+                const meta = getCardMeta(b.name);
+                return {
+                  ...b,
+                  slug: meta.slug,
+                  icon: meta.emoji,
+                  priority: meta.priority,
+                  rate: Number(b.rate || 0)
+                };
               })
-            );
-          } catch {}
-        }
-      } catch (err) {
-        if (err?.name !== "AbortError") {
-          console.error("Tools market fetch error:", err);
-        }
-      } finally {
-        if (!signal.aborted) setLoadingMarket(false);
-      }
-    };
+              .sort((a, b) => b.priority - a.priority)
+          : [];
 
-    const syncCryptoVault = async () => {
-      if (isGuest) return;
-      const numericId = Number(resolvedUserId);
-      if (!Number.isInteger(numericId) || numericId <= 0) return;
-      try {
-        const res = await fetch(`${API_BASE_URL}/wallet/balance/${numericId}`, { signal });
-        const data = await readJsonIfOk(res);
-        if (signal.aborted || !data?.success) return;
-        const parsedCrypto = parseFloat(data.cryptoBalance ?? data.crypto_balance ?? 0) || 0;
-        setCryptoBalance(parsedCrypto);
-      } catch (err) {
-        if (err?.name !== "AbortError") {
-          console.error("Tools crypto balance sync error:", err);
-        }
-      }
-    };
+      setCryptoRates(resolvedCrypto);
+      setGiftCardRates(resolvedCards);
 
-    loadMarket();
+      if (resolvedCrypto.length > 0 || resolvedCards.length > 0) {
+        try {
+          sessionStorage.setItem(
+            MARKET_SESSION_CACHE_KEY,
+            JSON.stringify({
+              timestamp: Date.now(),
+              cryptoRates: resolvedCrypto,
+              giftCardRates: resolvedCards
+            })
+          );
+        } catch {}
+      }
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        console.error("Tools market fetch error:", err);
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setLoadingMarket(false);
+        setIsRefreshingFeeds(false);
+      }
+    }
+  }, []);
+
+  const syncCryptoVault = useCallback(async (targetUserId, signal = undefined) => {
+    if (isGuest) return;
+    const numericId = Number(targetUserId);
+    if (!Number.isInteger(numericId) || numericId <= 0) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/wallet/balance/${numericId}`, { signal });
+      const data = await readJsonIfOk(res);
+      if (signal?.aborted || !data?.success) return;
+      const parsedCrypto = parseFloat(data.cryptoBalance ?? data.crypto_balance ?? 0) || 0;
+      setCryptoBalance(parsedCrypto);
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        console.error("Tools crypto balance sync error:", err);
+      }
+    }
+  }, [isGuest]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    loadMarketFeeds({ forceRefresh: false, signal });
 
     if (!isGuest && resolvedUserId) {
-      syncCryptoVault();
+      syncCryptoVault(resolvedUserId, signal);
       fetchActiveEsims(resolvedUserId, signal);
     }
 
     return () => controller.abort();
-  }, [isGuest, resolvedUserId, fetchActiveEsims]);
+  }, [isGuest, resolvedUserId, loadMarketFeeds, syncCryptoVault, fetchActiveEsims]);
 
   useEffect(() => {
     if (isGuest) return;
@@ -1330,6 +1318,19 @@ export default function ToolsPage({
     return () => window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
   }, [isGuest, fetchActiveEsims, resolvedUserId]);
 
+  const handleManualRefresh = () => {
+    if (isGuest && typeof onGuestAction === "function") {
+      // Public market feeds still refresh for everyone; user vault/eSIMs sync when signed in
+    }
+    loadMarketFeeds({ forceRefresh: true });
+    if (!isGuest && resolvedUserId) {
+      syncCryptoVault(resolvedUserId);
+      fetchActiveEsims(resolvedUserId);
+    } else if (isGuest && typeof onRequireAuth === "function") {
+      // Keep public feeds active without blocking
+    }
+  };
+
   const displayedCryptoBalance = isGuest ? 0 : cryptoBalance;
   const displayedEsims = isGuest ? [] : activeEsims;
   const displayedLoadingEsims = isGuest ? false : isLoadingEsims;
@@ -1347,10 +1348,23 @@ export default function ToolsPage({
           </div>
         </div>
 
-        <span className="tools-currency-pill">
-          <CurrencyIcon currency={activeCurrency} size={15} />
-          <span>{activeCurrency.currency}</span>
-        </span>
+        <div className="tools-header-actions">
+          <button
+            type="button"
+            className="tools-refresh-btn"
+            onClick={handleManualRefresh}
+            disabled={isRefreshingFeeds}
+            title="Sync live feeds"
+          >
+            <RefreshCw size={13} className={isRefreshingFeeds ? "spin-icon" : ""} />
+            <span>{isRefreshingFeeds ? "Syncing..." : "Sync Feeds"}</span>
+          </button>
+
+          <span className="tools-currency-pill">
+            <CurrencyIcon currency={activeCurrency} size={15} />
+            <span>{activeCurrency.currency}</span>
+          </span>
+        </div>
       </div>
 
       <div className="tools-desktop-grid">
@@ -1383,6 +1397,14 @@ export default function ToolsPage({
       </div>
 
       <style>{`
+        @keyframes spinSlow {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+        .spin-icon {
+          animation: spinSlow 0.8s linear infinite;
+        }
+
         .tools-page-wrap {
           display: flex;
           flex-direction: column;
@@ -1402,6 +1424,7 @@ export default function ToolsPage({
           background: #fff;
           border: 1px solid var(--border);
           box-shadow: var(--shadow);
+          flex-wrap: wrap;
         }
 
         .tools-header-left {
@@ -1444,6 +1467,33 @@ export default function ToolsPage({
           line-height: 1.2;
         }
 
+        .tools-header-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-shrink: 0;
+        }
+
+        .tools-refresh-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 5px 10px;
+          border-radius: 9px;
+          background: #fff;
+          border: 1px solid var(--border);
+          color: #4b5563;
+          font-size: 10.5px;
+          font-weight: 700;
+          transition: all 0.15s ease;
+        }
+
+        .tools-refresh-btn:hover:not(:disabled) {
+          background: #faf7f2;
+          border-color: #d6c5b0;
+          color: var(--brown);
+        }
+
         .tools-currency-pill {
           display: inline-flex;
           align-items: center;
@@ -1480,6 +1530,7 @@ export default function ToolsPage({
         .compact-calc-card {
           padding: 18px 20px !important;
           border-radius: 14px !important;
+          overflow: visible !important;
         }
 
         .stretch-calc-card {
@@ -1493,12 +1544,14 @@ export default function ToolsPage({
           display: flex;
           flex-direction: column;
           flex: 1;
+          overflow: visible;
         }
 
         .stretch-pane-content {
           display: flex;
           flex-direction: column;
           flex: 1;
+          overflow: visible;
         }
 
         .stretch-converter-box {
@@ -1507,12 +1560,14 @@ export default function ToolsPage({
           justify-content: space-between;
           flex: 1;
           height: 100%;
+          overflow: visible !important;
         }
 
         .calc-top-group {
           display: flex;
           flex-direction: column;
           gap: 12px;
+          overflow: visible;
         }
 
         .stretch-payout-box {
@@ -1542,19 +1597,35 @@ export default function ToolsPage({
         }
 
         .compact-switch {
+          display: inline-flex;
+          background: #f3f0ea;
           padding: 3px !important;
           border-radius: 9px !important;
+          border: 1px solid #e7e2d9;
+          flex-shrink: 0;
         }
 
         .compact-switch button {
+          background: transparent;
+          color: #6b7280;
           padding: 5px 10px !important;
           font-size: 10.5px !important;
+          font-weight: 700;
           border-radius: 7px !important;
+          transition: all 0.15s ease;
+        }
+
+        .compact-switch button.active {
+          background: #fff;
+          color: var(--brown);
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
         }
 
         .compact-converter-box {
           padding: 16px !important;
           border-radius: 12px !important;
+          background: #fcfbfa;
+          border: 1px solid #ece8e0;
         }
 
         .calc-field-row {
@@ -1562,15 +1633,38 @@ export default function ToolsPage({
           grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
           gap: 10px;
           align-items: end;
+          overflow: visible;
         }
 
         .calc-field-group {
           min-width: 0;
+          position: relative;
+          overflow: visible;
         }
 
         .calc-field-group label {
+          display: block;
+          color: #6b7280;
+          font-weight: 700;
           margin-bottom: 5px !important;
           font-size: 9.5px !important;
+          text-transform: uppercase;
+          letter-spacing: 0.5px;
+        }
+
+        .custom-currency-picker {
+          position: relative;
+          z-index: 20;
+        }
+
+        .picker-trigger {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          background: #fff;
+          border: 1px solid #dedbd4;
+          color: #202633;
+          font-weight: 700;
         }
 
         .compact-picker-trigger {
@@ -1594,6 +1688,31 @@ export default function ToolsPage({
           white-space: nowrap;
         }
 
+        .currency-input {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          background: #fff;
+          border: 1px solid #dedbd4;
+          position: relative;
+        }
+
+        .currency-input input {
+          border: 0;
+          background: transparent;
+          outline: 0;
+          width: 100%;
+          font-weight: 750;
+          color: #202633;
+        }
+
+        .currency-code {
+          font-size: 10.5px;
+          font-weight: 800;
+          color: var(--muted);
+          flex-shrink: 0;
+        }
+
         .compact-input {
           height: 42px !important;
           padding: 0 11px !important;
@@ -1601,15 +1720,125 @@ export default function ToolsPage({
           gap: 6px !important;
         }
 
-        .compact-input input,
-        .compact-input output {
+        .compact-input input {
           font-size: 14px !important;
+        }
+
+        .picker-dropdown {
+          position: absolute;
+          top: calc(100% + 6px);
+          left: 0;
+          z-index: 120;
+          background: #fff;
+          border: 1px solid #dfd7cb;
+          border-radius: 12px;
+          padding: 6px;
+          box-shadow: 0 16px 38px rgba(32, 38, 51, 0.14);
+          animation: paneFadeIn 0.14s ease-out;
         }
 
         .compact-dropdown {
           width: 100% !important;
           min-width: 220px !important;
-          max-width: 100% !important;
+        }
+
+        .picker-list {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          max-height: 220px;
+          overflow-y: auto;
+        }
+
+        .picker-item {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+          width: 100%;
+          padding: 8px 10px;
+          border-radius: 8px;
+          background: transparent;
+          text-align: left;
+          color: #202633;
+        }
+
+        .picker-item:hover,
+        .picker-item.active {
+          background: #f7efe4;
+          color: var(--brown);
+        }
+
+        .item-info {
+          display: flex;
+          flex-direction: column;
+          flex: 1;
+          min-width: 0;
+        }
+
+        .item-info strong {
+          font-size: 11.5px;
+          font-weight: 750;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .item-info small {
+          font-size: 9.5px;
+          color: var(--muted);
+        }
+
+        .item-check {
+          color: var(--brown);
+          flex-shrink: 0;
+        }
+
+        .giftcard-payout-box {
+          background: #fff;
+          border: 1px solid #e7e2d9;
+        }
+
+        .calc-payout-meta {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 10.5px;
+          color: var(--muted);
+          font-weight: 700;
+          margin-bottom: 4px;
+        }
+
+        .calc-payout-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+        }
+
+        .calc-payout-row small {
+          display: block;
+          font-size: 10px;
+          color: var(--muted);
+          font-weight: 700;
+          margin-bottom: 2px;
+        }
+
+        .live-status {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 10px;
+          font-weight: 750;
+          color: var(--green);
+        }
+
+        .live-status i {
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: var(--green);
+          display: inline-block;
         }
 
         .compact-payout-box {
@@ -1619,7 +1848,26 @@ export default function ToolsPage({
 
         .compact-payout-amount {
           font-size: 21px !important;
+          font-weight: 850;
+          color: var(--brown);
           line-height: 1.2 !important;
+        }
+
+        .convert-button {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          width: 100%;
+          background: var(--brown);
+          color: #fff;
+          font-weight: 700;
+          transition: background 0.16s ease, transform 0.16s ease;
+        }
+
+        .convert-button:hover {
+          background: #572c10;
+          transform: translateY(-1px);
         }
 
         .compact-submit-btn {
@@ -1633,6 +1881,67 @@ export default function ToolsPage({
           display: flex;
           justify-content: center;
           margin: -2px 0 2px;
+        }
+
+        .swap-invert-btn {
+          width: 30px;
+          height: 30px;
+          border-radius: 50%;
+          background: #fff;
+          border: 1px solid #dfd7cb;
+          color: var(--brown);
+          display: grid;
+          place-items: center;
+          box-shadow: 0 3px 10px rgba(0, 0, 0, 0.05);
+          transition: transform 0.3s ease, background 0.15s ease;
+        }
+
+        .swap-invert-btn:hover {
+          background: #f7efe4;
+        }
+
+        .swap-invert-btn.spinning {
+          transform: rotate(180deg);
+        }
+
+        .crypto-vault-banner {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          background: #fcf9f3;
+          border: 1px solid #ece3d3;
+        }
+
+        .crypto-banner-left {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+        }
+
+        .crypto-banner-left small {
+          display: block;
+          font-size: 8.5px;
+          font-weight: 800;
+          color: var(--muted);
+          letter-spacing: 0.6px;
+        }
+
+        .crypto-banner-badge {
+          background: #fff1dc;
+          color: #c57c23;
+          display: grid;
+          place-items: center;
+        }
+
+        .crypto-banner-pill {
+          padding: 3px 8px;
+          border-radius: 999px;
+          background: #fff;
+          border: 1px solid #e6dfd3;
+          font-size: 9.5px;
+          font-weight: 750;
+          color: var(--brown);
         }
 
         .compact-vault-banner {
@@ -1649,19 +1958,75 @@ export default function ToolsPage({
 
         .compact-vault-banner .crypto-banner-left strong {
           font-size: 12.5px !important;
+          color: #202633;
         }
 
         .compact-market-list {
           max-height: none !important;
           flex: 1;
+          overflow-y: auto;
         }
 
         .stretch-market-list {
           max-height: 250px !important;
         }
 
+        .rates-sleek-list {
+          display: flex;
+          flex-direction: column;
+        }
+
         .compact-rates-list {
           gap: 6px !important;
+        }
+
+        .rate-sleek-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          background: #faf9f6;
+          border: 1px solid #efece6;
+        }
+
+        .rate-currency {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .rate-asset-stack {
+          display: flex;
+          flex-direction: column;
+          min-width: 0;
+        }
+
+        .rate-asset-stack small {
+          font-size: 9px;
+          color: var(--muted);
+        }
+
+        .rate-price-col {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          margin-left: auto;
+        }
+
+        .rate-price-col small {
+          font-size: 8.5px;
+          color: var(--muted);
+        }
+
+        .live-tag {
+          padding: 2px 6px;
+          border-radius: 6px;
+          background: #e9f8f0;
+          color: var(--green);
+          font-size: 9px;
+          font-weight: 750;
+          flex-shrink: 0;
         }
 
         .compact-rate-row {
@@ -1671,11 +2036,14 @@ export default function ToolsPage({
 
         .compact-rate-row .rate-currency strong {
           font-size: 11px !important;
+          color: #202633;
         }
 
         .compact-rate-row .rate-price-col span,
         .compact-rate-row > span {
           font-size: 11px !important;
+          font-weight: 750;
+          color: #202633;
         }
 
         .compact-market-footer-btn {
@@ -1685,9 +2053,73 @@ export default function ToolsPage({
           justify-content: center;
         }
 
+        .esim-widget-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
         .stretch-esim-list {
           flex: 1;
           justify-content: center;
+        }
+
+        .esim-pass-item {
+          background: #faf9f6;
+          border: 1px solid #ece8e0;
+          display: flex;
+          flex-direction: column;
+        }
+
+        .esim-pass-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+        }
+
+        .esim-country-info {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 11.5px;
+        }
+
+        .esim-status-pill {
+          padding: 2px 7px;
+          border-radius: 999px;
+          background: #e9f8f0;
+          color: var(--green);
+          font-size: 9px;
+          font-weight: 750;
+        }
+
+        .esim-status-pill.expired {
+          background: #fff0ed;
+          color: var(--red);
+        }
+
+        .esim-progress-info {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 10px;
+          color: var(--muted);
+        }
+
+        .esim-progress-bar-bg {
+          width: 100%;
+          height: 5px;
+          border-radius: 999px;
+          background: #eae5dc;
+          overflow: hidden;
+        }
+
+        .esim-progress-bar-fill {
+          height: 100%;
+          background: var(--brown);
+          border-radius: 999px;
         }
 
         .compact-esim-item {
