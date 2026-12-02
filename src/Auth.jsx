@@ -350,7 +350,38 @@ const resolveApiBaseUrl = () => {
   return "http://localhost:5000";
 };
 
+const resolveGoogleClientId = () => {
+  try {
+    if (typeof import.meta !== "undefined" && import.meta.env) {
+      const viteClientId =
+        import.meta.env.VITE_GOOGLE_CLIENT_ID ||
+        import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID;
+      if (typeof viteClientId === "string" && viteClientId.trim()) {
+        return viteClientId.trim();
+      }
+    }
+  } catch {
+    // Ignore if import.meta is unavailable
+  }
+
+  try {
+    if (typeof process !== "undefined" && process.env) {
+      const nodeClientId =
+        process.env.REACT_APP_GOOGLE_CLIENT_ID ||
+        process.env.REACT_APP_GOOGLE_OAUTH_CLIENT_ID;
+      if (typeof nodeClientId === "string" && nodeClientId.trim()) {
+        return nodeClientId.trim();
+      }
+    }
+  } catch {
+    // Ignore if process is unavailable in browser
+  }
+
+  return "";
+};
+
 const API_BASE_URL = resolveApiBaseUrl();
+const GOOGLE_CLIENT_ID = resolveGoogleClientId();
 
 const formatLocalClock = (dateObj) => {
   try {
@@ -460,6 +491,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
   const [verifiedResetCode, setVerifiedResetCode] = useState("");
   const [liveTime, setLiveTime] = useState(() => formatLocalClock(new Date()));
   const [motionReady, setMotionReady] = useState(false);
+  const [googleReady, setGoogleReady] = useState(false);
 
   const [selectedCountryIso, setSelectedCountryIso] = useState("NG");
   const [countryMenuOpen, setCountryMenuOpen] = useState(false);
@@ -499,6 +531,44 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
       setMotionReady(true);
     });
     return () => window.cancelAnimationFrame(id);
+  }, []);
+
+  // Load Google Identity Services script for popup token sign-in/sign-up
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID || typeof window === "undefined") return;
+
+    if (window.google?.accounts?.oauth2) {
+      setGoogleReady(true);
+      return;
+    }
+
+    const handleScriptLoad = () => {
+      if (window.google?.accounts?.oauth2) {
+        setGoogleReady(true);
+      }
+    };
+
+    const existingScript = document.querySelector(
+      'script[src="https://accounts.google.com/gsi/client"]'
+    );
+
+    if (existingScript) {
+      existingScript.addEventListener("load", handleScriptLoad);
+      return () => {
+        existingScript.removeEventListener("load", handleScriptLoad);
+      };
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.addEventListener("load", handleScriptLoad);
+    document.head.appendChild(script);
+
+    return () => {
+      script.removeEventListener("load", handleScriptLoad);
+    };
   }, []);
 
   const selectedCountry = useMemo(
@@ -1281,8 +1351,73 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
   };
 
   const handleGoogleAuth = () => {
+    if (isSubmitting) return;
     setErrors({});
-    setSuccessMessage("Continue with Google is ready to wire up.");
+    setSuccessMessage("");
+
+    if (!GOOGLE_CLIENT_ID) {
+      setErrors({
+        email: "Google Sign-In is not configured (missing client ID)."
+      });
+      return;
+    }
+
+    if (!googleReady || !window.google?.accounts?.oauth2) {
+      setErrors({
+        email: "Google Sign-In is still loading. Please try again."
+      });
+      return;
+    }
+
+    const tokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID,
+      scope: "openid email profile",
+      callback: async (tokenResponse) => {
+        if (!tokenResponse || tokenResponse.error || !tokenResponse.access_token) {
+          setErrors({
+            email: "Google sign-in was cancelled or failed."
+          });
+          return;
+        }
+
+        setIsSubmitting(true);
+        setErrors({});
+        try {
+          const res = await fetch(`${API_BASE_URL}/api/auth/google`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ accessToken: tokenResponse.access_token })
+          });
+          const data = await res.json();
+          setIsSubmitting(false);
+
+          if (!res.ok || !data.user) {
+            setErrors({
+              email: data.message || "Google sign-in failed. Please try again."
+            });
+            return;
+          }
+
+          persistAuthenticatedSession(data.user, data.token);
+
+          if (onLoginSuccess) {
+            onLoginSuccess({
+              id: data.user.id,
+              name: data.user.name,
+              email: data.user.email,
+              user: data.user,
+              sessionToken: data.token
+            });
+          }
+        } catch (err) {
+          console.error("Google auth network error:", err);
+          setIsSubmitting(false);
+          setErrors({ email: "Unable to reach authentication server" });
+        }
+      }
+    });
+
+    tokenClient.requestAccessToken({ prompt: "select_account" });
   };
 
   const goToSignUp = () => {
@@ -1339,6 +1474,33 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
       onBackToCardGod();
     }
   };
+
+  const renderGoogleButton = () => (
+    <div className="cn-google-wrap">
+      <button
+        type="button"
+        className="cn-google-btn"
+        disabled={isSubmitting}
+        onClick={handleGoogleAuth}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="18"
+          height="18"
+          aria-hidden="true"
+        >
+          <path
+            fill="#713b17"
+            d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
+          />
+        </svg>
+        <HoverLetters
+          text="Continue with Google"
+          registerNode={registerLetterNode}
+        />
+      </button>
+    </div>
+  );
 
   const renderOtpInputs = (errorKey, showExpiryTimer = false) => {
     const isExpired = showExpiryTimer && codeSecondsLeft <= 0;
@@ -1753,29 +1915,7 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
                 </div>
               </form>
 
-              <div className="cn-google-wrap">
-                <button
-                  type="button"
-                  className="cn-google-btn"
-                  onClick={handleGoogleAuth}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="18"
-                    height="18"
-                    aria-hidden="true"
-                  >
-                    <path
-                      fill="#713b17"
-                      d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
-                    />
-                  </svg>
-                  <HoverLetters
-                    text="Continue with Google"
-                    registerNode={registerLetterNode}
-                  />
-                </button>
-              </div>
+              {renderGoogleButton()}
             </div>
           )}
 
@@ -2011,6 +2151,8 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
                   </button>
                 </div>
               </form>
+
+              {renderGoogleButton()}
             </div>
           )}
         </div>
@@ -2618,6 +2760,12 @@ export default function AuthPage({ onLoginSuccess, onBackToCardGod }) {
           border-color: #b89f78;
           background: #fcfaf5;
           transform: translateY(-1px);
+        }
+
+        .cn-google-btn:disabled {
+          opacity: 0.65;
+          cursor: not-allowed;
+          transform: none;
         }
 
         .cn-pass-rules {
