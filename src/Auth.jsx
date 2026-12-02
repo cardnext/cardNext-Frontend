@@ -355,7 +355,8 @@ const resolveGoogleClientId = () => {
     if (typeof import.meta !== "undefined" && import.meta.env) {
       const viteClientId =
         import.meta.env.VITE_GOOGLE_CLIENT_ID ||
-        import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID;
+        import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
+        import.meta.env.GOOGLE_CLIENT_ID;
       if (typeof viteClientId === "string" && viteClientId.trim()) {
         return viteClientId.trim();
       }
@@ -368,7 +369,8 @@ const resolveGoogleClientId = () => {
     if (typeof process !== "undefined" && process.env) {
       const nodeClientId =
         process.env.REACT_APP_GOOGLE_CLIENT_ID ||
-        process.env.REACT_APP_GOOGLE_OAUTH_CLIENT_ID;
+        process.env.REACT_APP_GOOGLE_OAUTH_CLIENT_ID ||
+        process.env.GOOGLE_CLIENT_ID;
       if (typeof nodeClientId === "string" && nodeClientId.trim()) {
         return nodeClientId.trim();
       }
