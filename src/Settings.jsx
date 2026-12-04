@@ -58,7 +58,7 @@ export default function SettingsPage({
 
   const [twoFactor, setTwoFactor] = useState(true);
   const [biometric, setBiometric] = useState(true);
-  const [emailNotifs, setEmailNotifs] = useState(false);
+  const [emailNotifs, setEmailNotifs] = useState(true);
   const [pushNotifs, setPushNotifs] = useState(true);
   const [marketingNotifs, setMarketingNotifs] = useState(false);
   const [currency, setCurrency] = useState("NGN (₦)");
@@ -144,7 +144,11 @@ export default function SettingsPage({
           setEmail(result.user.email || userEmail);
           setPhone(result.user.phone || "");
           setBio(result.user.bio || "");
-          setEmailNotifs(Boolean(result.user.emailAlertsEnabled));
+          setEmailNotifs(
+            result.user.emailAlertsEnabled === undefined
+              ? true
+              : Boolean(result.user.emailAlertsEnabled)
+          );
           if (result.user.fullName) {
             localStorage.setItem("cardnext_user_name", result.user.fullName);
           }
@@ -175,11 +179,23 @@ export default function SettingsPage({
     return result;
   }, []);
 
-  const persistAlertPreference = async (nextEmailAlerts) => {
+  const handleToggleEmailAlerts = async () => {
+    if (isGuest) {
+      triggerAuthPrompt("Email Alerts");
+      return;
+    }
+
     const targetEmail = email || userEmail;
     if (!targetEmail) return;
 
-    setIsSendingDigest(true);
+    const nextValue = !emailNotifs;
+    setEmailNotifs(nextValue);
+    setErrorMessage("");
+    setSaveSuccess(false);
+    if (nextValue) {
+      setIsSendingDigest(true);
+    }
+
     try {
       const response = await fetch(`${API_BASE}/api/settings/profile`, {
         method: "PUT",
@@ -189,43 +205,39 @@ export default function SettingsPage({
           fullName: fullName || undefined,
           phone,
           bio,
-          emailAlertsEnabled: nextEmailAlerts
+          emailAlertsEnabled: nextValue
         })
       });
       const result = await response.json();
       if (!response.ok || !result?.success) {
-        setErrorMessage(result?.message || "Failed to save alert preference.");
+        setEmailNotifs(!nextValue);
+        setErrorMessage(result?.message || "Failed to update Email Alerts.");
         return;
       }
 
-      if (nextEmailAlerts) {
+      if (nextValue) {
         try {
           const digestRes = await sendNotificationsDigestRequest(targetEmail);
           showSuccessMessage(
-            digestRes.message || `Email alerts enabled & notifications sent to ${targetEmail}.`
+            digestRes.message || `Email Alerts ON — sent notifications to ${targetEmail}.`
           );
         } catch (digestErr) {
-          showSuccessMessage(`Email alerts enabled. (${digestErr?.message || "Digest queued"})`);
+          showSuccessMessage(
+            `Email Alerts ON. (${digestErr?.message || "Notifications will send automatically"})`
+          );
         }
       } else {
-        showSuccessMessage("Email alerts turned off.");
+        showSuccessMessage("Email Alerts turned OFF.");
       }
     } catch (err) {
       console.error("Alert preference update error:", err);
-      setErrorMessage("Network error: Could not save alert preference.");
+      setEmailNotifs(!nextValue);
+      setErrorMessage("Network error: Could not update Email Alerts.");
     } finally {
-      setIsSendingDigest(false);
+      if (nextValue) {
+        setIsSendingDigest(false);
+      }
     }
-  };
-
-  const handleToggleEmailAlerts = async () => {
-    if (isGuest) {
-      triggerAuthPrompt("Email Alerts");
-      return;
-    }
-    const nextValue = !emailNotifs;
-    setEmailNotifs(nextValue);
-    await persistAlertPreference(nextValue);
   };
 
   const handleSendNotificationsEmail = async () => {
@@ -241,7 +253,7 @@ export default function SettingsPage({
     }
 
     if (!emailNotifs) {
-      setErrorMessage("Check Email Alerts on first to send notifications to your email.");
+      setErrorMessage("Email Alerts is OFF. Turn it ON to receive notification emails.");
       return;
     }
 
@@ -750,7 +762,7 @@ export default function SettingsPage({
           <div className="panel-header">
             <div>
               <h3>Notifications</h3>
-              <p>Unchecked by default. Checking Email Alerts emails your notifications right away.</p>
+              <p>Email Alerts is ON by default — notifications are sent to your email automatically.</p>
             </div>
             <button
               type="button"
@@ -759,7 +771,7 @@ export default function SettingsPage({
               disabled={!isGuest && (isSendingDigest || !emailNotifs)}
             >
               {!isGuest && isSendingDigest ? <Loader2 size={14} className="spin" /> : <Mail size={14} />}
-              <span>{!isGuest && isSendingDigest ? "Sending..." : "Email Now"}</span>
+              <span>{!isGuest && isSendingDigest ? "Sending..." : "Email Digest"}</span>
             </button>
           </div>
 
@@ -769,15 +781,15 @@ export default function SettingsPage({
                 <div className="alert-card-title-row">
                   <strong>Email Alerts</strong>
                   <span className={`alert-state-pill ${!isGuest && emailNotifs ? "on" : "off"}`}>
-                    {!isGuest && emailNotifs ? "Active" : "Off"}
+                    {!isGuest && emailNotifs ? "ON" : "OFF"}
                   </span>
                 </div>
                 <p>
                   {isGuest
-                    ? "Sign in to email notifications to your inbox."
+                    ? "Sign in to manage email notifications."
                     : emailNotifs
-                    ? `Enabled for ${email || "your email"} — sends notifications on check or click.`
-                    : `Off by default — check to save & send notifications to ${email || "your email"}.`}
+                    ? `ON — every notification is sent to ${email || "your email"} automatically.`
+                    : `OFF — turn ON to send notifications to ${email || "your email"}.`}
                 </p>
               </div>
               <label className="switch">
