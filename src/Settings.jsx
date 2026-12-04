@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import {
   User, Shield, Bell, Globe, Key, Check, Copy, Eye, EyeOff,
-  Camera, Lock, ShieldCheck, ExternalLink, RefreshCw, AlertCircle, Loader2, ArrowUp
+  Camera, Lock, ShieldCheck, ExternalLink, RefreshCw, AlertCircle, Loader2, ArrowUp, Mail
 } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
@@ -28,8 +28,10 @@ export default function SettingsPage({
 
   const [activeTab, setActiveTab] = useState("Profile");
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [statusBannerText, setStatusBannerText] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isSendingDigest, setIsSendingDigest] = useState(false);
   const [isFetching, setIsFetching] = useState(() => !isGuest);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [metaMaximized, setMetaMaximized] = useState(false);
@@ -56,7 +58,7 @@ export default function SettingsPage({
 
   const [twoFactor, setTwoFactor] = useState(true);
   const [biometric, setBiometric] = useState(true);
-  const [emailNotifs, setEmailNotifs] = useState(true);
+  const [emailNotifs, setEmailNotifs] = useState(false);
   const [pushNotifs, setPushNotifs] = useState(true);
   const [marketingNotifs, setMarketingNotifs] = useState(false);
   const [currency, setCurrency] = useState("NGN (₦)");
@@ -64,6 +66,16 @@ export default function SettingsPage({
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem("cardnext_theme") || "Dark Mode (Beta)";
   });
+
+  const showSuccessMessage = useCallback((msg) => {
+    setErrorMessage("");
+    setStatusBannerText(msg);
+    setSaveSuccess(true);
+    setTimeout(() => {
+      setSaveSuccess(false);
+      setStatusBannerText("");
+    }, 3800);
+  }, []);
 
   const triggerAuthPrompt = useCallback(
     (actionLabel = "Account Settings") => {
@@ -104,11 +116,13 @@ export default function SettingsPage({
       setIsFetching(false);
       setErrorMessage("");
       setSaveSuccess(false);
+      setStatusBannerText("");
       setRequiresVerification(false);
       setFullName("");
       setEmail("");
       setPhone("");
       setBio("");
+      setEmailNotifs(false);
       return;
     }
 
@@ -130,6 +144,7 @@ export default function SettingsPage({
           setEmail(result.user.email || userEmail);
           setPhone(result.user.phone || "");
           setBio(result.user.bio || "");
+          setEmailNotifs(Boolean(result.user.emailAlertsEnabled));
           if (result.user.fullName) {
             localStorage.setItem("cardnext_user_name", result.user.fullName);
           }
@@ -147,6 +162,104 @@ export default function SettingsPage({
     fetchUserProfile();
   }, [isGuest, userEmail]);
 
+  const sendNotificationsDigestRequest = useCallback(async (targetEmail) => {
+    const response = await fetch(`${API_BASE}/api/settings/send-notification-digest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: targetEmail })
+    });
+    const result = await response.json();
+    if (!response.ok || !result?.success) {
+      throw new Error(result?.message || "Could not send notifications email.");
+    }
+    return result;
+  }, []);
+
+  const persistAlertPreference = async (nextEmailAlerts) => {
+    const targetEmail = email || userEmail;
+    if (!targetEmail) return;
+
+    setIsSendingDigest(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/profile`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: targetEmail,
+          fullName: fullName || undefined,
+          phone,
+          bio,
+          emailAlertsEnabled: nextEmailAlerts
+        })
+      });
+      const result = await response.json();
+      if (!response.ok || !result?.success) {
+        setErrorMessage(result?.message || "Failed to save alert preference.");
+        return;
+      }
+
+      if (nextEmailAlerts) {
+        try {
+          const digestRes = await sendNotificationsDigestRequest(targetEmail);
+          showSuccessMessage(
+            digestRes.message || `Email alerts enabled & notifications sent to ${targetEmail}.`
+          );
+        } catch (digestErr) {
+          showSuccessMessage(`Email alerts enabled. (${digestErr?.message || "Digest queued"})`);
+        }
+      } else {
+        showSuccessMessage("Email alerts turned off.");
+      }
+    } catch (err) {
+      console.error("Alert preference update error:", err);
+      setErrorMessage("Network error: Could not save alert preference.");
+    } finally {
+      setIsSendingDigest(false);
+    }
+  };
+
+  const handleToggleEmailAlerts = async () => {
+    if (isGuest) {
+      triggerAuthPrompt("Email Alerts");
+      return;
+    }
+    const nextValue = !emailNotifs;
+    setEmailNotifs(nextValue);
+    await persistAlertPreference(nextValue);
+  };
+
+  const handleSendNotificationsEmail = async () => {
+    if (isGuest) {
+      triggerAuthPrompt("Email Notifications");
+      return;
+    }
+
+    const targetEmail = email || userEmail;
+    if (!targetEmail) {
+      setErrorMessage("No user email found.");
+      return;
+    }
+
+    if (!emailNotifs) {
+      setErrorMessage("Check Email Alerts on first to send notifications to your email.");
+      return;
+    }
+
+    setIsSendingDigest(true);
+    setErrorMessage("");
+    setSaveSuccess(false);
+
+    try {
+      const result = await sendNotificationsDigestRequest(targetEmail);
+      showSuccessMessage(result.message || `Notifications sent to ${targetEmail}.`);
+    } catch (err) {
+      console.error("Send notifications email error:", err);
+      setErrorMessage(err?.message || "Network error: Could not send notifications email.");
+    } finally {
+      setIsSendingDigest(false);
+    }
+  };
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     if (isGuest) {
@@ -162,14 +275,19 @@ export default function SettingsPage({
       const response = await fetch(`${API_BASE}/api/settings/profile`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, fullName, phone, bio })
+        body: JSON.stringify({
+          email,
+          fullName,
+          phone,
+          bio,
+          emailAlertsEnabled: emailNotifs
+        })
       });
 
       const result = await response.json();
       if (response.ok && result?.success) {
         localStorage.setItem("cardnext_user_name", fullName);
-        setSaveSuccess(true);
-        setTimeout(() => setSaveSuccess(false), 3000);
+        showSuccessMessage("Changes saved.");
       } else {
         setErrorMessage(result?.message || "Failed to update profile.");
       }
@@ -207,8 +325,7 @@ export default function SettingsPage({
       const result = await response.json();
       if (response.ok && result?.success) {
         setRequiresVerification(true);
-        setSaveSuccess(true);
-        setTimeout(() => setSaveSuccess(false), 3000);
+        showSuccessMessage("Verification code sent.");
       } else {
         setErrorMessage(result?.message || "Failed to request verification code.");
       }
@@ -239,13 +356,12 @@ export default function SettingsPage({
 
       const result = await response.json();
       if (response.ok && result?.success) {
-        setSaveSuccess(true);
         setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
         setVerificationCode("");
         setRequiresVerification(false);
-        setTimeout(() => setSaveSuccess(false), 3000);
+        showSuccessMessage("Password changed successfully.");
       } else {
         setErrorMessage(result?.message || "Failed to verify code and update password.");
       }
@@ -346,6 +462,7 @@ export default function SettingsPage({
               setActiveTab(id);
               setErrorMessage("");
               setSaveSuccess(false);
+              setStatusBannerText("");
             }}
           >
             <Icon size={14} />
@@ -357,7 +474,7 @@ export default function SettingsPage({
       {!isGuest && saveSuccess && (
         <div className="settings-alert-banner animate-pop">
           <Check size={15} />
-          <span>{requiresVerification ? "Verification code sent." : "Changes saved."}</span>
+          <span>{statusBannerText || (requiresVerification ? "Verification code sent." : "Changes saved.")}</span>
         </div>
       )}
 
@@ -633,27 +750,42 @@ export default function SettingsPage({
           <div className="panel-header">
             <div>
               <h3>Notifications</h3>
-              <p>Choose how you receive alerts.</p>
+              <p>Unchecked by default. Checking Email Alerts emails your notifications right away.</p>
             </div>
+            <button
+              type="button"
+              className="save-btn-primary"
+              onClick={handleSendNotificationsEmail}
+              disabled={!isGuest && (isSendingDigest || !emailNotifs)}
+            >
+              {!isGuest && isSendingDigest ? <Loader2 size={14} className="spin" /> : <Mail size={14} />}
+              <span>{!isGuest && isSendingDigest ? "Sending..." : "Email Now"}</span>
+            </button>
           </div>
 
           <div className="toggle-list">
-            <div className="toggle-card">
+            <div className={`toggle-card ${!isGuest && emailNotifs ? "active-alert-card" : ""}`}>
               <div className="toggle-info">
-                <strong>Email Alerts</strong>
-                <p>Receipts and activity confirmations.</p>
+                <div className="alert-card-title-row">
+                  <strong>Email Alerts</strong>
+                  <span className={`alert-state-pill ${!isGuest && emailNotifs ? "on" : "off"}`}>
+                    {!isGuest && emailNotifs ? "Active" : "Off"}
+                  </span>
+                </div>
+                <p>
+                  {isGuest
+                    ? "Sign in to email notifications to your inbox."
+                    : emailNotifs
+                    ? `Enabled for ${email || "your email"} — sends notifications on check or click.`
+                    : `Off by default — check to save & send notifications to ${email || "your email"}.`}
+                </p>
               </div>
               <label className="switch">
                 <input
                   type="checkbox"
                   checked={isGuest ? false : emailNotifs}
-                  onChange={() => {
-                    if (isGuest) {
-                      triggerAuthPrompt("Email Alerts");
-                      return;
-                    }
-                    setEmailNotifs(v => !v);
-                  }}
+                  onChange={handleToggleEmailAlerts}
+                  disabled={!isGuest && isSendingDigest}
                 />
                 <span className="slider" />
               </label>
@@ -719,8 +851,7 @@ export default function SettingsPage({
                   triggerAuthPrompt("Save Preferences");
                   return;
                 }
-                setSaveSuccess(true);
-                setTimeout(() => setSaveSuccess(false), 3000);
+                showSuccessMessage("Changes saved.");
               }}
             >
               <Check size={14} />
@@ -898,15 +1029,21 @@ export default function SettingsPage({
         .input-icon-right { color: #6b7280; margin-left: 8px; flex: 0 0 auto; }
         .field-hint { font-size: 10px; color: #6b7280; margin: 0; line-height: 1.35; }
 
-        .save-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; border-radius: 8px; color: #fff; background: #8c4a1e; font-size: 11.5px; font-weight: 700; letter-spacing: 0.01em; border: 0; cursor: pointer; transition: background 0.18s; }
-        .save-btn-primary:hover:not(:disabled) { background: #6d3412; }
-        .save-btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+        .save-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; border-radius: 8px; color: #fff; background: #8c4a1e; font-size: 11.5px; font-weight: 700; letter-spacing: 0.01em; border: 0; cursor: pointer; transition: background 0.18s, transform 0.15s ease; }
+        .save-btn-primary:hover:not(:disabled) { background: #6d3412; transform: translateY(-1px); }
+        .save-btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
         .secondary-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; color: #111827; background: #f4f1ec; border: 1px solid #e5e7eb; font-size: 11px; font-weight: 650; cursor: pointer; }
         .secondary-btn:hover { background: #eae6df; }
 
         .toggle-list { display: flex; flex-direction: column; gap: 10px; }
-        .toggle-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-radius: 10px; background: #fdfcfb; border: 1px solid #eae8e3; box-sizing: border-box; }
-        .toggle-info strong { display: block; font-size: 12px; color: #111827; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 2px; }
+        .toggle-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-radius: 10px; background: #fdfcfb; border: 1px solid #eae8e3; box-sizing: border-box; transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease; }
+        .toggle-card.active-alert-card { background: #faf5ef; border-color: rgba(140, 74, 30, 0.36); box-shadow: 0 6px 18px rgba(140, 74, 30, 0.08); }
+        .alert-card-title-row { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+        .alert-state-pill { font-size: 9px; font-weight: 800; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.04em; text-transform: uppercase; }
+        .alert-state-pill.on { background: rgba(140, 74, 30, 0.14); color: #713b17; border: 1px solid rgba(140, 74, 30, 0.3); }
+        .alert-state-pill.off { background: #efede8; color: #6b7280; border: 1px solid #dedbd4; }
+        .toggle-info strong { display: block; font-size: 12px; color: #111827; font-weight: 700; letter-spacing: -0.01em; }
+        .alert-card-title-row strong { display: inline; }
         .toggle-info p { margin: 0; font-size: 10.5px; color: #6b7280; line-height: 1.35; }
 
         .switch { position: relative; display: inline-block; width: 40px; height: 22px; flex: 0 0 auto; }
@@ -978,6 +1115,7 @@ export default function SettingsPage({
           .toggle-card { padding: 9px 11px; border-radius: 9px; gap: 8px; }
           .toggle-info strong { font-size: 10px; }
           .toggle-info p { font-size: 8.5px; }
+          .alert-state-pill { font-size: 7.5px; padding: 1.5px 5px; }
           .switch { width: 34px; height: 19px; }
           .slider:before { height: 13px; width: 13px; left: 3px; bottom: 3px; }
           input:checked + .slider:before { transform: translateX(15px); }

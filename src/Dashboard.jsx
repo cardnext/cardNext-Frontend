@@ -504,6 +504,21 @@ async function readJsonIfOk(response) {
   }
 }
 
+function formatNotificationTime(rawDate) {
+  if (!rawDate) return "Just now";
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) return "Just now";
+  const diffSec = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 1000));
+  if (diffSec < 60) return "Just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return parsed.toLocaleDateString();
+}
+
 function MiniIconNavRail({
   mobileOpen,
   activePage,
@@ -600,8 +615,13 @@ function Header({
   onSignOut,
   onRequireAuth,
   mobileNavToastLabel,
+  notifications,
+  unreadCount,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
 }) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [mobileNotifDropdownExpanded, setMobileNotifDropdownExpanded] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const headerRef = useRef(null);
@@ -612,6 +632,7 @@ function Header({
         setNotificationsOpen(false);
         setProfileOpen(false);
         setMobileMenuOpen(false);
+        setMobileNotifDropdownExpanded(false);
       }
     };
     document.addEventListener("mousedown", handleOutside);
@@ -632,6 +653,9 @@ function Header({
         .slice(0, 2) || "U")
     : "GP";
   const safeBalance = isSignedIn && Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : 0;
+  const notifList = Array.isArray(notifications) ? notifications : [];
+  const safeUnread = isSignedIn && Number.isFinite(Number(unreadCount)) ? Number(unreadCount) : 0;
+  const hasUnreadAlert = safeUnread > 0 || notifList.length > 0;
 
   return (
     <header className="top-header" ref={headerRef}>
@@ -685,24 +709,72 @@ function Header({
           <div className="header-popover-wrap desktop-only">
             <button
               type="button"
-              className={`icon-button ${notificationsOpen ? "active" : ""}`}
-              aria-label="Notifications"
+              className={`icon-button ${notificationsOpen ? "active" : ""} ${hasUnreadAlert ? "is-ringing" : ""}`}
+              aria-label={`Notifications${safeUnread > 0 ? ` (${safeUnread} unread)` : ""}`}
               onClick={() => {
                 setNotificationsOpen((v) => !v);
                 setProfileOpen(false);
               }}
             >
-              <Bell size={18} />
-              <span className="notification-dot" />
+              <Bell size={18} className={hasUnreadAlert ? "bell-ring-icon" : ""} />
+              {safeUnread > 0 && <span className="notification-dot" />}
             </button>
             {notificationsOpen && (
-              <div className="header-popover">
-                <strong>Notifications</strong>
-                <p>
-                  {isSignedIn
-                    ? "You’re all caught up with your wallet activity."
-                    : "Sign in to receive live wallet and transaction alerts."}
-                </p>
+              <div className="header-popover notifications-popover">
+                <div className="notif-popover-header">
+                  <div>
+                    <strong>Notifications</strong>
+                    {safeUnread > 0 && <span className="notif-unread-badge">{safeUnread} new</span>}
+                  </div>
+                  {isSignedIn && (safeUnread > 0 || notifList.length > 0) && (
+                    <button
+                      type="button"
+                      className="notif-mark-all-btn"
+                      onClick={() => {
+                        if (typeof onMarkAllNotificationsRead === "function") {
+                          onMarkAllNotificationsRead();
+                        }
+                      }}
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+
+                {!isSignedIn ? (
+                  <p>Sign in to receive live wallet and transaction alerts.</p>
+                ) : notifList.length === 0 ? (
+                  <p>You’re all caught up with your wallet activity.</p>
+                ) : (
+                  <div className="notif-list no-scrollbar">
+                    {notifList.slice(0, 8).map((item, idx) => {
+                      const isRead = Boolean(item.is_read ?? item.isRead);
+                      const notifId = item.id ?? idx;
+                      return (
+                        <button
+                          type="button"
+                          key={notifId}
+                          className={`notif-item-btn ${isRead ? "is-read" : "is-unread"}`}
+                          onClick={() => {
+                            if (typeof onMarkNotificationRead === "function") {
+                              onMarkNotificationRead(item);
+                            }
+                            if (item.action_page && VALID_PAGES.has(item.action_page)) {
+                              setActivePage(item.action_page);
+                              setNotificationsOpen(false);
+                            }
+                          }}
+                        >
+                          <div className="notif-item-top">
+                            <span className="notif-item-title">{item.title || "Update"}</span>
+                            <span className="notif-item-time">{formatNotificationTime(item.created_at || item.createdAt)}</span>
+                          </div>
+                          <span className="notif-item-msg">{item.message || ""}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -767,12 +839,19 @@ function Header({
           <div className="mobile-actions-dropdown-wrap mobile-only">
             <button
               type="button"
-              className={`mobile-actions-trigger ${mobileMenuOpen ? "active" : ""}`}
-              onClick={() => setMobileMenuOpen((v) => !v)}
+              className={`mobile-actions-trigger ${mobileMenuOpen ? "active" : ""} ${hasUnreadAlert ? "is-ringing" : ""}`}
+              onClick={() => {
+                setMobileMenuOpen((v) => {
+                  const next = !v;
+                  if (next) setMobileNotifDropdownExpanded(false);
+                  return next;
+                });
+              }}
               aria-label="Open mobile header menu"
               aria-expanded={mobileMenuOpen}
             >
               <MoreVertical size={17} />
+              {hasUnreadAlert && <span className="mobile-menu-alert-dot" />}
             </button>
             {mobileMenuOpen && (
               <div className="mobile-actions-popover">
@@ -800,16 +879,68 @@ function Header({
                 >
                   <Plus size={15} /> Add Money
                 </button>
-                <button
-                  type="button"
-                  className="mobile-popover-action-item"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setNotificationsOpen((v) => !v);
-                  }}
-                >
-                  <Bell size={15} /> Notifications <span className="mobile-badge-dot" />
-                </button>
+                <div className="mobile-popover-notif-header">
+                  <span className="mobile-popover-notif-title">
+                    <Bell size={14} className={hasUnreadAlert ? "bell-ring-icon" : ""} /> Notifications
+                  </span>
+                  {isSignedIn && (safeUnread > 0 || notifList.length > 0) && (
+                    <button
+                      type="button"
+                      className="mobile-popover-mark-all"
+                      onClick={() => {
+                        if (typeof onMarkAllNotificationsRead === "function") {
+                          onMarkAllNotificationsRead();
+                        }
+                        setMobileNotifDropdownExpanded(false);
+                      }}
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                {isSignedIn && notifList.length > 0 && (
+                  <div className="mobile-notif-dropdown-box">
+                    <button
+                      type="button"
+                      className="mobile-notif-dropdown-toggle"
+                      aria-expanded={mobileNotifDropdownExpanded}
+                      onClick={() => setMobileNotifDropdownExpanded((prev) => !prev)}
+                    >
+                      <span>
+                        {mobileNotifDropdownExpanded
+                          ? "Hide alerts"
+                          : `Show alerts (${notifList.length})`}
+                      </span>
+                      <ChevronDown
+                        size={12}
+                        className={`notif-chevron ${mobileNotifDropdownExpanded ? "is-rotated" : ""}`}
+                      />
+                    </button>
+                    {mobileNotifDropdownExpanded && (
+                      <div className="mobile-notif-preview-list no-scrollbar">
+                        {notifList.slice(0, 4).map((item, idx) => (
+                          <div
+                            key={item.id ?? idx}
+                            className="mobile-notif-mini"
+                            onClick={() => {
+                              if (typeof onMarkNotificationRead === "function") {
+                                onMarkNotificationRead(item);
+                              }
+                              setMobileMenuOpen(false);
+                              setMobileNotifDropdownExpanded(false);
+                              if (item.action_page && VALID_PAGES.has(item.action_page)) {
+                                setActivePage(item.action_page);
+                              }
+                            }}
+                          >
+                            <strong>{item.title || "Update"}</strong>
+                            <span>{item.message || ""}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="mobile-popover-divider" />
                 <div className="mobile-popover-user-row">
                   <span className="avatar-button">{userInitials}</span>
@@ -1730,6 +1861,9 @@ export default function Dashboard() {
 
   const isPopstateRef = useRef(false);
   const mobileLabelTimeoutRef = useRef(null);
+  const toastBannerTimeoutRef = useRef(null);
+  const seenNotifIdsRef = useRef(new Set());
+  const notifInitializedRef = useRef(false);
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
   const activePageRef = useRef(activePage);
@@ -1756,9 +1890,107 @@ export default function Dashboard() {
     return Array.isArray(initialCache?.activeEsims) ? initialCache.activeEsims : [];
   });
   const [cryptoRates, setCryptoRates] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [liveAlertToast, setLiveAlertToast] = useState(null);
 
   const loggedInUserId = isSignedIn && currentUser?.id ? Number(currentUser.id) : null;
   const userEmail = isSignedIn ? (currentUser?.email || "") : "";
+
+  const triggerLiveAlertToast = useCallback((notifItem) => {
+    if (!notifItem) return;
+    setLiveAlertToast({
+      id: notifItem.id ?? Date.now(),
+      title: notifItem.title || "New Notification",
+      message: notifItem.message || "You have a new update on CardNext.",
+      actionPage: notifItem.action_page || null,
+    });
+    if (toastBannerTimeoutRef.current) {
+      clearTimeout(toastBannerTimeoutRef.current);
+    }
+    toastBannerTimeoutRef.current = setTimeout(() => {
+      setLiveAlertToast(null);
+    }, 4500);
+  }, []);
+
+  const fetchNotifications = useCallback(async (targetUserId, signal = undefined) => {
+    const numericId = Number(targetUserId);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      setNotifications([]);
+      setUnreadNotificationsCount(0);
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/notifications/${encodeURIComponent(numericId)}`, { signal });
+      if (!res.ok) return;
+      const data = await readJsonIfOk(res);
+      if (signal?.aborted || !data?.success) return;
+
+      const rawList = Array.isArray(data.notifications) ? data.notifications : [];
+      const unreadList = rawList.filter((n) => !(n.is_read ?? n.isRead));
+
+      const currentIds = new Set(unreadList.map((n, i) => String(n.id ?? `idx-${i}`)));
+      if (!notifInitializedRef.current) {
+        notifInitializedRef.current = true;
+        seenNotifIdsRef.current = currentIds;
+      } else {
+        const brandNew = unreadList.find((n, i) => !seenNotifIdsRef.current.has(String(n.id ?? `idx-${i}`)));
+        seenNotifIdsRef.current = currentIds;
+        if (brandNew) {
+          triggerLiveAlertToast(brandNew);
+        }
+      }
+
+      setNotifications(unreadList);
+      const serverUnread = Number(data.unreadCount ?? data.unread_count);
+      setUnreadNotificationsCount(
+        Number.isFinite(serverUnread) && serverUnread >= 0 ? serverUnread : unreadList.length
+      );
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        console.error("Notifications fetch error:", err);
+      }
+    }
+  }, [triggerLiveAlertToast]);
+
+  const handleMarkNotificationRead = useCallback(async (notifItem) => {
+    if (!notifItem || typeof notifItem !== "object") return;
+    const notifId = notifItem.id;
+    const alreadyRead = Boolean(notifItem.is_read ?? notifItem.isRead);
+
+    setNotifications((prev) => prev.filter((item) => item.id !== notifId));
+    if (!alreadyRead) {
+      setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
+    }
+
+    if (notifId !== undefined && notifId !== null) {
+      try {
+        await fetch(`${API_BASE_URL}/notifications/${encodeURIComponent(notifId)}/read`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+        });
+      } catch {}
+    }
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(async () => {
+    const activeUserId = currentUserRef.current?.id || readStoredUser()?.id;
+    setNotifications([]);
+    setUnreadNotificationsCount(0);
+    setLiveAlertToast(null);
+    seenNotifIdsRef.current.clear();
+
+    if (activeUserId) {
+      try {
+        await fetch(`${API_BASE_URL}/notifications/read-all`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: Number(activeUserId) }),
+        });
+      } catch {}
+    }
+  }, []);
 
   const triggerMobileFunctionLabel = useCallback((labelText) => {
     if (!labelText) return;
@@ -1775,6 +2007,9 @@ export default function Dashboard() {
     return () => {
       if (mobileLabelTimeoutRef.current) {
         clearTimeout(mobileLabelTimeoutRef.current);
+      }
+      if (toastBannerTimeoutRef.current) {
+        clearTimeout(toastBannerTimeoutRef.current);
       }
     };
   }, []);
@@ -1886,11 +2121,12 @@ export default function Dashboard() {
             setCryptoBalance(parsedCrypto);
           }
         } catch {}
+        fetchNotifications(candidateUser.id);
       }
 
       navigateSafe("Dashboard", { replace: true });
     },
-    [navigateSafe]
+    [fetchNotifications, navigateSafe]
   );
 
   useEffect(() => {
@@ -1976,12 +2212,17 @@ export default function Dashboard() {
   const handleSignOut = useCallback(() => {
     clearAllSessionAndCaches();
     currentUserRef.current = null;
+    notifInitializedRef.current = false;
+    seenNotifIdsRef.current.clear();
     setCurrentUser(null);
     setWalletBalance(0);
     setCryptoBalance(0);
     setTransactions([]);
     setActiveEsims([]);
     setCryptoRates([]);
+    setNotifications([]);
+    setUnreadNotificationsCount(0);
+    setLiveAlertToast(null);
     setShowAddMoney(false);
     setGuestPromptAction(null);
     navigateSafe("CardGod", { replace: true });
@@ -2106,6 +2347,7 @@ export default function Dashboard() {
       const activeUserId = currentUserRef.current?.id || readStoredUser()?.id;
       if (activeUserId) {
         fetchActiveEsims(activeUserId);
+        fetchNotifications(activeUserId);
       }
     };
 
@@ -2130,6 +2372,9 @@ export default function Dashboard() {
           setCryptoBalance(0);
           setTransactions([]);
           setActiveEsims([]);
+          setNotifications([]);
+          setUnreadNotificationsCount(0);
+          setLiveAlertToast(null);
         }
       } else if (event.key === ACTIVE_PAGE_STORAGE_KEY && event.newValue && VALID_PAGES.has(event.newValue)) {
         setActivePage(event.newValue);
@@ -2144,7 +2389,7 @@ export default function Dashboard() {
       window.removeEventListener(WALLET_UPDATED_EVENT, handleWalletUpdated);
       window.removeEventListener("storage", handleStorage);
     };
-  }, [applyWalletPayload, fetchActiveEsims]);
+  }, [applyWalletPayload, fetchActiveEsims, fetchNotifications]);
 
   useEffect(() => {
     if (!isSignedIn || activePage === "CardGod" || activePage === "Auth") return;
@@ -2237,8 +2482,19 @@ export default function Dashboard() {
     fetchWalletBalance();
     fetchTransactions();
     fetchActiveEsims(loggedInUserId, signal);
-    return () => controller.abort();
-  }, [isSignedIn, activePage, userEmail, loggedInUserId, fetchActiveEsims]);
+    fetchNotifications(loggedInUserId, signal);
+
+    const notifPoll = setInterval(() => {
+      if (!signal.aborted && loggedInUserId) {
+        fetchNotifications(loggedInUserId, signal);
+      }
+    }, 30000);
+
+    return () => {
+      clearInterval(notifPoll);
+      controller.abort();
+    };
+  }, [isSignedIn, activePage, userEmail, loggedInUserId, fetchActiveEsims, fetchNotifications]);
 
   useEffect(() => {
     if (!isSignedIn || activePage === "CardGod" || activePage === "Auth") return;
@@ -2357,6 +2613,91 @@ export default function Dashboard() {
             50% {
               filter: drop-shadow(0 0 8px rgba(243, 199, 124, 0.88)) drop-shadow(0 0 16px rgba(217, 155, 56, 0.45));
             }
+          }
+
+          @keyframes bellRingSwing {
+            0%, 100% { transform: rotate(0deg); }
+            8% { transform: rotate(15deg); }
+            16% { transform: rotate(-13deg); }
+            24% { transform: rotate(10deg); }
+            32% { transform: rotate(-7deg); }
+            40% { transform: rotate(3deg); }
+            48% { transform: rotate(0deg); }
+          }
+          .bell-ring-icon {
+            transform-origin: top center;
+            animation: bellRingSwing 2.2s ease-in-out infinite;
+            color: var(--brown);
+          }
+          .icon-button.is-ringing,
+          .mobile-actions-trigger.is-ringing {
+            border-color: #d7b284;
+          }
+          .mobile-menu-alert-dot {
+            position: absolute;
+            top: 5px;
+            right: 5px;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #df5c57;
+            box-shadow: 0 0 0 2px #fff;
+          }
+
+          .live-alert-toast {
+            position: fixed;
+            right: 24px;
+            bottom: 24px;
+            z-index: 360;
+            width: min(320px, calc(100vw - 32px));
+            padding: 12px 14px;
+            border-radius: 14px;
+            background: #231309;
+            border: 1px solid rgba(243, 199, 124, 0.36);
+            box-shadow: 0 16px 38px rgba(20, 11, 5, 0.28);
+            color: #fff7eb;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            cursor: pointer;
+            animation: paneFadeIn 0.2s ease-out;
+          }
+          .live-alert-toast-icon {
+            width: 28px;
+            height: 28px;
+            border-radius: 8px;
+            background: rgba(243, 199, 124, 0.16);
+            color: var(--gold);
+            display: grid;
+            place-items: center;
+            flex-shrink: 0;
+          }
+          .live-alert-toast-body {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+          }
+          .live-alert-toast-body strong {
+            font-size: 11.5px;
+            font-weight: 800;
+            color: #fff;
+          }
+          .live-alert-toast-body span {
+            font-size: 10.5px;
+            color: #dfd0be;
+            line-height: 1.38;
+          }
+          .live-alert-toast-close {
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.08);
+            color: #ebd9c4;
+            display: grid;
+            place-items: center;
+            flex-shrink: 0;
           }
 
           .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
@@ -2561,8 +2902,9 @@ export default function Dashboard() {
               padding: 8px 6px 18px 2px !important;
             }
             .desktop-only { display: none !important; }
-            .textured-balance-num, .naked-glow-arrow { animation: none !important; }
+            .textured-balance-num, .naked-glow-arrow, .bell-ring-icon { animation: none !important; }
             .modal-overlay { backdrop-filter: none !important; }
+            .live-alert-toast { right: 12px; bottom: 12px; }
 
             .top-header { margin-bottom: 8px !important; padding-bottom: 7px !important; }
             .header-inner-wrap { gap: 4px !important; }
@@ -2667,15 +3009,40 @@ export default function Dashboard() {
           .header-wallet-badge:hover { border-color: #c9b097; }
 
           .mobile-actions-dropdown-wrap { position: relative; z-index: 280; }
-          .mobile-actions-trigger { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: #fff; border: 1px solid var(--border); border-radius: 8px; color: var(--brown); box-shadow: var(--shadow); cursor: pointer; flex-shrink: 0; }
+          .mobile-actions-trigger { position: relative; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: #fff; border: 1px solid var(--border); border-radius: 8px; color: var(--brown); box-shadow: var(--shadow); cursor: pointer; flex-shrink: 0; }
           .mobile-actions-trigger.active { background: #f9f5f0; border-color: #c9b097; }
-          .mobile-actions-popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 320; width: min(220px, calc(100vw - 72px)); padding: 12px; background: #fff; border: 1px solid var(--border); border-radius: 13px; box-shadow: 0 18px 48px rgba(26, 27, 28, 0.2); animation: paneFadeIn 0.15s ease-out; }
+          .mobile-actions-popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 320; width: min(230px, calc(100vw - 72px)); padding: 12px; background: #fff; border: 1px solid var(--border); border-radius: 13px; box-shadow: 0 18px 48px rgba(26, 27, 28, 0.2); animation: paneFadeIn 0.15s ease-out; }
           .mobile-popover-wallet-info { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; background: #f9f5f0; border-radius: 9px; margin-bottom: 8px; cursor: pointer; }
           .mobile-popover-label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
           .mobile-popover-wallet-info strong { color: var(--brown); font-size: 13px; font-weight: 800; }
           .mobile-popover-action-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 8px; background: transparent; border-radius: 8px; color: #333842; font-size: 11px; font-weight: 700; text-align: left; cursor: pointer; }
           .mobile-popover-action-item:hover { background: #f4f1ec; color: var(--brown); }
-          .mobile-badge-dot { width: 6px; height: 6px; background: #df5c57; border-radius: 50%; margin-left: auto; }
+          .mobile-popover-notif-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; margin-top: 2px; }
+          .mobile-popover-notif-title { display: inline-flex; align-items: center; gap: 6px; color: #333842; font-size: 10.5px; font-weight: 700; }
+          .mobile-popover-mark-all { padding: 2px 6px; border-radius: 6px; background: #f4f1ec; color: var(--brown); font-size: 9.5px; font-weight: 750; cursor: pointer; }
+          .mobile-popover-mark-all:hover { background: #eae4da; }
+          .mobile-notif-dropdown-box { margin-top: 4px; }
+          .mobile-notif-dropdown-toggle {
+            width: 100%;
+            height: 28px;
+            padding: 0 8px;
+            border-radius: 7px;
+            background: #f5f2ec;
+            border: 1px solid #e6dfd3;
+            color: var(--brown);
+            font-size: 10px;
+            font-weight: 750;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            cursor: pointer;
+          }
+          .mobile-notif-dropdown-toggle:hover { background: #ede7dc; }
+          .mobile-notif-preview-list { display: flex; flex-direction: column; gap: 5px; margin-top: 5px; max-height: 130px; overflow-y: auto; }
+          .mobile-notif-mini { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: #faf8f4; border: 1px solid #ece6dc; cursor: pointer; }
+          .mobile-notif-mini strong { font-size: 10px; color: #20242b; }
+          .mobile-notif-mini span { font-size: 9px; color: var(--muted); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
           .mobile-popover-divider { height: 1px; background: #f0ede6; margin: 6px 0; }
           .mobile-popover-user-row { display: flex; align-items: center; gap: 8px; padding: 4px; }
           .mobile-user-details { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -2705,6 +3072,23 @@ export default function Dashboard() {
           .header-popover button.popover-signout-btn { margin-top: 6px; background: #fff3f2; border: 1px solid #f6d3d0; color: #c53030; }
           .header-popover button.popover-signout-btn:hover { background: #ffe4e2; }
           .account-popover { width: 220px; }
+
+          .notifications-popover { width: 292px; padding: 14px; }
+          .notif-popover-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+          .notif-popover-header > div { display: flex; align-items: center; gap: 6px; }
+          .notif-unread-badge { padding: 2px 7px; border-radius: 999px; background: #f7eee3; color: var(--brown); font-size: 9.5px; font-weight: 800; }
+          .header-popover button.notif-mark-all-btn { margin-top: 0; width: auto; height: auto; padding: 3px 7px; background: transparent; color: var(--brown); font-size: 10px; font-weight: 750; }
+          .header-popover button.notif-mark-all-btn:hover { background: #f4f1ec; }
+          .notif-chevron { transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); flex-shrink: 0; }
+          .notif-chevron.is-rotated { transform: rotate(180deg); }
+          .notif-list { display: flex; flex-direction: column; gap: 6px; max-height: 250px; overflow-y: auto; }
+          .header-popover button.notif-item-btn { margin-top: 0; height: auto; padding: 9px 10px; border-radius: 10px; background: #faf8f4; border: 1px solid #ece6dc; color: #20242b; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 3px; }
+          .header-popover button.notif-item-btn.is-unread { background: #fcf7ef; border-color: #e4d2b8; }
+          .header-popover button.notif-item-btn:hover { background: #f4ede2; }
+          .notif-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+          .notif-item-title { font-size: 11px; font-weight: 800; color: #20242b; }
+          .notif-item-time { font-size: 9.5px; font-weight: 600; color: var(--muted); flex-shrink: 0; }
+          .notif-item-msg { font-size: 10.5px; font-weight: 500; color: #5b626d; line-height: 1.38; text-align: left; }
 
           .content-container { width: 100%; max-width: 100%; flex: 1; position: relative; z-index: 10; }
           .dashboard-grid { display: flex; flex-direction: column; gap: 28px; width: 100%; max-width: 100%; }
@@ -3053,6 +3437,10 @@ export default function Dashboard() {
               onSignOut={handleSignOut}
               onRequireAuth={handleGoToAuth}
               mobileNavToastLabel={mobileNavToastLabel}
+              notifications={notifications}
+              unreadCount={unreadNotificationsCount}
+              onMarkNotificationRead={handleMarkNotificationRead}
+              onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
             />
 
             <MobileGiftCardSubNav
@@ -3215,6 +3603,38 @@ export default function Dashboard() {
               </span>
             </footer>
           </main>
+
+          {liveAlertToast && (
+            <div
+              className="live-alert-toast"
+              role="status"
+              onClick={() => {
+                if (liveAlertToast.actionPage && VALID_PAGES.has(liveAlertToast.actionPage)) {
+                  navigateSafe(liveAlertToast.actionPage);
+                }
+                setLiveAlertToast(null);
+              }}
+            >
+              <div className="live-alert-toast-icon">
+                <Bell size={14} />
+              </div>
+              <div className="live-alert-toast-body">
+                <strong>{liveAlertToast.title}</strong>
+                <span>{liveAlertToast.message}</span>
+              </div>
+              <button
+                type="button"
+                className="live-alert-toast-close"
+                aria-label="Dismiss notification toast"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLiveAlertToast(null);
+                }}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
 
           {guestPromptAction && (
             <GuestAuthPromptModal
