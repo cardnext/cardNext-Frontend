@@ -1290,7 +1290,7 @@ export default function CryptoRwaPage({
         .search-bar-wrap { display: flex; align-items: center; background: #16120e; border: 1px solid #28201a; border-radius: 13px; padding: 0 14px; gap: 10px; flex: 1; min-width: 200px; height: 44px; box-sizing: border-box; box-shadow: 0 4px 20px rgba(0,0,0,0.25); transition: all 0.25s ease; }
         .search-bar-wrap:focus-within { border-color: #8c4a1e; box-shadow: 0 0 0 3px rgba(113,59,23,0.22); }
         .search-ico { color: #8c7a6b; flex-shrink: 0; }
-        .search-bar-wrap input { width: 100%; background: transparent; border: 0; padding: 8px 0; color: #fff; font-size: 12.5px; outline: none; font-family: inherit; }
+        .search-bar-wrap input { width: 100%; background: transparent; border: 0; padding: 8px 0; color: #fff; font-size: 16px; outline: none; font-family: inherit; }
         .search-bar-wrap input::placeholder { color: #8c7a6b; }
 
         .custom-dropdown-container { position: relative; user-select: none; }
@@ -1502,8 +1502,8 @@ export default function CryptoRwaPage({
         @media (max-width: 768px) {
           .crypto-dashboard-inner { gap: 8px; }
           .crypto-topbar-row { gap: 6px; }
-          .search-bar-wrap { height: 36px; padding: 0 10px; gap: 7px; border-radius: 10px; min-width: 140px; }
-          .search-bar-wrap input { font-size: 10.5px; }
+          .search-bar-wrap { height: 42px; padding: 0 10px; gap: 7px; border-radius: 10px; min-width: 140px; }
+          .search-bar-wrap input { font-size: 16px; }
           .currency-dropdown-toggle { height: 36px; padding: 0 10px; font-size: 10px; border-radius: 10px; gap: 5px; }
           .currency-display-text small { font-size: 9px; }
 

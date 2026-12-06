@@ -1587,6 +1587,12 @@ export default function GiftCardSellPage({
           color: #3d1f10;
         }
 
+        .gcs-compact-page input,
+        .gcs-compact-page textarea,
+        .gcs-compact-page select {
+          font-size: 16px;
+        }
+
         .gcs-top-bar {
           display: flex;
           align-items: center;
@@ -1969,7 +1975,7 @@ export default function GiftCardSellPage({
           border-radius: 9px;
           background: #efe4d6;
           border: 1px solid #d8c3a8;
-          height: 38px;
+          height: 42px;
         }
 
         .gcs-seg-compact button {
@@ -1996,7 +2002,7 @@ export default function GiftCardSellPage({
           display: flex;
           align-items: center;
           gap: 7px;
-          height: 38px;
+          height: 42px;
           padding: 0 11px;
           border-radius: 9px;
           background: #faf7f2;
@@ -2010,14 +2016,14 @@ export default function GiftCardSellPage({
           box-shadow: 0 0 0 2px rgba(113, 59, 23, 0.12);
         }
 
-        .gcs-amt-input span { font-size: 11.5px; font-weight: 950; color: #3d1f10; }
+        .gcs-amt-input span { font-size: 12px; font-weight: 950; color: #3d1f10; }
         .gcs-amt-input input {
           flex: 1;
           min-width: 0;
           border: 0;
           outline: 0;
           background: transparent;
-          font-size: 13px;
+          font-size: 16px;
           font-weight: 900;
           color: #3d1f10;
         }
@@ -2099,12 +2105,12 @@ export default function GiftCardSellPage({
 
         .gcs-text-input {
           width: 100%;
-          height: 38px;
+          height: 42px;
           padding: 0 11px;
           border-radius: 9px;
           background: #faf7f2;
           border: 1.5px solid #cbb499;
-          font-size: 12px;
+          font-size: 16px;
           font-weight: 800;
           color: #3d1f10;
           outline: 0;
@@ -2121,7 +2127,7 @@ export default function GiftCardSellPage({
 
         .gcs-file-btn {
           width: 100%;
-          height: 38px;
+          height: 40px;
           padding: 0 11px;
           border-radius: 9px;
           border: 1.5px dashed #8c522b;

@@ -1026,6 +1026,12 @@ export default function WalletPage({
           overflow: visible;
         }
 
+        .elite-wallet-wrapper input,
+        .elite-wallet-wrapper textarea,
+        .elite-wallet-wrapper select {
+          font-size: 16px;
+        }
+
         .elite-top-full {
           width: 100%;
           position: relative;
@@ -2207,7 +2213,7 @@ export default function WalletPage({
                             value={bankSearch}
                             onChange={e => handleBankSearch(e.target.value)}
                             autoFocus
-                            style={{ border: "none", outline: "none", background: "transparent", width: "100%", fontSize: "12px" }}
+                            style={{ border: "none", outline: "none", background: "transparent", width: "100%", fontSize: "16px" }}
                           />
                         </div>
 
@@ -2243,7 +2249,7 @@ export default function WalletPage({
                       type="text"
                       maxLength="10"
                       placeholder="e.g. 0123456789"
-                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "13px", outline: "none", boxSizing: "border-box" }}
+                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "16px", outline: "none", boxSizing: "border-box" }}
                       value={transferForm.accountNumber}
                       onChange={e => handleAccountNumberChange(e.target.value)}
                       required
@@ -2278,7 +2284,7 @@ export default function WalletPage({
                     <input
                       type="number"
                       placeholder="0.00"
-                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "13px", outline: "none", marginBottom: "8px", boxSizing: "border-box" }}
+                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "16px", outline: "none", marginBottom: "8px", boxSizing: "border-box" }}
                       value={transferForm.amount}
                       onChange={e => setTransferForm({ ...transferForm, amount: e.target.value })}
                       required
@@ -2328,7 +2334,7 @@ export default function WalletPage({
                     <input
                       type="text"
                       placeholder="CardNext Payout"
-                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "13px", outline: "none", boxSizing: "border-box" }}
+                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "16px", outline: "none", boxSizing: "border-box" }}
                       value={transferForm.narration}
                       onChange={e => setTransferForm({ ...transferForm, narration: e.target.value })}
                     />
@@ -2463,7 +2469,7 @@ export default function WalletPage({
                 <input
                   type="text"
                   placeholder="e.g. tf_170923849"
-                  style={{ width: "100%", padding: "12px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "13px", outline: "none", boxSizing: "border-box" }}
+                  style={{ width: "100%", padding: "12px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "16px", outline: "none", boxSizing: "border-box" }}
                   value={tsqRef}
                   onChange={e => setTsqRef(e.target.value)}
                   required

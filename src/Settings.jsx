@@ -734,7 +734,7 @@ export default function SettingsPage({
                       onChange={e => setVerificationCode(e.target.value)}
                       placeholder="123456"
                       required
-                      style={{ letterSpacing: "4px", fontSize: "15px", fontWeight: "700" }}
+                      style={{ letterSpacing: "4px", fontSize: "16px", fontWeight: "700" }}
                     />
                   </div>
                 </div>
@@ -1034,9 +1034,9 @@ export default function SettingsPage({
         .form-group { display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; }
         .form-group.full-width { grid-column: 1 / -1; }
         .form-group label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; color: #383e47; }
-        .input-field-wrap { position: relative; display: flex; align-items: center; width: 100%; min-height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid #dedbd4; background: #fdfcfb; transition: border-color 0.18s, box-shadow 0.18s; box-sizing: border-box; }
+        .input-field-wrap { position: relative; display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 12px; border-radius: 9px; border: 1px solid #dedbd4; background: #fdfcfb; transition: border-color 0.18s, box-shadow 0.18s; box-sizing: border-box; }
         .input-field-wrap:focus-within { border-color: #8c4a1e; box-shadow: 0 0 0 3px rgba(140, 74, 30, 0.1); background: #fff; }
-        .input-field-wrap input, .input-field-wrap select { width: 100%; border: 0; outline: 0; background: transparent; font-size: 12px; font-weight: 600; color: #111827; box-sizing: border-box; }
+        .input-field-wrap input, .input-field-wrap select { width: 100%; border: 0; outline: 0; background: transparent; font-size: 16px; font-weight: 600; color: #111827; box-sizing: border-box; }
         .input-field-wrap.disabled { background: #f4f2ee; border-color: #e5e2db; opacity: 0.85; }
         .input-icon-right { color: #6b7280; margin-left: 8px; flex: 0 0 auto; }
         .field-hint { font-size: 10px; color: #6b7280; margin: 0; line-height: 1.35; }
@@ -1116,8 +1116,8 @@ export default function SettingsPage({
           .form-grid { gap: 9px; }
           .form-group { gap: 3px; }
           .form-group label { font-size: 9px; }
-          .input-field-wrap { min-height: 34px; padding: 0 10px; border-radius: 8px; }
-          .input-field-wrap input, .input-field-wrap select { font-size: 10px; }
+          .input-field-wrap { min-height: 44px; padding: 0 10px; border-radius: 8px; }
+          .input-field-wrap input, .input-field-wrap select { font-size: 16px; }
           .field-hint { font-size: 8px; }
 
           .save-btn-primary { padding: 6.5px 12px; font-size: 9.5px; border-radius: 7px; }

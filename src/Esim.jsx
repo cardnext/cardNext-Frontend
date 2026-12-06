@@ -2463,6 +2463,12 @@ export default function EsimPage({
       <style>{`
         .esim-page-container { display: flex; flex-direction: column; gap: 14px; width: 100%; box-sizing: border-box; font-family: inherit; position: relative; }
 
+        .esim-page-container input,
+        .esim-page-container textarea,
+        .esim-page-container select {
+          font-size: 16px;
+        }
+
         .purchase-rain-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 1200; overflow: hidden; background: radial-gradient(circle at 50% 10%, rgba(243, 223, 202, 0.08), transparent 70%); }
         .rain-drop { position: absolute; top: -30px; width: 1.5px; border-radius: 999px; background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(217, 167, 115, 0.85) 65%, rgba(255, 255, 255, 0.95) 100%); animation-name: rainFall; animation-timing-function: linear; animation-iteration-count: infinite; }
         @keyframes rainFall {
@@ -2515,9 +2521,9 @@ export default function EsimPage({
 
         .esim-store-layout, .my-esims-layout, .history-layout { display: flex; flex-direction: column; gap: 10px; width: 100%; }
         .esim-search-card { padding: 10px 12px; overflow: hidden; display: flex; flex-direction: column; gap: 8px; }
-        .esim-search-input { display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 12px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fcfbf9; transition: border-color .2s; box-sizing: border-box; width: 100%; min-width: 0; }
+        .esim-search-input { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 12px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fcfbf9; transition: border-color .2s; box-sizing: border-box; width: 100%; min-width: 0; }
         .esim-search-input:focus-within { border-color: #5d3513; box-shadow: 0 0 0 3px rgba(93, 53, 19, 0.08); }
-        .esim-search-input input { border: 0; outline: 0; width: 100%; min-width: 0; background: transparent; font-size: 12.5px; color: #111827; box-sizing: border-box; }
+        .esim-search-input input { border: 0; outline: 0; width: 100%; min-width: 0; background: transparent; font-size: 16px; color: #111827; box-sizing: border-box; }
         .clear-search-btn { border: 0; background: #f3f0ea; color: #6b7280; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
         .clear-search-btn:hover { background: #e6e1d8; color: #111827; }
 
@@ -2677,8 +2683,8 @@ export default function EsimPage({
 
           .card { border-radius: 11px; }
           .esim-search-card { padding: 8px 10px; }
-          .esim-search-input { height: 37px; padding: 0 10px; border-radius: 9px; gap: 7px; }
-          .esim-search-input input { font-size: 11.5px; }
+          .esim-search-input { height: 42px; padding: 0 10px; border-radius: 9px; gap: 7px; }
+          .esim-search-input input { font-size: 16px; }
 
           .esim-card-main { padding: 10px 11px; gap: 7px; }
           .esim-card-header { gap: 8px; }
@@ -2743,11 +2749,11 @@ export default function EsimPage({
         .summary-row.align-center { align-items: center; }
         .summary-row.total { border-top: 1px solid #e5e3db; padding-top: 12px; font-weight: 750; color: #111827; font-size: 14px; text-align: right; }
 
-        .qty-inline-input { width: 72px; padding: 6px 8px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; font-size: 12.5px; font-weight: 700; color: #111827; text-align: center; }
+        .qty-inline-input { width: 82px; padding: 7px 8px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; font-size: 16px; font-weight: 700; color: #111827; text-align: center; }
         .qty-inline-input:focus { outline: none; border-color: #5d3513; }
 
         .order-optional-fields { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
-        .optional-meta-input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; font-size: 11.5px; color: #111827; box-sizing: border-box; }
+        .optional-meta-input { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; font-size: 16px; color: #111827; box-sizing: border-box; }
         .optional-meta-input:focus { outline: none; border-color: #5d3513; }
 
         .issued-sims-list { width: 100%; display: flex; flex-direction: column; gap: 6px; text-align: left; }
@@ -2757,7 +2763,7 @@ export default function EsimPage({
         .platform-toggle-group { display: inline-flex; background: #f3f0ea; padding: 3px; border-radius: 9px; border: 1px solid #e6e1d8; gap: 2px; }
         .platform-toggle-btn { padding: 5px 12px; border-radius: 7px; border: 0; background: transparent; color: #6b7280; font-size: 11.5px; font-weight: 750; cursor: pointer; transition: all .15s ease; }
         .platform-toggle-btn.active { background: #5d3513; color: #fff; }
-        .lang-select-input { padding: 6px 8px; border-radius: 8px; border: 1px solid #e5e7eb; background: #faf9f6; color: #111827; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+        .lang-select-input { padding: 6px 10px; border-radius: 8px; border: 1px solid #e5e7eb; background: #faf9f6; color: #111827; font-size: 16px; font-weight: 700; cursor: pointer; }
         .lang-select-input:focus { outline: none; border-color: #5d3513; }
 
         .instructions-status-row { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 11.5px; color: #5d3513; font-weight: 600; }

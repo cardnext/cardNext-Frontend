@@ -1,3 +1,4 @@
+// Travel.jsx
 import React, { useState, useEffect } from "react";
 import {
   Plane, MapPin, Calendar, Search, ArrowRight,
@@ -705,7 +706,7 @@ export default function TravelPage({ onNavigateDashboard, onBackToDashboard, set
           border: 1px solid rgba(255, 255, 255, 0.18);
           background: rgba(255, 255, 255, 0.08);
           color: #fff;
-          font-size: 12px;
+          font-size: 16px;
           outline: none;
         }
         .travel-cs-form input::placeholder { color: #b9a794; }
@@ -739,7 +740,7 @@ export default function TravelPage({ onNavigateDashboard, onBackToDashboard, set
         .travel-search-card, .travel-results-card { width: 100%; }
         .flight-search-form { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 16px; }
         .flight-field { display: flex; flex-direction: column; gap: 6px; font-size: 10.5px; font-weight: 700; color: var(--muted); }
-        .flight-field select, .flight-field input { height: 42px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; background: #fff; color: var(--text); font-size: 12px; }
+        .flight-field select, .flight-field input { height: 42px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; background: #fff; color: var(--text); font-size: 16px; }
 
         /* Premium Trip Pills */
         .premium-trip-pills { display: inline-flex; gap: 6px; padding: 4px; background: #f4f0eb; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 8px; }
@@ -810,7 +811,7 @@ export default function TravelPage({ onNavigateDashboard, onBackToDashboard, set
         .passenger-form-preview { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
         .passenger-form-preview h4 { margin: 0; font-size: 11px; color: var(--text); font-weight: 700; }
         .form-row-dual { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-        .passenger-form-preview input { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; outline: none; }
+        .passenger-form-preview input { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 16px; outline: none; }
 
         .booking-summary-box { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; padding: 16px; border-radius: 10px; background: #fdfcfb; border: 1px solid var(--border); }
         .summary-row { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }

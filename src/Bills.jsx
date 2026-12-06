@@ -1154,6 +1154,12 @@ export default function BillsPage({
 
         .bills-page-container { display: flex; flex-direction: column; gap: 20px; width: 100%; box-sizing: border-box; }
 
+        .bills-page-container input,
+        .bills-page-container textarea,
+        .bills-page-container select {
+          font-size: 16px;
+        }
+
         .bills-banner { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 14px; overflow: hidden; border-radius: 18px; background: linear-gradient(135deg, #3d210b 0%, #5d3513 60%, #7c481e 100%); border: 1px solid #4a280d; color: #fff; padding: 22px 26px; box-shadow: 0 12px 35px rgba(93, 53, 19, 0.15); box-sizing: border-box; }
         .bills-banner-glow { position: absolute; inset: 0; background: radial-gradient(circle at 85% 25%, rgba(255,255,255,0.15) 0%, transparent 65%); pointer-events: none; }
         .bills-banner-text { z-index: 2; }
@@ -1214,16 +1220,16 @@ export default function BillsPage({
         .form-group { display: flex; flex-direction: column; gap: 6px; }
         .form-group label { font-size: 11px; font-weight: 750; color: #2b1b12; }
 
-        .bills-input-wrap { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 46px; padding: 0 14px; border: 1px solid #e8dfd3; border-radius: 12px; background: #fcfaf7; transition: all .2s; box-sizing: border-box; }
+        .bills-input-wrap { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 48px; padding: 0 14px; border: 1px solid #e8dfd3; border-radius: 12px; background: #fcfaf7; transition: all .2s; box-sizing: border-box; }
         .bills-input-wrap:focus-within { border-color: #5d3513; box-shadow: 0 0 0 3px rgba(93, 53, 19, 0.1); background: #ffffff; }
-        .bills-input-wrap input { width: 100%; border: 0; outline: 0; background: transparent; font-size: 12.5px; color: #2b1b12; box-sizing: border-box; }
+        .bills-input-wrap input { width: 100%; border: 0; outline: 0; background: transparent; font-size: 16px; color: #2b1b12; box-sizing: border-box; }
         .bills-input-wrap input::placeholder { color: #a8988a; }
 
         .input-status-indicator { display: flex; align-items: center; justify-content: center; width: 20px; flex-shrink: 0; }
         .verified-icon-glow { color: #16a34a; }
 
-        .amount-wrap span { font-size: 15px; font-weight: 850; color: #5d3513; }
-        .amount-wrap input { font-size: 15px; font-weight: 800; color: #2b1b12; font-variant-numeric: tabular-nums; }
+        .amount-wrap span { font-size: 16px; font-weight: 850; color: #5d3513; }
+        .amount-wrap input { font-size: 16px; font-weight: 800; color: #2b1b12; font-variant-numeric: tabular-nums; }
 
         .quick-amounts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 2px; }
         @media (max-width: 600px) { .quick-amounts-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -1325,9 +1331,9 @@ export default function BillsPage({
 
           .form-group { gap: 4px; }
           .form-group label { font-size: 9.5px; }
-          .bills-input-wrap { height: 36px; padding: 0 10px; border-radius: 9px; }
-          .bills-input-wrap input { font-size: 11px; }
-          .amount-wrap span, .amount-wrap input { font-size: 13px; }
+          .bills-input-wrap { height: 44px; padding: 0 11px; border-radius: 9px; }
+          .bills-input-wrap input { font-size: 16px; }
+          .amount-wrap span, .amount-wrap input { font-size: 16px; }
 
           .quick-amounts-grid { gap: 5px; }
           .quick-chip { padding: 5px 3px; font-size: 9px; border-radius: 7px; }

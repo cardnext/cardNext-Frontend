@@ -1721,7 +1721,7 @@ export default function ToolsPage({
         }
 
         .compact-input input {
-          font-size: 14px !important;
+          font-size: 16px !important;
         }
 
         .picker-dropdown {

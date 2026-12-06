@@ -1945,6 +1945,12 @@ export default function GiftCardsPage({
           color: #3d1f10;
         }
 
+        .gc-compact-page input,
+        .gc-compact-page textarea,
+        .gc-compact-page select {
+          font-size: 16px;
+        }
+
         .gc-top-bar {
           display: flex;
           align-items: center;
@@ -2238,7 +2244,7 @@ export default function GiftCardsPage({
           border: 0;
           outline: 0;
           background: transparent;
-          font-size: 11.5px;
+          font-size: 16px;
           font-weight: 800;
           color: #3d1f10;
         }
@@ -2346,7 +2352,7 @@ export default function GiftCardsPage({
           display: flex;
           align-items: center;
           gap: 7px;
-          height: 40px;
+          height: 44px;
           padding: 0 11px;
           border-radius: 9px;
           background: #faf7f2;
@@ -2360,14 +2366,14 @@ export default function GiftCardsPage({
           box-shadow: 0 0 0 2px rgba(113, 59, 23, 0.12);
         }
 
-        .gc-amt-input span { font-size: 11.5px; font-weight: 950; color: #3d1f10; }
+        .gc-amt-input span { font-size: 12px; font-weight: 950; color: #3d1f10; }
         .gc-amt-input input {
           flex: 1;
           min-width: 0;
           border: 0;
           outline: 0;
           background: transparent;
-          font-size: 13px;
+          font-size: 16px;
           font-weight: 900;
           color: #3d1f10;
         }
@@ -2376,12 +2382,12 @@ export default function GiftCardsPage({
 
         .gc-text-input {
           width: 100%;
-          height: 40px;
+          height: 44px;
           padding: 0 11px;
           border-radius: 9px;
           background: #faf7f2;
           border: 1.5px solid #cbb499;
-          font-size: 12px;
+          font-size: 16px;
           font-weight: 800;
           color: #3d1f10;
           outline: 0;
