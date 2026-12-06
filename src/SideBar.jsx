@@ -23,6 +23,7 @@ import {
 import cardNextLogo from "./assets/cardnext.png";
 
 const USER_STORAGE_KEY = "cardnext_user";
+const USER_AVATAR_STORAGE_KEY = "cardnext_user_avatar";
 const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
 const TOKEN_STORAGE_KEY = "cardnext_token";
 const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
@@ -50,6 +51,13 @@ const navigation = [
 
 function isGiftCardRoute(page) {
   return page === GIFT_CARD_BUY_PAGE || page === GIFT_CARD_SELL_PAGE;
+}
+
+function normalizeAvatarUrl(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === "null" || trimmed === "undefined") return "";
+  return trimmed;
 }
 
 function readSessionState(propUser = null) {
@@ -107,6 +115,7 @@ function readSessionState(propUser = null) {
       fullName: "Guest Preview",
       email: "",
       initials: "GP",
+      avatarUrl: "",
       tierLabel: "Preview Mode",
     };
   }
@@ -133,6 +142,20 @@ function readSessionState(propUser = null) {
     resolvedName = email ? email.split("@")[0] : "Member";
   }
 
+  let resolvedAvatar =
+    normalizeAvatarUrl(candidate.avatarUrl) ||
+    normalizeAvatarUrl(candidate.avatar_url) ||
+    normalizeAvatarUrl(storedUser?.avatarUrl) ||
+    normalizeAvatarUrl(storedUser?.avatar_url);
+
+  try {
+    if (!resolvedAvatar) {
+      resolvedAvatar = normalizeAvatarUrl(localStorage.getItem(USER_AVATAR_STORAGE_KEY));
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
   const initials =
     resolvedName
       .split(" ")
@@ -147,6 +170,7 @@ function readSessionState(propUser = null) {
     fullName: resolvedName,
     email,
     initials,
+    avatarUrl: resolvedAvatar,
     tierLabel: "Premium Tier 3",
   };
 }
@@ -167,16 +191,22 @@ export default function Sidebar({
   const [giftCardsExpanded, setGiftCardsExpanded] = useState(() => isGiftCardRoute(activePage));
   const [collapsedGiftMenuOpen, setCollapsedGiftMenuOpen] = useState(false);
   const [sessionInfo, setSessionInfo] = useState(() => readSessionState(currentUser));
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const popoverRef = useRef(null);
   const giftSubmenuRef = useRef(null);
 
   const refreshSession = useCallback(() => {
+    setAvatarLoadFailed(false);
     setSessionInfo(readSessionState(currentUser));
   }, [currentUser]);
 
   useEffect(() => {
     refreshSession();
   }, [refreshSession, activePage]);
+
+  useEffect(() => {
+    setAvatarLoadFailed(false);
+  }, [sessionInfo.avatarUrl]);
 
   useEffect(() => {
     if (isGiftCardRoute(activePage)) {
@@ -197,10 +227,12 @@ export default function Sidebar({
     window.addEventListener("storage", handleStorageChange);
     window.addEventListener("cardnext:signin", handleStorageChange);
     window.addEventListener("cardnext:sign-out", handleStorageChange);
+    window.addEventListener("cardnext:profile-updated", handleStorageChange);
     return () => {
       window.removeEventListener("storage", handleStorageChange);
       window.removeEventListener("cardnext:signin", handleStorageChange);
       window.removeEventListener("cardnext:sign-out", handleStorageChange);
+      window.removeEventListener("cardnext:profile-updated", handleStorageChange);
     };
   }, [refreshSession]);
 
@@ -312,6 +344,8 @@ export default function Sidebar({
       setActivePage("CardGod");
     }
   };
+
+  const showProfileImage = Boolean(sessionInfo.isSignedIn && sessionInfo.avatarUrl && !avatarLoadFailed);
 
   return (
     <>
@@ -549,7 +583,18 @@ export default function Sidebar({
               role="button"
               tabIndex={0}
             >
-              <div className="profile-image">{sessionInfo.initials}</div>
+              <div className="profile-image">
+                {showProfileImage ? (
+                  <img
+                    src={sessionInfo.avatarUrl}
+                    alt={sessionInfo.fullName}
+                    className="profile-avatar-img"
+                    onError={() => setAvatarLoadFailed(true)}
+                  />
+                ) : (
+                  sessionInfo.initials
+                )}
+              </div>
               {!collapsed && (
                 <>
                   <div className="profile-details">
@@ -935,11 +980,18 @@ export default function Sidebar({
           width: 36px;
           height: 36px;
           border-radius: 50%;
+          overflow: hidden;
           color: #fff;
           background: linear-gradient(135deg, #8c522b 0%, #4b240d 100%);
           font-size: 11px;
           font-weight: 800;
           box-shadow: 0 2px 8px rgba(75, 36, 13, 0.2);
+        }
+        .profile-avatar-img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
         }
         .profile-details {
           display: flex;

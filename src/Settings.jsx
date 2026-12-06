@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   User, Shield, Bell, Globe, Key, Check, Copy, Eye, EyeOff,
-  Camera, Lock, ShieldCheck, ExternalLink, RefreshCw, AlertCircle, Loader2, ArrowUp, Mail
+  Camera, Lock, ShieldCheck, ExternalLink, RefreshCw, AlertCircle, Loader2, ArrowUp, Mail, Trash2
 } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"];
 
 function readStoredUserEmail(currentUser) {
   if (currentUser?.email) return String(currentUser.email);
@@ -18,6 +20,91 @@ function readStoredUserEmail(currentUser) {
   return localStorage.getItem("cardnext_user_email") || "";
 }
 
+function readStoredUserAvatar(currentUser) {
+  if (currentUser?.avatarUrl) return String(currentUser.avatarUrl);
+  if (currentUser?.avatar_url) return String(currentUser.avatar_url);
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.avatarUrl) return String(parsed.avatarUrl);
+      if (parsed?.avatar_url) return String(parsed.avatar_url);
+    }
+  } catch {}
+  return localStorage.getItem("cardnext_user_avatar") || "";
+}
+
+function syncStoredUserProfile({ fullName, avatarUrl }) {
+  try {
+    if (typeof fullName === "string") {
+      localStorage.setItem("cardnext_user_name", fullName);
+    }
+    if (typeof avatarUrl === "string") {
+      if (avatarUrl) {
+        localStorage.setItem("cardnext_user_avatar", avatarUrl);
+      } else {
+        localStorage.removeItem("cardnext_user_avatar");
+      }
+    }
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed && typeof parsed === "object") {
+        if (typeof fullName === "string") parsed.fullName = fullName;
+        if (typeof avatarUrl === "string") parsed.avatarUrl = avatarUrl;
+        localStorage.setItem("cardnext_user", JSON.stringify(parsed));
+      }
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("cardnext:profile-updated", {
+          detail: { fullName, avatarUrl }
+        })
+      );
+    }
+  } catch {}
+}
+
+function compressImageToDataUrl(file, maxDimension = 512, quality = 0.85) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image file."));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width >= height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result || ""));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        const outputMime =
+          file.type === "image/png" || file.type === "image/webp" ? file.type : "image/jpeg";
+        const compressed = canvas.toDataURL(outputMime, quality);
+        resolve(compressed);
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function SettingsPage({
   currentUser = null,
   isGuestPreview = false,
@@ -25,12 +112,14 @@ export default function SettingsPage({
   onRequireAuth
 }) {
   const isGuest = Boolean(isGuestPreview || !currentUser);
+  const fileInputRef = useRef(null);
 
   const [activeTab, setActiveTab] = useState("Profile");
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [statusBannerText, setStatusBannerText] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [isSendingDigest, setIsSendingDigest] = useState(false);
   const [isFetching, setIsFetching] = useState(() => !isGuest);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -49,6 +138,7 @@ export default function SettingsPage({
   const [email, setEmail] = useState(userEmail);
   const [phone, setPhone] = useState("");
   const [bio, setBio] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState(() => (isGuest ? "" : readStoredUserAvatar(currentUser)));
 
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -122,6 +212,7 @@ export default function SettingsPage({
       setEmail("");
       setPhone("");
       setBio("");
+      setAvatarUrl("");
       setEmailNotifs(false);
       return;
     }
@@ -140,18 +231,19 @@ export default function SettingsPage({
         const result = await response.json();
 
         if (response.ok && result?.success && result.user) {
-          setFullName(result.user.fullName || "");
+          const nextName = result.user.fullName || "";
+          const nextAvatar = result.user.avatarUrl || "";
+          setFullName(nextName);
           setEmail(result.user.email || userEmail);
           setPhone(result.user.phone || "");
           setBio(result.user.bio || "");
+          setAvatarUrl(nextAvatar);
           setEmailNotifs(
             result.user.emailAlertsEnabled === undefined
               ? true
               : Boolean(result.user.emailAlertsEnabled)
           );
-          if (result.user.fullName) {
-            localStorage.setItem("cardnext_user_name", result.user.fullName);
-          }
+          syncStoredUserProfile({ fullName: nextName, avatarUrl: nextAvatar });
         } else {
           setErrorMessage(result?.message || "Could not load profile details.");
         }
@@ -165,6 +257,101 @@ export default function SettingsPage({
 
     fetchUserProfile();
   }, [isGuest, userEmail]);
+
+  const persistAvatarToServer = useCallback(
+    async (nextAvatarValue) => {
+      const targetEmail = email || userEmail;
+      if (!targetEmail) {
+        setErrorMessage("No active user email found.");
+        return false;
+      }
+
+      setIsUploadingAvatar(true);
+      setErrorMessage("");
+      setSaveSuccess(false);
+
+      try {
+        const response = await fetch(`${API_BASE}/api/settings/avatar`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: targetEmail,
+            avatarUrl: nextAvatarValue
+          })
+        });
+        const result = await response.json();
+
+        if (response.ok && result?.success) {
+          const savedUrl = result.avatarUrl || "";
+          setAvatarUrl(savedUrl);
+          syncStoredUserProfile({ avatarUrl: savedUrl });
+          showSuccessMessage(result.message || "Profile picture updated.");
+          return true;
+        } else {
+          setErrorMessage(result?.message || "Failed to update profile picture.");
+          return false;
+        }
+      } catch (err) {
+        console.error("Avatar upload error:", err);
+        setErrorMessage("Network error: Could not update profile picture.");
+        return false;
+      } finally {
+        setIsUploadingAvatar(false);
+      }
+    },
+    [email, userEmail, showSuccessMessage]
+  );
+
+  const handleAvatarButtonClick = () => {
+    if (isGuest) {
+      triggerAuthPrompt("Change Avatar");
+      return;
+    }
+    if (isUploadingAvatar) return;
+    fileInputRef.current?.click();
+  };
+
+  const handleAvatarFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (isGuest) {
+      triggerAuthPrompt("Change Avatar");
+      return;
+    }
+
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      setErrorMessage("Please select a PNG, JPG, WEBP, or GIF image.");
+      return;
+    }
+
+    if (file.size > MAX_FILE_BYTES) {
+      setErrorMessage("Image is larger than 2 MB. Please choose a smaller photo.");
+      return;
+    }
+
+    try {
+      const processedDataUrl = await compressImageToDataUrl(file);
+      if (!processedDataUrl) {
+        setErrorMessage("Could not process selected image.");
+        return;
+      }
+      await persistAvatarToServer(processedDataUrl);
+    } catch (err) {
+      console.error("Image processing error:", err);
+      setErrorMessage(err?.message || "Failed to process selected image.");
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (isGuest) {
+      triggerAuthPrompt("Remove Avatar");
+      return;
+    }
+    if (!avatarUrl || isUploadingAvatar) return;
+    await persistAvatarToServer(null);
+  };
 
   const sendNotificationsDigestRequest = useCallback(async (targetEmail) => {
     const response = await fetch(`${API_BASE}/api/settings/send-notification-digest`, {
@@ -205,6 +392,7 @@ export default function SettingsPage({
           fullName: fullName || undefined,
           phone,
           bio,
+          avatarUrl,
           emailAlertsEnabled: nextValue
         })
       });
@@ -292,13 +480,18 @@ export default function SettingsPage({
           fullName,
           phone,
           bio,
+          avatarUrl,
           emailAlertsEnabled: emailNotifs
         })
       });
 
       const result = await response.json();
       if (response.ok && result?.success) {
-        localStorage.setItem("cardnext_user_name", fullName);
+        const savedName = result.user?.fullName ?? fullName;
+        const savedAvatar = result.user?.avatarUrl ?? avatarUrl;
+        setFullName(savedName);
+        setAvatarUrl(savedAvatar);
+        syncStoredUserProfile({ fullName: savedName, avatarUrl: savedAvatar });
         showSuccessMessage("Changes saved.");
       } else {
         setErrorMessage(result?.message || "Failed to update profile.");
@@ -409,6 +602,7 @@ export default function SettingsPage({
 
   const displayedName = isGuest ? "Guest Preview" : fullName || "CardNext User";
   const displayedEmail = isGuest ? "Sign in to manage your account" : email || "No email";
+  const activeAvatar = isGuest ? "" : avatarUrl;
   const displayedInitials = isGuest
     ? "GP"
     : fullName
@@ -417,20 +611,37 @@ export default function SettingsPage({
 
   return (
     <div className="settings-container animate-fade-in">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
+        onChange={handleAvatarFileChange}
+        style={{ display: "none" }}
+      />
+
       <section className={`settings-hero-card ${metaMaximized ? "hero-meta-active" : ""}`}>
         <div className="hero-profile-info">
           <div className="hero-avatar-wrapper">
-            <span className="hero-avatar-initials">{displayedInitials}</span>
+            <div className="hero-avatar-initials">
+              {activeAvatar ? (
+                <img src={activeAvatar} alt={displayedName} className="hero-avatar-img" />
+              ) : (
+                displayedInitials
+              )}
+            </div>
             <button
               type="button"
               className="avatar-edit-badge"
               title="Change Avatar"
               aria-label="Change Avatar"
-              onClick={() => {
-                if (isGuest) triggerAuthPrompt("Change Avatar");
-              }}
+              disabled={!isGuest && isUploadingAvatar}
+              onClick={handleAvatarButtonClick}
             >
-              <Camera size={12} />
+              {!isGuest && isUploadingAvatar ? (
+                <Loader2 size={11} className="spin" />
+              ) : (
+                <Camera size={12} />
+              )}
             </button>
           </div>
           <div className="hero-profile-details">
@@ -502,12 +713,54 @@ export default function SettingsPage({
           <div className="panel-header">
             <div>
               <h3>Personal Details</h3>
-              <p>Update your name, phone, and bio.</p>
+              <p>Update your profile picture, name, phone, and bio.</p>
             </div>
-            <button type="submit" className="save-btn-primary" disabled={!isGuest && isLoading}>
+            <button type="submit" className="save-btn-primary" disabled={!isGuest && (isLoading || isUploadingAvatar)}>
               {!isGuest && isLoading ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
               <span>Save</span>
             </button>
+          </div>
+
+          <div className="avatar-upload-card">
+            <div className="avatar-upload-preview-wrap">
+              <div className="avatar-upload-circle">
+                {activeAvatar ? (
+                  <img src={activeAvatar} alt={displayedName} className="hero-avatar-img" />
+                ) : (
+                  <span>{displayedInitials}</span>
+                )}
+              </div>
+              <div className="avatar-upload-meta">
+                <strong>Profile Picture</strong>
+                <p>PNG, JPG, WEBP, or GIF up to 2 MB. Auto-optimized for fast loading.</p>
+              </div>
+            </div>
+            <div className="avatar-upload-actions">
+              <button
+                type="button"
+                className="secondary-btn"
+                disabled={!isGuest && isUploadingAvatar}
+                onClick={handleAvatarButtonClick}
+              >
+                {!isGuest && isUploadingAvatar ? (
+                  <Loader2 size={13} className="spin" />
+                ) : (
+                  <Camera size={13} />
+                )}
+                <span>{!isGuest && isUploadingAvatar ? "Uploading..." : "Upload Photo"}</span>
+              </button>
+              {!isGuest && activeAvatar && (
+                <button
+                  type="button"
+                  className="danger-ghost-btn"
+                  disabled={isUploadingAvatar}
+                  onClick={handleRemoveAvatar}
+                >
+                  <Trash2 size={13} />
+                  <span>Remove</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="form-grid">
@@ -996,9 +1249,11 @@ export default function SettingsPage({
 
         .hero-profile-info { display: flex; align-items: center; gap: 16px; min-width: 0; }
         .hero-avatar-wrapper { position: relative; flex: 0 0 auto; }
-        .hero-avatar-initials { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, #f3c77c, #8c522b); color: #24160b; font-size: 18px; font-weight: 800; border: 2px solid #ffffff33; box-shadow: 0 6px 16px rgba(0,0,0,0.3); }
+        .hero-avatar-initials { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: linear-gradient(135deg, #f3c77c, #8c522b); color: #24160b; font-size: 18px; font-weight: 800; border: 2px solid #ffffff33; box-shadow: 0 6px 16px rgba(0,0,0,0.3); }
+        .hero-avatar-img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .avatar-edit-badge { position: absolute; bottom: -2px; right: -2px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #17130f; background: #8c4a1e; color: #fff; display: grid; place-items: center; cursor: pointer; transition: transform 0.18s ease; }
-        .avatar-edit-badge:hover { transform: scale(1.08); background: #8c522b; }
+        .avatar-edit-badge:hover:not(:disabled) { transform: scale(1.08); background: #8c522b; }
+        .avatar-edit-badge:disabled { opacity: 0.65; cursor: not-allowed; }
         .hero-profile-details { min-width: 0; }
         .hero-profile-details h2 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.025em; color: #fff; }
         .hero-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1029,6 +1284,16 @@ export default function SettingsPage({
         .panel-header h3 { margin: 0; font-size: 15.5px; font-weight: 800; letter-spacing: -0.02em; color: var(--text, #111827); }
         .panel-header p { margin: 3px 0 0; font-size: 11px; font-weight: 500; color: var(--muted, #6b7280); line-height: 1.4; }
 
+        .avatar-upload-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 16px; border-radius: 12px; background: #fdfcfb; border: 1px solid #eae8e3; box-sizing: border-box; }
+        .avatar-upload-preview-wrap { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .avatar-upload-circle { width: 48px; height: 48px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: linear-gradient(135deg, #f3c77c, #8c522b); color: #24160b; font-size: 15px; font-weight: 800; flex: 0 0 auto; border: 1px solid #dedbd4; }
+        .avatar-upload-meta strong { display: block; font-size: 12px; font-weight: 750; color: #111827; margin-bottom: 2px; }
+        .avatar-upload-meta p { margin: 0; font-size: 10.5px; color: #6b7280; line-height: 1.35; }
+        .avatar-upload-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .danger-ghost-btn { display: inline-flex; align-items: center; gap: 5px; padding: 8px 12px; border-radius: 8px; color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; font-size: 11px; font-weight: 650; cursor: pointer; transition: background 0.18s ease; }
+        .danger-ghost-btn:hover:not(:disabled) { background: #fee2e2; }
+        .danger-ghost-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
         .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; box-sizing: border-box; }
         @media (max-width: 768px) { .form-grid { grid-template-columns: 1fr; } }
         .form-group { display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; }
@@ -1045,7 +1310,8 @@ export default function SettingsPage({
         .save-btn-primary:hover:not(:disabled) { background: #6d3412; transform: translateY(-1px); }
         .save-btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
         .secondary-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; color: #111827; background: #f4f1ec; border: 1px solid #e5e7eb; font-size: 11px; font-weight: 650; cursor: pointer; }
-        .secondary-btn:hover { background: #eae6df; }
+        .secondary-btn:hover:not(:disabled) { background: #eae6df; }
+        .secondary-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
         .toggle-list { display: flex; flex-direction: column; gap: 10px; }
         .toggle-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-radius: 10px; background: #fdfcfb; border: 1px solid #eae8e3; box-sizing: border-box; transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease; }
@@ -1112,6 +1378,12 @@ export default function SettingsPage({
           .panel-header { gap: 8px; }
           .panel-header h3 { font-size: 12.5px; }
           .panel-header p { font-size: 9px; }
+
+          .avatar-upload-card { padding: 10px 11px; border-radius: 10px; gap: 8px; }
+          .avatar-upload-circle { width: 38px; height: 38px; font-size: 12px; }
+          .avatar-upload-meta strong { font-size: 10.5px; }
+          .avatar-upload-meta p { font-size: 8.5px; }
+          .danger-ghost-btn { padding: 6px 10px; font-size: 9px; border-radius: 7px; }
 
           .form-grid { gap: 9px; }
           .form-group { gap: 3px; }

@@ -28,11 +28,13 @@ const MARKET_SESSION_TTL = 5 * 60 * 1000;
 const ACTIVE_PAGE_STORAGE_KEY = "cardnext_active_page";
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const USER_STORAGE_KEY = "cardnext_user";
+const USER_AVATAR_STORAGE_KEY = "cardnext_user_avatar";
 const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
 const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
 const LAST_SIGNED_IN_STORAGE_KEY = "cardnext_last_signed_in_at";
 const RECENT_SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
+const PROFILE_UPDATED_EVENT = "cardnext:profile-updated";
 
 const CARDGOD_URL_SLUG = "cardNEXT";
 const SIGNUP_URL_SLUG = "signup";
@@ -114,6 +116,24 @@ function resolvePageFromSlug(slugValue = "") {
   return null;
 }
 
+function readStoredAvatar() {
+  try {
+    const direct = localStorage.getItem(USER_AVATAR_STORAGE_KEY);
+    if (direct && direct !== "null" && direct !== "undefined") {
+      return String(direct);
+    }
+  } catch {}
+  return "";
+}
+
+function resolveUserAvatar(userObj = null) {
+  if (userObj && typeof userObj === "object") {
+    if (userObj.avatarUrl) return String(userObj.avatarUrl);
+    if (userObj.avatar_url) return String(userObj.avatar_url);
+  }
+  return readStoredAvatar();
+}
+
 function readStoredUser() {
   try {
     const raw = localStorage.getItem(USER_STORAGE_KEY);
@@ -121,7 +141,8 @@ function readStoredUser() {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
     if (!parsed.id && !parsed.email && !parsed.name && !parsed.fullName) return null;
-    return parsed;
+    const avatar = resolveUserAvatar(parsed);
+    return avatar ? { ...parsed, avatarUrl: avatar } : parsed;
   } catch {
     return null;
   }
@@ -145,7 +166,13 @@ function markSessionRegistered(userObj = null, token = "") {
     sessionStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
     sessionStorage.setItem(LAST_SIGNED_IN_STORAGE_KEY, String(now));
     if (userObj && typeof userObj === "object") {
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(userObj));
+      const mergedUser = { ...userObj };
+      const avatar = resolveUserAvatar(mergedUser);
+      if (avatar) {
+        mergedUser.avatarUrl = avatar;
+        localStorage.setItem(USER_AVATAR_STORAGE_KEY, avatar);
+      }
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(mergedUser));
     }
     if (token) {
       localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, String(token));
@@ -484,6 +511,9 @@ function clearAllSessionAndCaches() {
   try {
     localStorage.removeItem(SESSION_ACTIVE_STORAGE_KEY);
     localStorage.removeItem(USER_STORAGE_KEY);
+    localStorage.removeItem(USER_AVATAR_STORAGE_KEY);
+    localStorage.removeItem("cardnext_user_name");
+    localStorage.removeItem("cardnext_user_email");
     localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
     localStorage.removeItem(WALLET_CACHE_KEY);
     localStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
@@ -603,6 +633,29 @@ function MobileGiftCardSubNav({ activePage, setActivePage }) {
   );
 }
 
+function UserAvatarBadge({ src, initials, alt, className = "avatar-button" }) {
+  const [imgBroken, setImgBroken] = useState(false);
+
+  useEffect(() => {
+    setImgBroken(false);
+  }, [src]);
+
+  if (src && !imgBroken) {
+    return (
+      <span className={`${className} has-photo`}>
+        <img
+          src={src}
+          alt={alt || initials || "User avatar"}
+          onError={() => setImgBroken(true)}
+          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", borderRadius: "50%" }}
+        />
+      </span>
+    );
+  }
+
+  return <span className={className}>{initials}</span>;
+}
+
 function Header({
   activePage,
   onAddMoney,
@@ -643,6 +696,7 @@ function Header({
   const userName = isSignedIn
     ? (currentUser?.name || currentUser?.fullName || "User")
     : "Guest";
+  const userAvatar = isSignedIn ? resolveUserAvatar(currentUser) : "";
   const userInitials = isSignedIn
     ? (userName
         .split(" ")
@@ -790,7 +844,7 @@ function Header({
               aria-label="Account menu"
               aria-expanded={profileOpen}
             >
-              <span className="avatar-button">{userInitials}</span>
+              <UserAvatarBadge src={userAvatar} initials={userInitials} alt={userName} />
               <span className="account-name">{isSignedIn ? userName.split(" ")[0] : "Guest"}</span>
               <ChevronDown size={14} />
             </button>
@@ -943,7 +997,7 @@ function Header({
                 )}
                 <div className="mobile-popover-divider" />
                 <div className="mobile-popover-user-row">
-                  <span className="avatar-button">{userInitials}</span>
+                  <UserAvatarBadge src={userAvatar} initials={userInitials} alt={userName} />
                   <div className="mobile-user-details">
                     <strong>{isSignedIn ? userName : "Guest Preview"}</strong>
                     <span>{isSignedIn ? (currentUser?.email || "user@cardnext.io") : "Preview mode"}</span>
@@ -1897,6 +1951,34 @@ export default function Dashboard() {
   const loggedInUserId = isSignedIn && currentUser?.id ? Number(currentUser.id) : null;
   const userEmail = isSignedIn ? (currentUser?.email || "") : "";
 
+  const syncUserFromStorage = useCallback((detail = null) => {
+    const stored = readStoredUser();
+    const avatarFromDetail =
+      detail && typeof detail.avatarUrl === "string"
+        ? detail.avatarUrl
+        : resolveUserAvatar(stored);
+    const nameFromDetail =
+      detail && typeof detail.fullName === "string" ? detail.fullName : undefined;
+
+    if (!stored && !nameFromDetail && avatarFromDetail === undefined) {
+      currentUserRef.current = null;
+      setCurrentUser(null);
+      return;
+    }
+
+    const baseUser = stored || currentUserRef.current || {};
+    const nextUser = {
+      ...baseUser,
+      ...(nameFromDetail !== undefined ? { fullName: nameFromDetail, name: nameFromDetail } : {}),
+      ...(avatarFromDetail !== undefined
+        ? { avatarUrl: avatarFromDetail, avatar_url: avatarFromDetail }
+        : {}),
+    };
+
+    currentUserRef.current = nextUser;
+    setCurrentUser(nextUser);
+  }, []);
+
   const triggerLiveAlertToast = useCallback((notifItem) => {
     if (!notifItem) return;
     setLiveAlertToast({
@@ -2087,8 +2169,10 @@ export default function Dashboard() {
       }
 
       if (candidateUser) {
-        currentUserRef.current = candidateUser;
-        setCurrentUser(candidateUser);
+        const avatar = resolveUserAvatar(candidateUser);
+        const normalized = avatar ? { ...candidateUser, avatarUrl: avatar } : candidateUser;
+        currentUserRef.current = normalized;
+        setCurrentUser(normalized);
       }
 
       const emailToCheck = candidateUser?.email || "";
@@ -2100,10 +2184,11 @@ export default function Dashboard() {
           });
           const data = await readJsonIfOk(res);
           if (data?.success && data.user) {
-            candidateUser = data.user;
-            currentUserRef.current = data.user;
-            setCurrentUser(data.user);
-            markSessionRegistered(data.user, token);
+            const avatar = resolveUserAvatar(data.user) || resolveUserAvatar(candidateUser);
+            candidateUser = avatar ? { ...data.user, avatarUrl: avatar } : data.user;
+            currentUserRef.current = candidateUser;
+            setCurrentUser(candidateUser);
+            markSessionRegistered(candidateUser, token);
           }
         } catch {}
       }
@@ -2331,6 +2416,10 @@ export default function Dashboard() {
   }, [handleGoToAuth, handleGoToCardGod, revalidateAndEnterDashboard]);
 
   useEffect(() => {
+    const handleProfileUpdated = (event) => {
+      syncUserFromStorage(event?.detail || null);
+    };
+
     const handleWalletUpdated = (event) => {
       const hasUser = Boolean(currentUserRef.current || readStoredUser());
       if (event?.detail && Number.isFinite(Number(event.detail.walletBalance)) && hasUser) {
@@ -2363,7 +2452,7 @@ export default function Dashboard() {
         try {
           applyWalletPayload(JSON.parse(event.newValue));
         } catch {}
-      } else if (event.key === USER_STORAGE_KEY) {
+      } else if (event.key === USER_STORAGE_KEY || event.key === USER_AVATAR_STORAGE_KEY) {
         const nextUser = readStoredUser();
         currentUserRef.current = nextUser;
         setCurrentUser(nextUser);
@@ -2382,14 +2471,16 @@ export default function Dashboard() {
       }
     };
 
+    window.addEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
     window.addEventListener(WALLET_UPDATED_EVENT, handleWalletUpdated);
     window.addEventListener("storage", handleStorage);
 
     return () => {
+      window.removeEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
       window.removeEventListener(WALLET_UPDATED_EVENT, handleWalletUpdated);
       window.removeEventListener("storage", handleStorage);
     };
-  }, [applyWalletPayload, fetchActiveEsims, fetchNotifications]);
+  }, [applyWalletPayload, fetchActiveEsims, fetchNotifications, syncUserFromStorage]);
 
   useEffect(() => {
     if (!isSignedIn || activePage === "CardGod" || activePage === "Auth") return;
@@ -2403,9 +2494,11 @@ export default function Dashboard() {
         const res = await fetch(`${API_BASE_URL}/settings/profile/${encodeURIComponent(userEmail)}`, { signal });
         const data = await readJsonIfOk(res);
         if (data?.success && data.user) {
-          currentUserRef.current = data.user;
-          setCurrentUser(data.user);
-          markSessionRegistered(data.user, readSessionToken());
+          const avatar = resolveUserAvatar(data.user) || resolveUserAvatar(currentUserRef.current);
+          const merged = avatar ? { ...data.user, avatarUrl: avatar } : data.user;
+          currentUserRef.current = merged;
+          setCurrentUser(merged);
+          markSessionRegistered(merged, readSessionToken());
         }
       } catch (err) {
         if (err.name !== "AbortError") console.error("Profile fetch error:", err);
@@ -3062,7 +3155,8 @@ export default function Dashboard() {
 
           .account-pill-button { display: flex; align-items: center; gap: 8px; height: 40px; color: #333842; background: #fff; border: 1px solid var(--border); padding: 0 12px 0 4px; border-radius: 24px; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: var(--shadow); }
           .account-pill-button:hover { border-color: #d0c5b8; }
-          .avatar-button { width: 32px; height: 32px; border: 2px solid white; box-shadow: 0 0 0 1px var(--border); display: grid; place-items: center; border-radius: 50%; color: #fff; background: linear-gradient(145deg, #b48a68, #6d4935); font-size: 10.5px; font-weight: 800; flex-shrink: 0; }
+          .avatar-button { width: 32px; height: 32px; border: 2px solid white; box-shadow: 0 0 0 1px var(--border); display: grid; place-items: center; border-radius: 50%; color: #fff; background: linear-gradient(145deg, #b48a68, #6d4935); font-size: 10.5px; font-weight: 800; flex-shrink: 0; overflow: hidden; }
+          .avatar-button.has-photo { padding: 0; background: #fff; }
 
           .header-popover { position: absolute; top: calc(100% + 10px); right: 0; z-index: 300; width: 224px; padding: 16px; border: 1px solid #dfd7cb; border-radius: 14px; background: #ffffff; box-shadow: 0 20px 52px rgba(24, 18, 12, 0.2); animation: paneFadeIn 0.15s ease-out; }
           .header-popover strong { display: block; font-size: 12.5px; color: #20242b; }
