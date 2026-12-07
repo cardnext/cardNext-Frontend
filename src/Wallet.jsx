@@ -20,17 +20,29 @@ import {
   ShieldAlert,
   X,
   Download,
-  CheckCircle2
+  CheckCircle2,
+  CreditCard,
+  Globe,
+  Wallet as WalletIcon,
+  Lock,
+  Unlock,
+  ArrowRight
 } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
+const DEFAULT_USD_TO_NGN = 1355;
 
-const CURRENCIES = {
-  NGN: { symbol: "₦", rate: 1500, label: "NGN (₦)", name: "Nigerian Naira" },
+const buildCurrencies = (usdToNgn = DEFAULT_USD_TO_NGN) => ({
+  NGN: {
+    symbol: "₦",
+    rate: Number(usdToNgn) > 100 ? Number(usdToNgn) : DEFAULT_USD_TO_NGN,
+    label: "NGN (₦)",
+    name: "Nigerian Naira"
+  },
   USD: { symbol: "$", rate: 1, label: "USD ($)", name: "US Dollar" },
   EUR: { symbol: "€", rate: 0.92, label: "EUR (€)", name: "Euro" },
   GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" }
-};
+});
 
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
@@ -38,10 +50,38 @@ const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 const EMPTY_BALANCE_DATA = {
   walletBalance: 0,
   netWorthUSD: 0,
+  usdToNgnRate: DEFAULT_USD_TO_NGN,
   liquidity: "₦0.00",
   accountNumber: null,
   accountName: ""
 };
+
+const ZIIROPAY_SERVICES = [
+  {
+    id: "cards",
+    title: "Virtual USD Cards",
+    tag: "CARDS",
+    description: "Issue cards, fund in USD, and freeze or unfreeze.",
+    cta: "Cards",
+    icon: CreditCard
+  },
+  {
+    id: "stablecoins",
+    title: "Stablecoins",
+    tag: "COINS",
+    description: "Get deposit addresses and send USDT or USDC.",
+    cta: "Coins",
+    icon: WalletIcon
+  },
+  {
+    id: "remittance",
+    title: "Global Payouts",
+    tag: "FX PAYOUT",
+    description: "Check FX quotes and send international transfers.",
+    cta: "Payouts",
+    icon: Globe
+  }
+];
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -63,7 +103,7 @@ function formatTxLabel(tx) {
     if (typeof meta === "string") {
       try {
         meta = JSON.parse(meta);
-      } catch (_) {
+      } catch {
         meta = {};
       }
     }
@@ -101,6 +141,11 @@ export default function WalletPage({
     isGuestPreview || !currentUser ? "" : readStoredUserId(currentUser)
   );
 
+  const [usdToNgnRate, setUsdToNgnRate] = useState(DEFAULT_USD_TO_NGN);
+  const fxRateRef = useRef(DEFAULT_USD_TO_NGN);
+  fxRateRef.current = usdToNgnRate;
+  const currencies = buildCurrencies(usdToNgnRate);
+
   const triggerAuthPrompt = useCallback(
     (actionLabel = "wallet actions") => {
       if (typeof onGuestAction === "function") {
@@ -116,32 +161,35 @@ export default function WalletPage({
 
   const [balanceData, setBalanceData] = useState(() => {
     if (isGuestPreview || !currentUser) return EMPTY_BALANCE_DATA;
-    const cached = localStorage.getItem(WALLET_CACHE_KEY);
-    if (cached) {
-      try {
+    try {
+      const cached = localStorage.getItem(WALLET_CACHE_KEY);
+      if (cached) {
         const parsed = JSON.parse(cached);
         return parsed.balanceData || EMPTY_BALANCE_DATA;
-      } catch {}
-    }
+      }
+    } catch {}
     return EMPTY_BALANCE_DATA;
   });
 
   const [transactions, setTransactions] = useState(() => {
     if (isGuestPreview || !currentUser) return [];
-    const cached = localStorage.getItem(WALLET_CACHE_KEY);
-    if (cached) {
-      try {
+    try {
+      const cached = localStorage.getItem(WALLET_CACHE_KEY);
+      if (cached) {
         const parsed = JSON.parse(cached);
         return Array.isArray(parsed.transactions) ? parsed.transactions : [];
-      } catch {}
-    }
+      }
+    } catch {}
     return [];
   });
 
   const [provisioningAccount, setProvisioningAccount] = useState(false);
-
   const [isBalanceHidden, setIsBalanceHidden] = useState(() => {
-    return localStorage.getItem("cardnext_balance_hidden") === "true";
+    try {
+      return localStorage.getItem("cardnext_balance_hidden") === "true";
+    } catch {
+      return false;
+    }
   });
 
   const [animatingDrop, setAnimatingDrop] = useState(false);
@@ -184,20 +232,38 @@ export default function WalletPage({
   const [transferError, setTransferError] = useState("");
   const [transferSuccess, setTransferSuccess] = useState("");
 
+  // ZiiroPay State
+  const [activeZiiroService, setActiveZiiroService] = useState(null);
+  const [ziiroCards, setZiiroCards] = useState([]);
+  const [cardFundAmounts, setCardFundAmounts] = useState({});
+  const [coinAsset, setCoinAsset] = useState("USDT");
+  const [coinNetwork, setCoinNetwork] = useState("TRC20");
+  const [coinDepositAddress, setCoinDepositAddress] = useState("");
+  const [coinSendAddress, setCoinSendAddress] = useState("");
+  const [coinSendAmount, setCoinSendAmount] = useState("");
+  const [remitCountry, setRemitCountry] = useState("United Kingdom");
+  const [remitMethod, setRemitMethod] = useState("Bank Transfer");
+  const [remitAmountUsd, setRemitAmountUsd] = useState("");
+  const [remitRecipientName, setRemitRecipientName] = useState("");
+  const [remitRecipientAccount, setRemitRecipientAccount] = useState("");
+  const [remitQuote, setRemitQuote] = useState(null);
+  const [ziiroStatusNote, setZiiroStatusNote] = useState("");
+  const [ziiroLoading, setZiiroLoading] = useState(false);
+
   const storageKeyBeneficiaries = `cardnext_saved_beneficiaries_${userId || "guest"}`;
   const [savedBeneficiaries, setSavedBeneficiaries] = useState(() => {
     if (isGuestPreview || !currentUser) return [];
     const activeId = readStoredUserId(currentUser);
     if (!activeId) return [];
-    const cached =
-      localStorage.getItem(`cardnext_saved_beneficiaries_${activeId}`) ||
-      localStorage.getItem("cardnext_saved_beneficiaries");
-    if (cached) {
-      try {
+    try {
+      const cached =
+        localStorage.getItem(`cardnext_saved_beneficiaries_${activeId}`) ||
+        localStorage.getItem("cardnext_saved_beneficiaries");
+      if (cached) {
         const parsed = JSON.parse(cached);
         return Array.isArray(parsed) ? parsed : [];
-      } catch {}
-    }
+      }
+    } catch {}
     return [];
   });
 
@@ -209,6 +275,22 @@ export default function WalletPage({
   const [tsqRef, setTsqRef] = useState("");
   const [tsqResult, setTsqResult] = useState(null);
   const [checkingTsq, setCheckingTsq] = useState(false);
+
+  const fetchLiveFxRate = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/wallet/fx-rate`);
+      const data = await res.json();
+      if (data?.success && Number(data.usdToNgn) > 100) {
+        setUsdToNgnRate(Number(data.usdToNgn));
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    fetchLiveFxRate();
+    const timer = setInterval(fetchLiveFxRate, 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [fetchLiveFxRate]);
 
   const broadcastWalletState = useCallback(
     (nextBalData, nextTxs, extraDetail = {}) => {
@@ -258,7 +340,7 @@ export default function WalletPage({
     setTimeout(() => {
       setShowTopUpModal(false);
       setIsClosingTopUpModal(false);
-    }, 300);
+    }, 280);
   }, []);
 
   const closeTransferModalSleekly = useCallback(() => {
@@ -273,17 +355,17 @@ export default function WalletPage({
       setSelectedBank(null);
       setBeneficiaryName("");
       setTransferError("");
-    }, 300);
+    }, 280);
   }, []);
 
   const triggerWaterDropAnimation = useCallback((amountAdded) => {
     setAnimatingDrop(true);
     setLatestCreditNotification(
-      `+₦${Number(amountAdded).toLocaleString()} Received!`
+      `+₦${Number(amountAdded).toLocaleString()} Received`
     );
     setTimeout(() => {
       setAnimatingDrop(false);
-    }, 3500);
+    }, 3200);
   }, []);
 
   const provisionVirtualAccountQuietly = useCallback(
@@ -307,7 +389,7 @@ export default function WalletPage({
           broadcastWalletState(updatedBal, currentTxs);
         }
       } catch (err) {
-        console.error("Quiet virtual account error:", err);
+        console.error("Virtual account error:", err);
       } finally {
         setProvisioningAccount(false);
       }
@@ -338,6 +420,10 @@ export default function WalletPage({
         const txData = await txRes.json();
 
         if (balData?.success) {
+          if (Number(balData.usdToNgnRate) > 100) {
+            setUsdToNgnRate(Number(balData.usdToNgnRate));
+          }
+
           const newBal = Number(balData.walletBalance || 0);
           const oldBal = Number(previousBalanceRef.current || 0);
 
@@ -378,16 +464,16 @@ export default function WalletPage({
   );
 
   const loadCachedOrFetchBanks = useCallback(async () => {
-    const cachedBanks = localStorage.getItem("cardnext_banks_cache");
-    if (cachedBanks) {
-      try {
+    try {
+      const cachedBanks = localStorage.getItem("cardnext_banks_cache");
+      if (cachedBanks) {
         const parsed = JSON.parse(cachedBanks);
         if (Array.isArray(parsed) && parsed.length > 0) {
           setBanks(parsed);
           setFilteredBanks(parsed);
         }
-      } catch {}
-    }
+      }
+    } catch {}
 
     try {
       const res = await fetch(`${API_BASE}/api/wallet/banks`);
@@ -421,13 +507,31 @@ export default function WalletPage({
 
           setBanks(formatted);
           setFilteredBanks(formatted);
-          localStorage.setItem("cardnext_banks_cache", JSON.stringify(formatted));
+          try {
+            localStorage.setItem("cardnext_banks_cache", JSON.stringify(formatted));
+          } catch {}
         }
       }
     } catch (err) {
-      console.error("Failed to load background banks:", err);
+      console.error("Failed to load banks:", err);
     }
   }, []);
+
+  const fetchZiiroCards = useCallback(
+    async (targetUserId) => {
+      if (isGuest || !targetUserId) return;
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/wallet/ziiropay/cards/${targetUserId}`
+        );
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.cards)) {
+          setZiiroCards(data.cards);
+        }
+      } catch {}
+    },
+    [isGuest]
+  );
 
   useEffect(() => {
     if (isGuest) {
@@ -435,11 +539,13 @@ export default function WalletPage({
       setBalanceData(EMPTY_BALANCE_DATA);
       setTransactions([]);
       setSavedBeneficiaries([]);
+      setZiiroCards([]);
       previousBalanceRef.current = 0;
       setShowTopUpModal(false);
       setShowTransferModal(false);
       setShowTsqModal(false);
       setSelectedReceiptTx(null);
+      setActiveZiiroService(null);
       return;
     }
 
@@ -458,15 +564,17 @@ export default function WalletPage({
 
     fetchWalletData(activeUserId, true);
     loadCachedOrFetchBanks();
+    fetchZiiroCards(activeUserId);
 
     const applyExternalWalletUpdate = (detail) => {
+      const activeRate = fxRateRef.current;
       const nextBalObj =
         detail?.balanceData ||
         (typeof detail?.walletBalance === "number"
           ? {
               ...balanceDataRef.current,
               walletBalance: detail.walletBalance,
-              netWorthUSD: detail.walletBalance / 1500,
+              netWorthUSD: detail.walletBalance / activeRate,
               liquidity: `₦${Number(detail.walletBalance).toLocaleString()}`
             }
           : null);
@@ -551,6 +659,7 @@ export default function WalletPage({
     currentUser,
     fetchWalletData,
     loadCachedOrFetchBanks,
+    fetchZiiroCards,
     triggerWaterDropAnimation,
     closeTopUpModalSleekly
   ]);
@@ -558,22 +667,24 @@ export default function WalletPage({
   const togglePrivacyMode = () => {
     const nextVal = !isBalanceHidden;
     setIsBalanceHidden(nextVal);
-    localStorage.setItem("cardnext_balance_hidden", String(nextVal));
+    try {
+      localStorage.setItem("cardnext_balance_hidden", String(nextVal));
+    } catch {}
   };
 
   const formatCurrencyValue = useCallback(
     (amountInNGN, ignorePrivacy = false) => {
       if (isBalanceHidden && !ignorePrivacy) return "••••••••";
       const numericNGN = Number(amountInNGN || 0);
-      const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-      const amountInUSD = numericNGN / CURRENCIES.NGN.rate;
+      const curr = currencies[currentCurrency] || currencies.NGN;
+      const amountInUSD = numericNGN / currencies.NGN.rate;
       const converted = amountInUSD * curr.rate;
       return `${curr.symbol}${converted.toLocaleString(undefined, {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
       })}`;
     },
-    [currentCurrency, isBalanceHidden]
+    [currentCurrency, isBalanceHidden, currencies]
   );
 
   const handleBankSearch = (query) => {
@@ -610,27 +721,13 @@ export default function WalletPage({
         if (name) {
           setBeneficiaryName(name);
         } else {
-          setTransferError(
-            "We couldn't verify this account name. Please check the account number and bank."
-          );
+          setTransferError("Could not verify account name.");
         }
       } else {
-        const rawMsg = data?.message || "";
-        if (
-          rawMsg.toLowerCase().includes("name enquiry") ||
-          rawMsg.toLowerCase().includes("not satisfied")
-        ) {
-          setTransferError(
-            "We couldn't find an account with that number at this bank. Please double-check the digits."
-          );
-        } else {
-          setTransferError(
-            rawMsg || "Unable to verify account. Please check the details."
-          );
-        }
+        setTransferError(data?.message || "Account verification failed.");
       }
     } catch {
-      setTransferError("Network issue while verifying account. Please try again.");
+      setTransferError("Network error while verifying account.");
     } finally {
       setVerifyingName(false);
     }
@@ -691,7 +788,9 @@ export default function WalletPage({
       ...existing
     ].slice(0, 6);
     setSavedBeneficiaries(updated);
-    localStorage.setItem(storageKeyBeneficiaries, JSON.stringify(updated));
+    try {
+      localStorage.setItem(storageKeyBeneficiaries, JSON.stringify(updated));
+    } catch {}
   };
 
   const removeSavedBeneficiary = (e, accNum, bankCode) => {
@@ -701,7 +800,9 @@ export default function WalletPage({
     );
     setSavedBeneficiaries(updated);
     if (!isGuest) {
-      localStorage.setItem(storageKeyBeneficiaries, JSON.stringify(updated));
+      try {
+        localStorage.setItem(storageKeyBeneficiaries, JSON.stringify(updated));
+      } catch {}
     }
   };
 
@@ -729,16 +830,12 @@ export default function WalletPage({
       !transferAmt ||
       transferAmt <= 0
     ) {
-      setTransferError(
-        "Please fill in all required transfer fields and select a bank."
-      );
+      setTransferError("Select a bank, account number, and valid amount.");
       return;
     }
 
     if (transferAmt > Number(balanceData.walletBalance || 0)) {
-      setTransferError(
-        "Insufficient wallet balance for this transfer amount."
-      );
+      setTransferError("Insufficient wallet balance.");
       return;
     }
 
@@ -789,7 +886,7 @@ export default function WalletPage({
           txRecord: optimisticTx
         });
         setTransferSuccess(
-          `₦${transferAmt.toLocaleString()} has been sent to ${resolvedRecipient}.`
+          `₦${transferAmt.toLocaleString()} sent to ${resolvedRecipient}.`
         );
         setTransferSuccessState(true);
 
@@ -804,7 +901,7 @@ export default function WalletPage({
         const optimisticBal = {
           ...balanceDataRef.current,
           walletBalance: nextNumericBal,
-          netWorthUSD: nextNumericBal / 1500,
+          netWorthUSD: nextNumericBal / usdToNgnRate,
           liquidity: `₦${nextNumericBal.toLocaleString()}`
         };
 
@@ -822,9 +919,274 @@ export default function WalletPage({
         setTransferError(data?.message || "Transfer failed.");
       }
     } catch {
-      setTransferError("Server error during fund transfer.");
+      setTransferError("Network error during transfer.");
     } finally {
       setTransferring(false);
+    }
+  };
+
+  // ZiiroPay Handlers
+  const handleOpenZiiroService = (serviceId) => {
+    if (isGuest) {
+      triggerAuthPrompt("ZiiroPay Services");
+      return;
+    }
+    setZiiroStatusNote("");
+    setRemitQuote(null);
+    setActiveZiiroService(serviceId);
+    if (serviceId === "cards" && userId) {
+      fetchZiiroCards(userId);
+    }
+  };
+
+  const handleCreateZiiroCard = async () => {
+    setZiiroLoading(true);
+    setZiiroStatusNote("");
+    try {
+      const res = await fetch(`${API_BASE}/api/wallet/ziiropay/cards/issue`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: Number(userId),
+          currency: "USD"
+        })
+      });
+      const data = await res.json();
+      if (data?.success && data.card) {
+        setZiiroCards((prev) => [data.card, ...prev]);
+        setZiiroStatusNote(`Issued ${data.card.label} (•••• ${data.card.last4}).`);
+      } else {
+        setZiiroStatusNote(data?.message || "Could not issue card.");
+      }
+    } catch {
+      setZiiroStatusNote("Network error issuing card.");
+    } finally {
+      setZiiroLoading(false);
+    }
+  };
+
+  const handleToggleZiiroCardFreeze = async (card) => {
+    setZiiroLoading(true);
+    setZiiroStatusNote("");
+    try {
+      const nextStatus = card.status === "ACTIVE" ? "FROZEN" : "ACTIVE";
+      const res = await fetch(
+        `${API_BASE}/api/wallet/ziiropay/cards/${encodeURIComponent(
+          card.id
+        )}/freeze`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: Number(userId),
+            status: nextStatus
+          })
+        }
+      );
+      const data = await res.json();
+      if (data?.success) {
+        setZiiroCards((prev) =>
+          prev.map((c) =>
+            c.id === card.id ? { ...c, status: data.status } : c
+          )
+        );
+        setZiiroStatusNote(`Card ${data.status.toLowerCase()}.`);
+      }
+    } catch {
+      setZiiroStatusNote("Network error updating card.");
+    } finally {
+      setZiiroLoading(false);
+    }
+  };
+
+  const handleFundZiiroCard = async (card) => {
+    const amt = Number(cardFundAmounts[card.id] || "");
+    if (!amt || amt <= 0) return;
+    setZiiroLoading(true);
+    setZiiroStatusNote("");
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/wallet/ziiropay/cards/${encodeURIComponent(
+          card.id
+        )}/fund`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: Number(userId),
+            amountUsd: amt
+          })
+        }
+      );
+      const data = await res.json();
+      if (data?.success) {
+        setZiiroCards((prev) =>
+          prev.map((c) =>
+            c.id === card.id
+              ? {
+                  ...c,
+                  balanceUsd: Number(data.cardBalanceUsd ?? c.balanceUsd + amt)
+                }
+              : c
+          )
+        );
+        setCardFundAmounts((prev) => ({ ...prev, [card.id]: "" }));
+        setZiiroStatusNote(
+          `Funded $${amt.toFixed(2)} at ₦${Number(
+            data.rateUsed || usdToNgnRate
+          ).toLocaleString()}/$.`
+        );
+        fetchWalletData(userId, false);
+      } else {
+        setZiiroStatusNote(data?.message || "Failed to fund card.");
+      }
+    } catch {
+      setZiiroStatusNote("Network error funding card.");
+    } finally {
+      setZiiroLoading(false);
+    }
+  };
+
+  const handleGenerateCoinAddress = async () => {
+    setZiiroLoading(true);
+    setZiiroStatusNote("");
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/wallet/ziiropay/coins/deposit-address`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: Number(userId),
+            asset: coinAsset,
+            network: coinNetwork
+          })
+        }
+      );
+      const data = await res.json();
+      if (data?.success && data.address) {
+        setCoinDepositAddress(data.address);
+        setZiiroStatusNote(`${data.asset} (${data.network}) address ready.`);
+      } else {
+        setZiiroStatusNote(data?.message || "Could not generate address.");
+      }
+    } catch {
+      setZiiroStatusNote("Network error generating address.");
+    } finally {
+      setZiiroLoading(false);
+    }
+  };
+
+  const handleSendCoin = async (e) => {
+    e.preventDefault();
+    const amt = Number(coinSendAmount);
+    if (!coinSendAddress.trim() || !amt || amt <= 0) return;
+    setZiiroLoading(true);
+    setZiiroStatusNote("");
+    try {
+      const res = await fetch(`${API_BASE}/api/wallet/ziiropay/coins/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: Number(userId),
+          asset: coinAsset,
+          network: coinNetwork,
+          recipientAddress: coinSendAddress.trim(),
+          amount: amt
+        })
+      });
+      const data = await res.json();
+      if (data?.success) {
+        setZiiroStatusNote(`Sent ${amt} ${coinAsset} (${coinNetwork}).`);
+        setCoinSendAddress("");
+        setCoinSendAmount("");
+        fetchWalletData(userId, false);
+      } else {
+        setZiiroStatusNote(data?.message || "Failed to send coins.");
+      }
+    } catch {
+      setZiiroStatusNote("Network error sending coins.");
+    } finally {
+      setZiiroLoading(false);
+    }
+  };
+
+  const handleRemittanceQuote = async () => {
+    const usd = Number(remitAmountUsd);
+    if (!usd || usd <= 0) return;
+    setZiiroLoading(true);
+    setZiiroStatusNote("");
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/wallet/ziiropay/remittance/quote`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            country: remitCountry,
+            method: remitMethod,
+            amountUsd: usd
+          })
+        }
+      );
+      const data = await res.json();
+      if (data?.success && data.quote) {
+        setRemitQuote(data.quote);
+      } else {
+        setZiiroStatusNote(data?.message || "Failed to get quote.");
+      }
+    } catch {
+      setZiiroStatusNote("Network error fetching quote.");
+    } finally {
+      setZiiroLoading(false);
+    }
+  };
+
+  const handleRemittanceSend = async (e) => {
+    e.preventDefault();
+    const usd = Number(remitAmountUsd);
+    if (!usd || usd <= 0) return;
+    if (!remitRecipientName.trim() || !remitRecipientAccount.trim()) {
+      await handleRemittanceQuote();
+      setZiiroStatusNote("Quote updated. Enter recipient details to send.");
+      return;
+    }
+
+    setZiiroLoading(true);
+    setZiiroStatusNote("");
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/wallet/ziiropay/remittance/send`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: Number(userId),
+            country: remitCountry,
+            method: remitMethod,
+            amountUsd: usd,
+            recipientName: remitRecipientName.trim(),
+            recipientAccount: remitRecipientAccount.trim()
+          })
+        }
+      );
+      const data = await res.json();
+      if (data?.success) {
+        setZiiroStatusNote(
+          `Sent $${usd.toFixed(2)} to ${remitRecipientName.trim()}.`
+        );
+        setRemitAmountUsd("");
+        setRemitRecipientName("");
+        setRemitRecipientAccount("");
+        setRemitQuote(null);
+        fetchWalletData(userId, false);
+      } else {
+        setZiiroStatusNote(data?.message || "Payout failed.");
+      }
+    } catch {
+      setZiiroStatusNote("Network error sending payout.");
+    } finally {
+      setZiiroLoading(false);
     }
   };
 
@@ -849,7 +1211,7 @@ export default function WalletPage({
     } catch {
       setTsqResult({
         success: false,
-        message: "Network error checking transaction status."
+        message: "Network error checking status."
       });
     } finally {
       setCheckingTsq(false);
@@ -935,9 +1297,7 @@ export default function WalletPage({
       color: #d8c7b4;
       margin-top: 4px;
     }
-    .invoice-tag {
-      text-align: right;
-    }
+    .invoice-tag { text-align: right; }
     .invoice-tag span {
       display: inline-block;
       padding: 4px 10px;
@@ -956,9 +1316,7 @@ export default function WalletPage({
       margin-top: 8px;
       font-family: monospace;
     }
-    .invoice-body {
-      padding: 28px 32px;
-    }
+    .invoice-body { padding: 28px 32px; }
     .amount-banner {
       background: #faf8f5;
       border: 1px solid #ece6dc;
@@ -995,12 +1353,8 @@ export default function WalletPage({
       border-collapse: collapse;
       font-size: 13px;
     }
-    .meta-table tr {
-      border-bottom: 1px solid #f0ece6;
-    }
-    .meta-table tr:last-child {
-      border-bottom: 0;
-    }
+    .meta-table tr { border-bottom: 1px solid #f0ece6; }
+    .meta-table tr:last-child { border-bottom: 0; }
     .meta-table td {
       padding: 12px 4px;
       vertical-align: top;
@@ -1053,32 +1407,30 @@ export default function WalletPage({
     <div class="invoice-header">
       <div>
         <div class="brand-mark">CardNEXT INVOICE</div>
-        <div class="brand-sub">Official Wallet &amp; Banking Receipt</div>
+        <div class="brand-sub">Official Wallet Receipt</div>
       </div>
       <div class="invoice-tag">
-        <span>Verified Receipt</span>
+        <span>Verified</span>
         <p>${escapeHtml(refCode)}</p>
       </div>
     </div>
-
     <div class="invoice-body">
       <div class="amount-banner">
-        <div class="amount-label">Settled Amount (${escapeHtml(currentCurrency)})</div>
+        <div class="amount-label">Amount (${escapeHtml(currentCurrency)})</div>
         <div class="amount-value">${escapeHtml(formattedAmount)}</div>
         <div class="status-pill">${escapeHtml(statusLabel)}</div>
       </div>
-
       <table class="meta-table">
         <tr>
-          <td class="meta-key">Transaction Type</td>
+          <td class="meta-key">Type</td>
           <td class="meta-val">${escapeHtml(txTypeLabel)}</td>
         </tr>
         <tr>
-          <td class="meta-key">Reference ID</td>
+          <td class="meta-key">Reference</td>
           <td class="meta-val mono">${escapeHtml(refCode)}</td>
         </tr>
         <tr>
-          <td class="meta-key">Date &amp; Time</td>
+          <td class="meta-key">Date</td>
           <td class="meta-val">${escapeHtml(txDateString)}</td>
         </tr>
         <tr>
@@ -1086,14 +1438,13 @@ export default function WalletPage({
           <td class="meta-val">${escapeHtml(holderName)}</td>
         </tr>
         <tr>
-          <td class="meta-key">Wallet / Rail</td>
+          <td class="meta-key">Rail</td>
           <td class="meta-val">${escapeHtml(accountLine)}</td>
         </tr>
       </table>
     </div>
-
     <div class="invoice-footer">
-      <span>Generated by CardNEXT · support@cardnext.ng</span>
+      <span>CardNEXT · support@cardnext.ng</span>
       <button type="button" class="print-btn" onclick="window.print()">Print / Save PDF</button>
     </div>
   </div>
@@ -1113,7 +1464,7 @@ export default function WalletPage({
         document.body.removeChild(link);
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       } catch (err) {
-        console.error("Failed to download CardNEXT invoice:", err);
+        console.error("Failed to download invoice:", err);
       }
 
       setDownloadedInvoiceRef(refCode);
@@ -1160,14 +1511,17 @@ export default function WalletPage({
 
   const handleRefreshClick = () => {
     if (isGuest) {
-      triggerAuthPrompt("Refresh Wallet Ledger");
+      triggerAuthPrompt("Refresh Ledger");
       return;
     }
+    fetchLiveFxRate();
     fetchWalletData(userId, true);
   };
 
   const displayedWalletBalance = isGuest ? 0 : balanceData.walletBalance;
-  const displayedNetWorthUSD = isGuest ? 0 : balanceData.netWorthUSD;
+  const displayedNetWorthUSD = isGuest
+    ? 0
+    : Number(displayedWalletBalance || 0) / usdToNgnRate;
   const displayedAccountNumber = isGuest ? null : balanceData.accountNumber;
   const displayedTransactions = isGuest ? [] : transactions;
 
@@ -1178,7 +1532,7 @@ export default function WalletPage({
           width: 100%;
           display: flex;
           flex-direction: column;
-          gap: 24px;
+          gap: 16px;
           font-family: inherit;
           overflow: visible;
         }
@@ -1186,7 +1540,7 @@ export default function WalletPage({
         .elite-wallet-wrapper input,
         .elite-wallet-wrapper textarea,
         .elite-wallet-wrapper select {
-          font-size: 16px;
+          font-size: 15px;
         }
 
         .elite-top-full {
@@ -1197,14 +1551,14 @@ export default function WalletPage({
         }
 
         .wallet-hero-pane {
-          padding: 32px 34px;
+          padding: 26px 28px;
           display: flex;
           flex-direction: column;
           justify-content: space-between;
           border-radius: 18px;
           background: linear-gradient(135deg, #ffffff 0%, #fcfbf9 100%);
           color: #202633;
-          box-shadow: 0 12px 32px rgba(45, 33, 20, 0.05);
+          box-shadow: 0 10px 28px rgba(45, 33, 20, 0.05);
           border: 1px solid #e6e1d7;
           position: relative;
         }
@@ -1228,7 +1582,7 @@ export default function WalletPage({
           font-size: 10px;
           color: #713b17;
           font-weight: 800;
-          letter-spacing: 1.3px;
+          letter-spacing: 1.2px;
           text-transform: uppercase;
           background: #f6efe6;
           border: 1px solid #e6d8c6;
@@ -1254,8 +1608,8 @@ export default function WalletPage({
         }
 
         .wallet-balance-hero-wrap {
-          margin: 18px 0 10px;
-          padding-bottom: 14px;
+          margin: 14px 0 10px;
+          padding-bottom: 12px;
           border-bottom: 1px solid #f0ece4;
         }
 
@@ -1267,7 +1621,7 @@ export default function WalletPage({
         }
 
         .wallet-meta-badge {
-          font-size: 11.5px;
+          font-size: 11px;
           color: #5a606a;
           font-weight: 650;
           background: #faf9f6;
@@ -1286,7 +1640,7 @@ export default function WalletPage({
         .wallet-actions-row {
           display: flex;
           gap: 10px;
-          margin-top: 22px;
+          margin-top: 18px;
           flex-wrap: wrap;
         }
 
@@ -1300,15 +1654,18 @@ export default function WalletPage({
           font-weight: 700;
           font-size: 12px;
           cursor: pointer;
-          transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+          transition: all 0.18s ease;
           border: none;
-          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
           white-space: nowrap;
         }
 
-        .elite-action-btn:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+        .elite-action-btn:hover:not(:disabled) {
+          transform: translateY(-1px);
+        }
+
+        .elite-action-btn:disabled {
+          opacity: 0.65;
+          cursor: not-allowed;
         }
 
         .elite-action-btn.primary {
@@ -1316,7 +1673,7 @@ export default function WalletPage({
           color: #fff;
           box-shadow: 0 4px 12px rgba(113, 59, 23, 0.18);
         }
-        .elite-action-btn.primary:hover {
+        .elite-action-btn.primary:hover:not(:disabled) {
           background: #542a12;
         }
 
@@ -1343,15 +1700,149 @@ export default function WalletPage({
           border: 1px solid #e9e7e2;
         }
 
+        .ziiro-hub-card {
+          padding: 18px 22px;
+          border-radius: 16px;
+          background: linear-gradient(135deg, #ffffff 0%, #fcfaf6 100%);
+          border: 1px solid #e6dfd3;
+          box-shadow: 0 6px 20px rgba(37, 30, 22, 0.03);
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+
+        .ziiro-hub-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .ziiro-hub-title {
+          font-size: 14px;
+          font-weight: 850;
+          color: #202633;
+          margin: 0;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+
+        .ziiro-hub-pill {
+          font-size: 9.5px;
+          font-weight: 800;
+          letter-spacing: 0.8px;
+          text-transform: uppercase;
+          color: #713b17;
+          background: #f6efe6;
+          border: 1px solid #e5d8c7;
+          padding: 3px 9px;
+          border-radius: 999px;
+        }
+
+        .ziiro-hub-sub {
+          font-size: 11px;
+          color: #7a808a;
+          margin: 2px 0 0;
+        }
+
+        .ziiro-services-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 10px;
+        }
+
+        .ziiro-service-tile {
+          background: #faf9f6;
+          border: 1px solid #ebe5db;
+          border-radius: 13px;
+          padding: 13px 14px;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          gap: 10px;
+          transition: border-color 0.16s ease, background 0.16s ease;
+        }
+
+        .ziiro-service-tile:hover {
+          background: #fdfbf7;
+          border-color: #d6c3a9;
+        }
+
+        .ziiro-tile-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+        }
+
+        .ziiro-tile-icon {
+          width: 30px;
+          height: 30px;
+          border-radius: 8px;
+          background: #f6efe6;
+          border: 1px solid #e5d8c7;
+          color: #713b17;
+          display: grid;
+          place-items: center;
+          flex-shrink: 0;
+        }
+
+        .ziiro-tile-tag {
+          font-size: 9px;
+          font-weight: 800;
+          letter-spacing: 0.7px;
+          color: #713b17;
+          text-transform: uppercase;
+        }
+
+        .ziiro-tile-name {
+          font-size: 13px;
+          font-weight: 800;
+          color: #202633;
+          margin: 8px 0 2px;
+        }
+
+        .ziiro-tile-desc {
+          font-size: 11px;
+          color: #6b7280;
+          line-height: 1.35;
+          margin: 0;
+        }
+
+        .ziiro-tile-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          width: 100%;
+          padding: 7px 11px;
+          border-radius: 9px;
+          border: 1px solid #e5dfd5;
+          background: #ffffff;
+          color: #713b17;
+          font-size: 11px;
+          font-weight: 750;
+          cursor: pointer;
+          transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }
+
+        .ziiro-tile-btn:hover {
+          background: #713b17;
+          border-color: #713b17;
+          color: #ffffff;
+        }
+
         .wallet-ledger-card {
           display: flex;
           flex-direction: column;
-          gap: 18px;
-          padding: 28px;
+          gap: 14px;
+          padding: 22px 24px;
           border-radius: 16px;
           border: 1px solid #e9e7e2;
           background: #fff;
-          box-shadow: 0 7px 24px rgba(37, 30, 22, 0.035);
+          box-shadow: 0 6px 20px rgba(37, 30, 22, 0.03);
         }
 
         .wallet-ledger-header {
@@ -1362,7 +1853,7 @@ export default function WalletPage({
         }
 
         .wallet-ledger-title {
-          font-size: 16px;
+          font-size: 15px;
           font-weight: 800;
           color: #202633;
           margin: 0;
@@ -1377,16 +1868,16 @@ export default function WalletPage({
         .wallet-ledger-list {
           display: flex;
           flex-direction: column;
-          gap: 10px;
-          max-height: 380px;
+          gap: 8px;
+          max-height: 360px;
           overflow-y: auto;
         }
 
         .wallet-tx-item {
           display: flex;
           flex-direction: column;
-          gap: 8px;
-          padding: 14px 16px;
+          gap: 7px;
+          padding: 12px 14px;
           background: #faf9f6;
           border-radius: 12px;
           border: 1px solid #f0ece6;
@@ -1408,14 +1899,14 @@ export default function WalletPage({
         .wallet-tx-left {
           display: flex;
           align-items: center;
-          gap: 14px;
+          gap: 12px;
           min-width: 0;
           flex: 1;
         }
 
         .wallet-tx-icon {
-          width: 36px;
-          height: 36px;
+          width: 34px;
+          height: 34px;
           border-radius: 10px;
           display: grid;
           place-items: center;
@@ -1437,7 +1928,7 @@ export default function WalletPage({
         }
 
         .wallet-tx-type {
-          font-size: 13px;
+          font-size: 12.5px;
           display: block;
           color: #202633;
           font-weight: 700;
@@ -1455,12 +1946,12 @@ export default function WalletPage({
         .wallet-tx-right {
           display: flex;
           align-items: center;
-          gap: 12px;
+          gap: 10px;
           flex-shrink: 0;
         }
 
         .wallet-tx-amount {
-          font-size: 13px;
+          font-size: 12.5px;
           font-weight: 750;
           white-space: nowrap;
           font-variant-numeric: tabular-nums;
@@ -1480,14 +1971,14 @@ export default function WalletPage({
           gap: 6px;
           flex-wrap: wrap;
           border-top: 1px dashed #e6e0d6;
-          padding-top: 8px;
+          padding-top: 7px;
         }
 
         .wallet-tx-action-btn {
           display: inline-flex;
           align-items: center;
           gap: 4px;
-          padding: 5px 9px;
+          padding: 4px 9px;
           border-radius: 8px;
           font-size: 10.5px;
           font-weight: 700;
@@ -1524,7 +2015,7 @@ export default function WalletPage({
           background: #ffffff;
           border: 1px solid #e6e0d6;
           border-radius: 10px;
-          padding: 9px 11px;
+          padding: 8px 10px;
           display: flex;
           flex-direction: column;
           gap: 4px;
@@ -1545,7 +2036,7 @@ export default function WalletPage({
         .wallet-tx-summary-top code {
           background: #faf8f5;
           border: 1px solid #ece6dc;
-          padding: 1.5px 6px;
+          padding: 1px 6px;
           border-radius: 5px;
           font-size: 10px;
           color: #374151;
@@ -1555,46 +2046,36 @@ export default function WalletPage({
         .wallet-tx-summary-box p {
           margin: 0;
           font-size: 11px;
-          line-height: 1.45;
+          line-height: 1.4;
           color: #374151;
-        }
-
-        .wallet-tx-summary-box b {
-          color: #111827;
-          font-weight: 750;
         }
 
         @keyframes cardNextBrownGlow {
           0%, 100% {
-            text-shadow:
-              0 0 8px rgba(113, 59, 23, 0.24),
-              0 0 18px rgba(140, 82, 43, 0.14);
+            text-shadow: 0 0 8px rgba(113, 59, 23, 0.2);
           }
           50% {
-            text-shadow:
-              0 0 14px rgba(113, 59, 23, 0.46),
-              0 0 28px rgba(140, 82, 43, 0.28);
+            text-shadow: 0 0 14px rgba(113, 59, 23, 0.36);
           }
         }
 
         .wallet-dashboard-balance-num {
           font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-          font-size: clamp(32px, 3.6vw, 44px);
+          font-size: clamp(30px, 3.4vw, 42px);
           font-weight: 900;
-          letter-spacing: -1.1px;
-          line-height: 1.04;
+          letter-spacing: -1px;
+          line-height: 1.05;
           color: #713b17;
           margin: 0;
           font-variant-numeric: tabular-nums lining-nums;
           display: inline-block;
-          animation: cardNextBrownGlow 2.8s ease-in-out infinite;
+          animation: cardNextBrownGlow 3s ease-in-out infinite;
         }
 
         .water-drop-card {
           position: relative;
           overflow: visible;
-          transition: border-color 0.4s ease, box-shadow 0.4s ease;
-          animation: cardHeroEntry 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          transition: border-color 0.35s ease, box-shadow 0.35s ease;
         }
 
         .water-drop-card-bg {
@@ -1611,31 +2092,20 @@ export default function WalletPage({
           z-index: 2;
         }
 
-        @keyframes cardHeroEntry {
-          from { opacity: 0; transform: translateY(12px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-
         .water-drop-card.dropping {
           border-color: #139768 !important;
-          box-shadow: 0 0 28px rgba(19, 151, 104, 0.28), 0 14px 32px rgba(45, 33, 20, 0.08) !important;
+          box-shadow: 0 0 24px rgba(19, 151, 104, 0.25) !important;
         }
 
         .elite-ambient-glow {
           position: absolute;
           top: -60px;
           right: -60px;
-          width: 220px;
-          height: 220px;
-          background: radial-gradient(circle, rgba(113, 59, 23, 0.14) 0%, rgba(243, 199, 124, 0.12) 45%, transparent 72%);
+          width: 200px;
+          height: 200px;
+          background: radial-gradient(circle, rgba(113, 59, 23, 0.12) 0%, rgba(243, 199, 124, 0.1) 45%, transparent 72%);
           border-radius: 50%;
           pointer-events: none;
-          animation: ambientPulse 4s ease-in-out infinite alternate;
-        }
-
-        @keyframes ambientPulse {
-          0% { transform: scale(0.95); opacity: 0.7; }
-          100% { transform: scale(1.15); opacity: 1; }
         }
 
         .water-ripple-effect {
@@ -1646,119 +2116,91 @@ export default function WalletPage({
           height: 10px;
           border-radius: 50%;
           background: rgba(19, 151, 104, 0.7);
-          box-shadow: 0 0 0 0 rgba(19, 151, 104, 0.5);
           pointer-events: none;
           z-index: 10;
         }
 
         .water-drop-card.dropping .water-ripple-effect {
-          animation: waterRippleExpand 1.6s cubic-bezier(0, 0.2, 0.8, 1) forwards;
+          animation: waterRippleExpand 1.5s cubic-bezier(0, 0.2, 0.8, 1) forwards;
         }
 
         @keyframes waterRippleExpand {
-          0% {
-            transform: scale(1);
-            box-shadow: 0 0 0 0 rgba(19, 151, 104, 0.65), 0 0 0 0 rgba(19, 151, 104, 0.4);
-            opacity: 1;
-          }
-          50% { opacity: 0.8; }
-          100% {
-            transform: scale(45);
-            box-shadow: 0 0 0 40px rgba(19, 151, 104, 0), 0 0 0 80px rgba(19, 151, 104, 0);
-            opacity: 0;
-          }
+          0% { transform: scale(1); opacity: 1; }
+          100% { transform: scale(40); opacity: 0; }
         }
 
         .floating-credit-pill {
           position: absolute;
-          top: 18px;
-          right: 22px;
+          top: 16px;
+          right: 20px;
           background: linear-gradient(135deg, #139768 0%, #059669 100%);
           color: #fff;
-          padding: 6px 14px;
+          padding: 5px 12px;
           border-radius: 20px;
-          font-size: 12px;
+          font-size: 11.5px;
           font-weight: 800;
-          box-shadow: 0 10px 25px rgba(19, 151, 104, 0.3);
+          box-shadow: 0 8px 20px rgba(19, 151, 104, 0.28);
           z-index: 20;
           display: flex;
           align-items: center;
-          gap: 6px;
-          animation: floatPillIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+          gap: 5px;
         }
 
-        @keyframes floatPillIn {
-          from { opacity: 0; transform: translateY(-15px) scale(0.8); }
-          to { opacity: 1; transform: translateY(0) scale(1); }
-        }
-
-        /* Premium Transfer Confirmation Pane */
         .transfer-confirmation-pane {
           display: flex;
           flex-direction: column;
           align-items: center;
           text-align: center;
-          padding: 6px 2px 2px;
-          animation: successFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+          padding: 4px 2px;
         }
 
         .confirmation-badge-pill {
           display: inline-flex;
           align-items: center;
-          gap: 6px;
-          padding: 5px 12px;
+          gap: 5px;
+          padding: 4px 10px;
           border-radius: 999px;
           background: #ecfdf5;
           border: 1px solid #a7f3d0;
           color: #065f46;
-          font-size: 10.5px;
+          font-size: 10px;
           font-weight: 800;
           letter-spacing: 0.7px;
           text-transform: uppercase;
-          margin-bottom: 14px;
+          margin-bottom: 12px;
         }
 
         .confirmation-icon-ring {
-          position: relative;
-          width: 72px;
-          height: 72px;
+          width: 64px;
+          height: 64px;
           border-radius: 50%;
           background: linear-gradient(135deg, #10b981 0%, #059669 100%);
           display: grid;
           place-items: center;
           color: #ffffff;
-          box-shadow:
-            0 14px 28px rgba(16, 185, 129, 0.3),
-            0 0 0 8px rgba(16, 185, 129, 0.1);
-          animation: successPulsePop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-          margin-bottom: 16px;
+          margin-bottom: 14px;
         }
 
         .confirmation-title {
-          font-size: 21px;
+          font-size: 20px;
           font-weight: 900;
           color: #111827;
-          letter-spacing: -0.4px;
-          margin: 0 0 6px;
+          margin: 0 0 4px;
         }
 
         .confirmation-subtitle {
-          font-size: 13px;
+          font-size: 12.5px;
           color: #6b7280;
-          line-height: 1.45;
-          max-width: 340px;
-          margin: 0 0 18px;
+          margin: 0 0 16px;
         }
 
         .confirmation-amount-card {
           width: 100%;
           background: linear-gradient(145deg, #22140c 0%, #3b2011 55%, #1d110a 100%);
           color: #ffffff;
-          border-radius: 16px;
-          padding: 18px 20px;
-          margin-bottom: 14px;
-          box-shadow: 0 12px 26px rgba(34, 20, 12, 0.16);
-          border: 1px solid rgba(243, 199, 124, 0.25);
+          border-radius: 14px;
+          padding: 16px;
+          margin-bottom: 12px;
         }
 
         .confirmation-amount-kicker {
@@ -1772,10 +2214,8 @@ export default function WalletPage({
         }
 
         .confirmation-amount-value {
-          font-size: 30px;
+          font-size: 28px;
           font-weight: 900;
-          letter-spacing: -0.8px;
-          color: #ffffff;
           font-variant-numeric: tabular-nums;
         }
 
@@ -1783,12 +2223,12 @@ export default function WalletPage({
           width: 100%;
           background: #faf8f5;
           border: 1px solid #eae4da;
-          border-radius: 14px;
-          padding: 14px 16px;
+          border-radius: 12px;
+          padding: 12px 14px;
           display: flex;
           flex-direction: column;
-          gap: 10px;
-          margin-bottom: 18px;
+          gap: 8px;
+          margin-bottom: 16px;
           text-align: left;
         }
 
@@ -1796,7 +2236,7 @@ export default function WalletPage({
           display: flex;
           justify-content: space-between;
           align-items: center;
-          gap: 12px;
+          gap: 10px;
           font-size: 12px;
         }
 
@@ -1818,64 +2258,39 @@ export default function WalletPage({
           gap: 10px;
         }
 
-        @keyframes successPulsePop {
-          0% { transform: scale(0.5); opacity: 0; }
-          70% { transform: scale(1.08); opacity: 1; }
-          100% { transform: scale(1); opacity: 1; }
-        }
-
-        @keyframes successFadeIn {
-          from { opacity: 0; transform: translateY(8px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-
         .elite-modal-overlay {
           position: fixed;
           inset: 0;
-          background: rgba(23, 19, 15, 0.65);
-          backdrop-filter: blur(6px);
+          background: rgba(23, 19, 15, 0.62);
+          backdrop-filter: blur(5px);
           display: grid;
           place-items: center;
           z-index: 1000;
           padding: 16px;
-          animation: fadeIn 0.25s ease-out;
-        }
-
-        .elite-modal-overlay.closing {
-          animation: fadeOut 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards;
         }
 
         .elite-modal {
           background: #fff;
-          border-radius: 20px;
-          padding: 28px;
+          border-radius: 18px;
+          padding: 24px;
           width: 100%;
-          max-width: 480px;
+          max-width: 460px;
           max-height: 90vh;
           overflow-y: auto;
-          box-shadow: 0 25px 50px rgba(0, 0, 0, 0.22);
-          animation: scaleUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          box-shadow: 0 24px 48px rgba(0, 0, 0, 0.2);
         }
-
-        .elite-modal-overlay.closing .elite-modal {
-          animation: scaleDown 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-        }
-
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
-        @keyframes scaleUp { from { opacity: 0; transform: scale(0.92) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
-        @keyframes scaleDown { from { opacity: 1; transform: scale(1) translateY(0); } to { opacity: 0; transform: scale(0.92) translateY(10px); } }
 
         .custom-dropdown-container {
           position: relative;
           user-select: none;
           z-index: 300;
         }
+
         .currency-dropdown-toggle {
           display: inline-flex;
           align-items: center;
-          gap: 7px;
-          padding: 6px 11px;
+          gap: 6px;
+          padding: 6px 10px;
           background: #faf9f6;
           border: 1px solid #e9e7e2;
           border-radius: 10px;
@@ -1883,17 +2298,20 @@ export default function WalletPage({
           color: #333842;
           font-weight: 700;
           cursor: pointer;
-          transition: all 0.2s ease;
         }
-        .currency-dropdown-toggle:hover, .currency-dropdown-toggle.open {
+
+        .currency-dropdown-toggle:hover,
+        .currency-dropdown-toggle.open {
           border-color: #d6c8b6;
           background: #f3efe8;
           color: #713b17;
         }
+
         .chevron-icon {
           transition: transform 0.2s ease;
           color: #6b7280;
         }
+
         .chevron-icon.rotate {
           transform: rotate(180deg);
           color: #713b17;
@@ -1902,20 +2320,17 @@ export default function WalletPage({
         .currency-dropdown-menu {
           position: absolute;
           right: 0;
-          top: calc(100% + 10px);
-          width: min(230px, calc(100vw - 32px));
+          top: calc(100% + 8px);
+          width: min(220px, calc(100vw - 32px));
           background: #ffffff;
           border: 1px solid #dfd7cb;
-          border-radius: 14px;
-          box-shadow: 0 20px 48px rgba(37, 30, 22, 0.16);
+          border-radius: 12px;
+          box-shadow: 0 16px 36px rgba(37, 30, 22, 0.14);
           z-index: 9999;
-          overflow: visible;
-          animation: fadeInMenu 0.18s ease-out;
         }
-        @keyframes fadeInMenu { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
 
         .dropdown-menu-header {
-          padding: 10px 14px;
+          padding: 8px 12px;
           font-size: 9.5px;
           font-weight: 800;
           color: #858b95;
@@ -1923,31 +2338,61 @@ export default function WalletPage({
           letter-spacing: 0.8px;
           border-bottom: 1px solid #f0ece4;
           background: #faf9f6;
-          border-radius: 14px 14px 0 0;
+          border-radius: 12px 12px 0 0;
         }
+
         .currency-dropdown-item {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding: 10px 14px;
+          padding: 9px 12px;
           cursor: pointer;
-          transition: background 0.15s;
           border-bottom: 1px solid #f5f2ec;
         }
-        .currency-dropdown-item:last-child { border-bottom: 0; border-radius: 0 0 14px 14px; }
-        .currency-dropdown-item:hover { background: #faf8f4; }
-        .currency-dropdown-item.selected { background: #f6efe6; }
 
-        .currency-info-meta { display: flex; flex-direction: column; gap: 1px; }
-        .currency-info-meta strong { font-size: 12px; color: #202633; font-weight: 750; }
-        .currency-info-meta span { font-size: 10px; color: #858b95; font-weight: 500; }
-        .currency-symbol-tag { font-size: 11.5px; font-weight: 800; color: #713b17; background: #f6efe6; padding: 2px 8px; border-radius: 6px; }
+        .currency-dropdown-item:last-child {
+          border-bottom: 0;
+          border-radius: 0 0 12px 12px;
+        }
+
+        .currency-dropdown-item:hover {
+          background: #faf8f4;
+        }
+
+        .currency-dropdown-item.selected {
+          background: #f6efe6;
+        }
+
+        .currency-info-meta {
+          display: flex;
+          flex-direction: column;
+        }
+
+        .currency-info-meta strong {
+          font-size: 12px;
+          color: #202633;
+          font-weight: 750;
+        }
+
+        .currency-info-meta span {
+          font-size: 10px;
+          color: #858b95;
+        }
+
+        .currency-symbol-tag {
+          font-size: 11px;
+          font-weight: 800;
+          color: #713b17;
+          background: #f6efe6;
+          padding: 2px 7px;
+          border-radius: 6px;
+        }
 
         .ben-chip {
           display: inline-flex;
           align-items: center;
-          gap: 6px;
-          padding: 6px 10px;
+          gap: 5px;
+          padding: 5px 10px;
           background: #f3f0ea;
           border: 1px solid #e5e0d8;
           border-radius: 20px;
@@ -1956,17 +2401,14 @@ export default function WalletPage({
           color: #1f2937;
           cursor: pointer;
           white-space: nowrap;
-          transition: all 0.15s ease;
         }
-        .ben-chip:hover {
-          background: #e8e2d8;
-          border-color: #d4cdc2;
-        }
+
         .ben-chip.active {
           background: #d1fae5;
           border-color: #34d399;
           color: #065f46;
         }
+
         .ben-chip-remove {
           display: inline-flex;
           align-items: center;
@@ -1976,11 +2418,47 @@ export default function WalletPage({
           border-radius: 50%;
           background: rgba(0, 0, 0, 0.08);
           color: #4b5563;
-          margin-left: 2px;
         }
+
         .ben-chip-remove:hover {
           background: #ef4444;
           color: #fff;
+        }
+
+        .ziiro-mini-card {
+          background: linear-gradient(145deg, #22140c 0%, #3b2011 60%, #1d110a 100%);
+          color: #ffffff;
+          border-radius: 14px;
+          padding: 14px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .ziiro-mini-card-top {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          font-size: 11px;
+          color: #e6c38d;
+          font-weight: 750;
+        }
+
+        .ziiro-status-chip {
+          font-size: 9px;
+          font-weight: 800;
+          padding: 2px 8px;
+          border-radius: 999px;
+        }
+
+        .ziiro-status-chip.active {
+          background: rgba(16, 185, 129, 0.22);
+          color: #6ee7b7;
+        }
+
+        .ziiro-status-chip.frozen {
+          background: rgba(251, 191, 36, 0.22);
+          color: #fcd34d;
         }
 
         @keyframes spin {
@@ -1993,138 +2471,22 @@ export default function WalletPage({
         }
 
         @media (max-width: 768px) {
-          .elite-wallet-wrapper {
-            gap: 8px;
-          }
-
-          .wallet-hero-pane {
-            padding: 13px 13px 12px;
-            border-radius: 14px;
-          }
-
-          .wallet-rail-kicker {
-            font-size: 7.5px;
-            letter-spacing: 0.9px;
-            padding: 3px 8px;
-          }
-
-          .wallet-eye-toggle {
-            width: 24px;
-            height: 24px;
-            border-radius: 6px;
-          }
-
-          .currency-dropdown-toggle {
-            padding: 3.5px 7px;
-            border-radius: 7px;
-            font-size: 9px;
-            gap: 4px;
-          }
-
-          .wallet-balance-hero-wrap {
-            margin: 10px 0 7px;
-            padding-bottom: 9px;
-          }
-
-          .wallet-dashboard-balance-num {
-            font-size: clamp(27px, 8vw, 35px);
-            font-weight: 900;
-            letter-spacing: -0.9px;
-            line-height: 1.02;
-          }
-
-          .wallet-meta-badge {
-            font-size: 8.5px;
-            padding: 2.5px 7px;
-            border-radius: 6px;
-          }
-
+          .elite-wallet-wrapper { gap: 10px; }
+          .wallet-hero-pane { padding: 16px; border-radius: 14px; }
+          .wallet-dashboard-balance-num { font-size: clamp(28px, 8vw, 36px); }
           .wallet-actions-row {
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 5px;
-            margin-top: 11px;
-          }
-
-          .elite-action-btn {
-            padding: 7px 6px;
-            border-radius: 9px;
-            font-size: 9.5px;
-            gap: 4px;
-            width: 100%;
-          }
-
-          .wallet-ledger-card {
-            padding: 11px;
-            border-radius: 13px;
-            gap: 9px;
-          }
-
-          .wallet-ledger-header {
-            flex-wrap: wrap;
             gap: 6px;
           }
-
-          .wallet-ledger-title {
-            font-size: 12px;
-          }
-
-          .wallet-ledger-sub {
-            font-size: 8.5px;
-          }
-
-          .wallet-ledger-list {
-            gap: 6px;
-            max-height: 280px;
-          }
-
-          .wallet-tx-item {
-            padding: 8px 10px;
-            border-radius: 10px;
-            gap: 6px;
-          }
-
-          .wallet-tx-row {
-            gap: 8px;
-          }
-
-          .wallet-tx-left {
-            gap: 8px;
-          }
-
-          .wallet-tx-icon {
-            width: 28px;
-            height: 28px;
-            border-radius: 8px;
-          }
-
-          .wallet-tx-type {
-            font-size: 10.5px;
-          }
-
-          .wallet-tx-sub {
-            font-size: 8.5px;
-          }
-
-          .wallet-tx-right {
-            gap: 6px;
-          }
-
-          .wallet-tx-amount {
-            font-size: 10.5px;
-          }
-
-          .elite-modal {
-            padding: 18px 16px;
-            border-radius: 16px;
-          }
-
-          .confirmation-amount-value {
-            font-size: 25px;
-          }
+          .elite-action-btn { padding: 8px 6px; font-size: 10.5px; }
+          .ziiro-services-grid { grid-template-columns: 1fr; }
+          .wallet-ledger-card { padding: 14px; border-radius: 14px; }
+          .elite-modal { padding: 18px 16px; border-radius: 16px; }
         }
       `}</style>
 
+      {/* Balance Hero */}
       <div className="elite-top-full">
         <div
           className={`water-drop-card wallet-hero-pane ${
@@ -2138,7 +2500,7 @@ export default function WalletPage({
 
           {animatingDrop && (
             <div className="floating-credit-pill">
-              <Sparkles size={14} /> {latestCreditNotification}
+              <Sparkles size={13} /> {latestCreditNotification}
             </div>
           )}
 
@@ -2146,14 +2508,14 @@ export default function WalletPage({
             <div className="wallet-hero-top">
               <div className="wallet-rail-label-row">
                 <span className="wallet-rail-kicker">
-                  TOTAL LIQUIDITY · {currentCurrency}
+                  BALANCE · {currentCurrency}
                   {isGuest ? " · PREVIEW" : ""}
                 </span>
                 <button
                   type="button"
                   onClick={togglePrivacyMode}
-                  title={isBalanceHidden ? "Show Balance" : "Hide Balance"}
-                  aria-label={isBalanceHidden ? "Show Balance" : "Hide Balance"}
+                  title={isBalanceHidden ? "Show balance" : "Hide balance"}
+                  aria-label={isBalanceHidden ? "Show balance" : "Hide balance"}
                   className="wallet-eye-toggle"
                 >
                   {isBalanceHidden ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -2173,7 +2535,7 @@ export default function WalletPage({
                 >
                   <Coins size={13} />
                   <span>
-                    {currentCurrency} ({CURRENCIES[currentCurrency].symbol})
+                    {currentCurrency} ({currencies[currentCurrency].symbol})
                   </span>
                   <ChevronDown
                     size={12}
@@ -2185,9 +2547,9 @@ export default function WalletPage({
 
                 {isCurrencyDropdownOpen && (
                   <div className="currency-dropdown-menu">
-                    <div className="dropdown-menu-header">Select Currency</div>
-                    {Object.keys(CURRENCIES).map((code) => {
-                      const curr = CURRENCIES[code];
+                    <div className="dropdown-menu-header">Currency</div>
+                    {Object.keys(currencies).map((code) => {
+                      const curr = currencies[code];
                       const isSelected = currentCurrency === code;
                       return (
                         <div
@@ -2242,17 +2604,19 @@ export default function WalletPage({
                         maximumFractionDigits: 2
                       }
                     )}`}{" "}
-                USD
+                · ₦{Number(usdToNgnRate).toLocaleString()}/$
               </span>
               {displayedAccountNumber ? (
                 <span className="wallet-meta-badge gold">
-                  Kuda Bank · {displayedAccountNumber}
+                  Kuda · {displayedAccountNumber}
                 </span>
               ) : (
                 <span className="wallet-meta-badge">
                   {isGuest
-                    ? "Sign in for dedicated Kuda account"
-                    : "Kuda Bank Rail"}
+                    ? "Sign in for Kuda account"
+                    : provisioningAccount
+                    ? "Setting up account..."
+                    : "Kuda Rail"}
                 </span>
               )}
             </div>
@@ -2284,20 +2648,65 @@ export default function WalletPage({
         </div>
       </div>
 
+      {/* ZiiroPay Services */}
+      <div className="ziiro-hub-card">
+        <div className="ziiro-hub-header">
+          <div>
+            <h3 className="ziiro-hub-title">
+              <span>ZiiroPay</span>
+              <span className="ziiro-hub-pill">
+                ₦{Number(usdToNgnRate).toLocaleString()}/$
+              </span>
+            </h3>
+            <p className="ziiro-hub-sub">Cards, stablecoins, and global payouts</p>
+          </div>
+        </div>
+
+        <div className="ziiro-services-grid">
+          {ZIIROPAY_SERVICES.map((svc) => {
+            const IconComponent = svc.icon;
+            return (
+              <div key={svc.id} className="ziiro-service-tile">
+                <div>
+                  <div className="ziiro-tile-top">
+                    <div className="ziiro-tile-icon">
+                      <IconComponent size={15} />
+                    </div>
+                    <span className="ziiro-tile-tag">{svc.tag}</span>
+                  </div>
+                  <h4 className="ziiro-tile-name">{svc.title}</h4>
+                  <p className="ziiro-tile-desc">{svc.description}</p>
+                </div>
+
+                <button
+                  type="button"
+                  className="ziiro-tile-btn"
+                  onClick={() => handleOpenZiiroService(svc.id)}
+                >
+                  <span>{svc.cta}</span>
+                  <ArrowRight size={13} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Ledger */}
       <div className="wallet-ledger-card">
         <div className="wallet-ledger-header">
           <div>
-            <h3 className="wallet-ledger-title">Wallet & Banking Ledger</h3>
+            <h3 className="wallet-ledger-title">Transactions</h3>
             <p className="wallet-ledger-sub">
               {isGuest
-                ? "Sign in to view your live wallet ledger, receipts, and invoices"
-                : "Real-time synchronized transactions (View Summary or download CardNEXT Invoice)"}
+                ? "Sign in to view history and invoices"
+                : "Recent activity, summaries, and invoices"}
             </p>
           </div>
           <button
             type="button"
             className="elite-action-btn light"
-            style={{ height: "32px", padding: "0 12px", width: "auto" }}
+            style={{ height: "32px", padding: "0 12px" }}
             onClick={handleRefreshClick}
           >
             <RefreshCcw size={13} /> <span>Refresh</span>
@@ -2311,13 +2720,11 @@ export default function WalletPage({
                 fontSize: "12px",
                 color: "#6b7280",
                 textAlign: "center",
-                padding: "28px 12px",
+                padding: "24px 12px",
                 margin: 0
               }}
             >
-              {isGuest
-                ? "No transactions in guest preview. Sign in to view your ledger."
-                : "No transactions recorded yet."}
+              {isGuest ? "Sign in to view transactions." : "No transactions yet."}
             </p>
           ) : (
             displayedTransactions.map((tx, idx) => {
@@ -2352,7 +2759,7 @@ export default function WalletPage({
                       <div className="wallet-tx-meta">
                         <strong className="wallet-tx-type">{txLabel}</strong>
                         <span className="wallet-tx-sub">
-                          Ref: {txRef} · {txDate}
+                          {txRef} · {txDate}
                         </span>
                       </div>
                     </div>
@@ -2393,11 +2800,11 @@ export default function WalletPage({
                     >
                       {downloadedInvoiceRef === txRef ? (
                         <>
-                          <Check size={11} /> <span>Invoice Saved</span>
+                          <Check size={11} /> <span>Saved</span>
                         </>
                       ) : (
                         <>
-                          <Download size={11} /> <span>CardNEXT Invoice</span>
+                          <Download size={11} /> <span>Invoice</span>
                         </>
                       )}
                     </button>
@@ -2406,13 +2813,12 @@ export default function WalletPage({
                   {isSummaryOpen && (
                     <div className="wallet-tx-summary-box">
                       <div className="wallet-tx-summary-top">
-                        <span>Transaction Summary</span>
+                        <span>Summary</span>
                         <code>{txRef}</code>
                       </div>
                       <p>
-                        <b>{txLabel}</b> ({tx.status || "completed"}) on{" "}
-                        <b>{txDate}</b> {isCredit ? "credited" : "debited"}{" "}
-                        <b>{formattedAmt}</b> on your CardNext wallet.
+                        <strong>{txLabel}</strong> · {tx.status || "completed"} ·{" "}
+                        {txDate} · <strong>{formattedAmt}</strong>
                       </p>
                     </div>
                   )}
@@ -2423,14 +2829,12 @@ export default function WalletPage({
         </div>
       </div>
 
-      {/* Fund Your Wallet Modal */}
-      {!isGuest && showTopUpModal && (
+      {/* ZiiroPay Modal */}
+      {!isGuest && activeZiiroService && (
         <div
-          className={`elite-modal-overlay ${
-            isClosingTopUpModal ? "closing" : ""
-          }`}
+          className="elite-modal-overlay"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) closeTopUpModalSleekly();
+            if (e.target === e.currentTarget) setActiveZiiroService(null);
           }}
         >
           <div className="elite-modal">
@@ -2439,33 +2843,36 @@ export default function WalletPage({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                marginBottom: "18px"
+                marginBottom: "14px"
               }}
             >
               <div>
                 <h2
                   style={{
-                    fontSize: "19px",
+                    fontSize: "18px",
                     fontWeight: "900",
                     color: "#111827",
                     margin: 0
                   }}
                 >
-                  Fund Your Wallet
+                  {activeZiiroService === "cards" && "Virtual USD Cards"}
+                  {activeZiiroService === "stablecoins" && "Stablecoins"}
+                  {activeZiiroService === "remittance" && "Global Payouts"}
                 </h2>
                 <p
                   style={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "#6b7280",
                     margin: "2px 0 0"
                   }}
                 >
-                  Instant automated deposit via your dedicated account
+                  Rate: ₦{Number(usdToNgnRate).toLocaleString()} / $1
                 </p>
               </div>
               <button
                 type="button"
-                onClick={closeTopUpModalSleekly}
+                onClick={() => setActiveZiiroService(null)}
+                aria-label="Close"
                 style={{
                   background: "#f3f0ea",
                   border: 0,
@@ -2477,10 +2884,523 @@ export default function WalletPage({
                   cursor: "pointer"
                 }}
               >
-                <Plus
-                  size={18}
-                  style={{ transform: "rotate(45deg)", color: "#111" }}
+                <X size={16} style={{ color: "#111" }} />
+              </button>
+            </div>
+
+            {activeZiiroService === "cards" && (
+              <div
+                style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+              >
+                <button
+                  type="button"
+                  className="elite-action-btn primary"
+                  style={{ height: "40px" }}
+                  onClick={handleCreateZiiroCard}
+                  disabled={ziiroLoading}
+                >
+                  <Plus size={14} />
+                  <span>{ziiroLoading ? "Issuing..." : "Issue USD Card"}</span>
+                </button>
+
+                {ziiroCards.length === 0 ? (
+                  <div
+                    style={{
+                      padding: "16px",
+                      borderRadius: "12px",
+                      background: "#faf8f5",
+                      border: "1px solid #ece6dc",
+                      textAlign: "center",
+                      fontSize: "12px",
+                      color: "#6b7280"
+                    }}
+                  >
+                    No cards yet.
+                  </div>
+                ) : (
+                  ziiroCards.map((card) => (
+                    <div key={card.id} className="ziiro-mini-card">
+                      <div className="ziiro-mini-card-top">
+                        <span>
+                          {card.label} · •••• {card.last4}
+                        </span>
+                        <span
+                          className={`ziiro-status-chip ${
+                            card.status === "ACTIVE" ? "active" : "frozen"
+                          }`}
+                        >
+                          {card.status}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "20px", fontWeight: "900" }}>
+                        ${Number(card.balanceUsd || 0).toFixed(2)}
+                      </div>
+                      <div
+                        style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}
+                      >
+                        <input
+                          type="number"
+                          placeholder="USD"
+                          value={cardFundAmounts[card.id] || ""}
+                          onChange={(e) =>
+                            setCardFundAmounts((prev) => ({
+                              ...prev,
+                              [card.id]: e.target.value
+                            }))
+                          }
+                          style={{
+                            flex: 1,
+                            minWidth: "90px",
+                            padding: "7px 10px",
+                            borderRadius: "9px",
+                            border: "1px solid rgba(255,255,255,0.2)",
+                            background: "rgba(255,255,255,0.1)",
+                            color: "#fff",
+                            fontSize: "14px",
+                            outline: "none"
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="elite-action-btn light"
+                          style={{ padding: "7px 12px" }}
+                          onClick={() => handleFundZiiroCard(card)}
+                          disabled={ziiroLoading}
+                        >
+                          Fund
+                        </button>
+                        <button
+                          type="button"
+                          className="elite-action-btn glass-send"
+                          style={{ padding: "7px 12px" }}
+                          onClick={() => handleToggleZiiroCardFreeze(card)}
+                          disabled={ziiroLoading}
+                        >
+                          {card.status === "ACTIVE" ? (
+                            <>
+                              <Lock size={13} /> <span>Freeze</span>
+                            </>
+                          ) : (
+                            <>
+                              <Unlock size={13} /> <span>Unfreeze</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {activeZiiroService === "stablecoins" && (
+              <div
+                style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+              >
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: "10px"
+                  }}
+                >
+                  <div>
+                    <label
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: "700",
+                        display: "block",
+                        marginBottom: "4px",
+                        color: "#374151"
+                      }}
+                    >
+                      Asset
+                    </label>
+                    <select
+                      value={coinAsset}
+                      onChange={(e) => setCoinAsset(e.target.value)}
+                      style={{
+                        width: "100%",
+                        padding: "9px 12px",
+                        borderRadius: "10px",
+                        border: "1px solid #dcd6cd",
+                        background: "#fff"
+                      }}
+                    >
+                      <option value="USDT">USDT</option>
+                      <option value="USDC">USDC</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: "700",
+                        display: "block",
+                        marginBottom: "4px",
+                        color: "#374151"
+                      }}
+                    >
+                      Network
+                    </label>
+                    <select
+                      value={coinNetwork}
+                      onChange={(e) => setCoinNetwork(e.target.value)}
+                      style={{
+                        width: "100%",
+                        padding: "9px 12px",
+                        borderRadius: "10px",
+                        border: "1px solid #dcd6cd",
+                        background: "#fff"
+                      }}
+                    >
+                      <option value="TRC20">TRC20</option>
+                      <option value="ERC20">ERC20</option>
+                      <option value="BEP20">BEP20</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: "12px",
+                    borderRadius: "12px",
+                    background: "#faf8f5",
+                    border: "1px solid #eae4da"
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "8px"
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: "700",
+                        color: "#6b7280"
+                      }}
+                    >
+                      Deposit Address
+                    </span>
+                    <button
+                      type="button"
+                      className="elite-action-btn light"
+                      style={{ padding: "5px 10px", fontSize: "11px" }}
+                      onClick={handleGenerateCoinAddress}
+                      disabled={ziiroLoading}
+                    >
+                      {ziiroLoading ? "Generating..." : "Generate"}
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      marginTop: "8px",
+                      fontFamily: "monospace",
+                      fontSize: "12px",
+                      fontWeight: "700",
+                      color: "#111827",
+                      wordBreak: "break-all"
+                    }}
+                  >
+                    {coinDepositAddress || "Tap Generate for deposit address"}
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={handleSendCoin}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "10px"
+                  }}
+                >
+                  <input
+                    type="text"
+                    placeholder="Recipient address"
+                    value={coinSendAddress}
+                    onChange={(e) => setCoinSendAddress(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      border: "1px solid #dcd6cd",
+                      boxSizing: "border-box"
+                    }}
+                  />
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <input
+                      type="number"
+                      placeholder={`Amount (${coinAsset})`}
+                      value={coinSendAmount}
+                      onChange={(e) => setCoinSendAmount(e.target.value)}
+                      style={{
+                        flex: 1,
+                        padding: "10px 12px",
+                        borderRadius: "10px",
+                        border: "1px solid #dcd6cd"
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="elite-action-btn dark"
+                      style={{ padding: "0 16px" }}
+                      disabled={ziiroLoading}
+                    >
+                      Send
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {activeZiiroService === "remittance" && (
+              <form
+                onSubmit={handleRemittanceSend}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px"
+                }}
+              >
+                <div>
+                  <label
+                    style={{
+                      fontSize: "11px",
+                      fontWeight: "700",
+                      display: "block",
+                      marginBottom: "4px",
+                      color: "#374151"
+                    }}
+                  >
+                    Destination
+                  </label>
+                  <select
+                    value={remitCountry}
+                    onChange={(e) => setRemitCountry(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      border: "1px solid #dcd6cd",
+                      background: "#fff"
+                    }}
+                  >
+                    <option value="United Kingdom">United Kingdom (GBP)</option>
+                    <option value="United States">United States (USD)</option>
+                    <option value="Eurozone">Eurozone (EUR)</option>
+                    <option value="Kenya">Kenya (KES)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    style={{
+                      fontSize: "11px",
+                      fontWeight: "700",
+                      display: "block",
+                      marginBottom: "4px",
+                      color: "#374151"
+                    }}
+                  >
+                    Method
+                  </label>
+                  <select
+                    value={remitMethod}
+                    onChange={(e) => setRemitMethod(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      border: "1px solid #dcd6cd",
+                      background: "#fff"
+                    }}
+                  >
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Mobile Money">Mobile Money</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    style={{
+                      fontSize: "11px",
+                      fontWeight: "700",
+                      display: "block",
+                      marginBottom: "4px",
+                      color: "#374151"
+                    }}
+                  >
+                    Amount (USD)
+                  </label>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <input
+                      type="number"
+                      placeholder="100.00"
+                      value={remitAmountUsd}
+                      onChange={(e) => setRemitAmountUsd(e.target.value)}
+                      style={{
+                        flex: 1,
+                        padding: "10px 12px",
+                        borderRadius: "10px",
+                        border: "1px solid #dcd6cd"
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="elite-action-btn light"
+                      style={{ padding: "0 12px" }}
+                      onClick={handleRemittanceQuote}
+                      disabled={ziiroLoading}
+                    >
+                      Quote
+                    </button>
+                  </div>
+                </div>
+
+                {remitQuote && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      background: "#faf8f5",
+                      border: "1px solid #eae4da",
+                      fontSize: "11.5px",
+                      color: "#374151"
+                    }}
+                  >
+                    <div>
+                      Payout:{" "}
+                      <strong>
+                        {remitQuote.payoutAmount} {remitQuote.payoutCurrency}
+                      </strong>{" "}
+                      (Fee: ${remitQuote.feeUsd})
+                    </div>
+                    <div>
+                      Debit:{" "}
+                      <strong>
+                        ₦{Number(remitQuote.debitNgn).toLocaleString()}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  placeholder="Recipient name"
+                  value={remitRecipientName}
+                  onChange={(e) => setRemitRecipientName(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "10px 12px",
+                    borderRadius: "10px",
+                    border: "1px solid #dcd6cd",
+                    boxSizing: "border-box"
+                  }}
                 />
+
+                <input
+                  type="text"
+                  placeholder="IBAN / account / phone"
+                  value={remitRecipientAccount}
+                  onChange={(e) => setRemitRecipientAccount(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "10px 12px",
+                    borderRadius: "10px",
+                    border: "1px solid #dcd6cd",
+                    boxSizing: "border-box"
+                  }}
+                />
+
+                <button
+                  type="submit"
+                  className="elite-action-btn primary"
+                  style={{ height: "42px" }}
+                  disabled={ziiroLoading}
+                >
+                  {ziiroLoading ? "Sending..." : "Send Payout"}
+                </button>
+              </form>
+            )}
+
+            {ziiroStatusNote && (
+              <div
+                style={{
+                  marginTop: "12px",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  background: "#f6efe6",
+                  border: "1px solid #e5d8c7",
+                  fontSize: "11.5px",
+                  fontWeight: "650",
+                  color: "#713b17"
+                }}
+              >
+                {ziiroStatusNote}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Top Up Modal */}
+      {!isGuest && showTopUpModal && (
+        <div
+          className="elite-modal-overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeTopUpModalSleekly();
+          }}
+        >
+          <div className="elite-modal">
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "16px"
+              }}
+            >
+              <div>
+                <h2
+                  style={{
+                    fontSize: "18px",
+                    fontWeight: "900",
+                    color: "#111827",
+                    margin: 0
+                  }}
+                >
+                  Top Up Wallet
+                </h2>
+                <p
+                  style={{
+                    fontSize: "11.5px",
+                    color: "#6b7280",
+                    margin: "2px 0 0"
+                  }}
+                >
+                  Transfer to your account below
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeTopUpModalSleekly}
+                aria-label="Close"
+                style={{
+                  background: "#f3f0ea",
+                  border: 0,
+                  width: "32px",
+                  height: "32px",
+                  borderRadius: "50%",
+                  display: "grid",
+                  placeItems: "center",
+                  cursor: "pointer"
+                }}
+              >
+                <X size={16} style={{ color: "#111" }} />
               </button>
             </div>
 
@@ -2488,17 +3408,10 @@ export default function WalletPage({
               style={{
                 display: "flex",
                 flexDirection: "column",
-                gap: "14px",
-                textAlign: "center",
-                padding: "6px 0"
+                gap: "12px",
+                textAlign: "center"
               }}
             >
-              <p style={{ fontSize: "12px", color: "#4b5563", margin: 0 }}>
-                Transfer any amount from your mobile banking app to your
-                permanent account below. Once funds land, this panel will close
-                automatically and animate your balance:
-              </p>
-
               <div
                 style={{
                   padding: "18px",
@@ -2517,7 +3430,7 @@ export default function WalletPage({
                     marginBottom: "6px"
                   }}
                 >
-                  DEDICATED ACCOUNT NUMBER
+                  ACCOUNT NUMBER
                 </span>
                 <strong
                   style={{
@@ -2543,28 +3456,22 @@ export default function WalletPage({
               <button
                 type="button"
                 className="elite-action-btn dark"
-                style={{
-                  height: "44px",
-                  justifyContent: "center",
-                  borderRadius: "12px"
-                }}
+                style={{ height: "42px" }}
                 onClick={() => handleCopy(balanceData.accountNumber, "acc")}
                 disabled={!balanceData.accountNumber}
               >
                 <Copy size={15} />{" "}
-                {copiedAcc ? "Copied Account Number!" : "Copy Account Number"}
+                {copiedAcc ? "Copied!" : "Copy Account Number"}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Send Money Modal + Congratulations / Transfer Confirmation Pane */}
+      {/* Send Money Modal */}
       {!isGuest && showTransferModal && (
         <div
-          className={`elite-modal-overlay ${
-            isClosingTransferModal ? "closing" : ""
-          }`}
+          className="elite-modal-overlay"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) closeTransferModalSleekly();
           }}
@@ -2583,7 +3490,7 @@ export default function WalletPage({
                   <button
                     type="button"
                     onClick={closeTransferModalSleekly}
-                    aria-label="Close confirmation"
+                    aria-label="Close"
                     style={{
                       background: "#f3f0ea",
                       border: 0,
@@ -2601,33 +3508,32 @@ export default function WalletPage({
 
                 <div className="confirmation-badge-pill">
                   <CheckCircle2 size={13} />
-                  <span>Transfer Dispatched</span>
+                  <span>Sent</span>
                 </div>
 
                 <div className="confirmation-icon-ring">
-                  <Check size={34} strokeWidth={3} />
+                  <Check size={32} strokeWidth={3} />
                 </div>
 
-                <h3 className="confirmation-title">
-                  Congratulations! Funds Sent
-                </h3>
+                <h3 className="confirmation-title">Transfer Complete</h3>
                 <p className="confirmation-subtitle">
-                  Your payout to{" "}
+                  Sent to{" "}
                   <strong style={{ color: "#111827" }}>
                     {transferReceiptDetails.recipientName}
-                  </strong>{" "}
-                  has been processed seamlessly.
+                  </strong>
                 </p>
 
                 <div className="confirmation-amount-card">
-                  <span className="confirmation-amount-kicker">
-                    Amount Sent
-                  </span>
+                  <span className="confirmation-amount-kicker">Amount</span>
                   <div className="confirmation-amount-value">
-                    ₦{Number(transferReceiptDetails.amount).toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2
-                    })}
+                    ₦
+                    {Number(transferReceiptDetails.amount).toLocaleString(
+                      undefined,
+                      {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2
+                      }
+                    )}
                   </div>
                 </div>
 
@@ -2637,11 +3543,11 @@ export default function WalletPage({
                     <strong>{transferReceiptDetails.recipientName}</strong>
                   </div>
                   <div className="confirmation-summary-row">
-                    <span>Destination Bank</span>
+                    <span>Bank</span>
                     <strong>{transferReceiptDetails.bankName}</strong>
                   </div>
                   <div className="confirmation-summary-row">
-                    <span>Account Number</span>
+                    <span>Account</span>
                     <strong style={{ fontFamily: "monospace" }}>
                       {transferReceiptDetails.accountNumber}
                     </strong>
@@ -2660,31 +3566,21 @@ export default function WalletPage({
                   <button
                     type="button"
                     className="elite-action-btn light"
-                    style={{
-                      flex: 1,
-                      height: "44px",
-                      borderRadius: "12px",
-                      fontSize: "12.5px"
-                    }}
+                    style={{ flex: 1, height: "42px" }}
                     onClick={() => {
                       const receiptTx = transferReceiptDetails.txRecord;
                       closeTransferModalSleekly();
                       if (receiptTx) {
-                        setTimeout(() => setSelectedReceiptTx(receiptTx), 310);
+                        setTimeout(() => setSelectedReceiptTx(receiptTx), 290);
                       }
                     }}
                   >
-                    <FileText size={14} /> <span>View Receipt</span>
+                    <FileText size={14} /> <span>Receipt</span>
                   </button>
                   <button
                     type="button"
                     className="elite-action-btn primary"
-                    style={{
-                      flex: 1,
-                      height: "44px",
-                      borderRadius: "12px",
-                      fontSize: "12.5px"
-                    }}
+                    style={{ flex: 1, height: "42px" }}
                     onClick={closeTransferModalSleekly}
                   >
                     <span>Done</span>
@@ -2698,13 +3594,13 @@ export default function WalletPage({
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
-                    marginBottom: "18px"
+                    marginBottom: "16px"
                   }}
                 >
                   <div>
                     <h2
                       style={{
-                        fontSize: "19px",
+                        fontSize: "18px",
                         fontWeight: "900",
                         color: "#111827",
                         margin: 0
@@ -2714,17 +3610,18 @@ export default function WalletPage({
                     </h2>
                     <p
                       style={{
-                        fontSize: "12px",
+                        fontSize: "11.5px",
                         color: "#6b7280",
                         margin: "2px 0 0"
                       }}
                     >
-                      Instant inter-bank payout via Kuda Rails
+                      Bank transfer via Kuda
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={closeTransferModalSleekly}
+                    aria-label="Close"
                     style={{
                       background: "#f3f0ea",
                       border: 0,
@@ -2736,10 +3633,7 @@ export default function WalletPage({
                       cursor: "pointer"
                     }}
                   >
-                    <Plus
-                      size={18}
-                      style={{ transform: "rotate(45deg)", color: "#111" }}
-                    />
+                    <X size={16} style={{ color: "#111" }} />
                   </button>
                 </div>
 
@@ -2748,7 +3642,7 @@ export default function WalletPage({
                   style={{
                     display: "flex",
                     flexDirection: "column",
-                    gap: "13px"
+                    gap: "12px"
                   }}
                 >
                   {savedBeneficiaries.length > 0 && (
@@ -2764,18 +3658,17 @@ export default function WalletPage({
                           fontSize: "10px",
                           fontWeight: "800",
                           color: "#6b7280",
-                          textTransform: "uppercase",
-                          letterSpacing: "0.5px"
+                          textTransform: "uppercase"
                         }}
                       >
-                        Saved Recipients
+                        Saved
                       </span>
                       <div
                         style={{
                           display: "flex",
                           gap: "6px",
                           overflowX: "auto",
-                          paddingBottom: "4px"
+                          paddingBottom: "2px"
                         }}
                       >
                         {savedBeneficiaries.map((ben, idx) => {
@@ -2791,21 +3684,14 @@ export default function WalletPage({
                               className={`ben-chip ${
                                 isSelected ? "active" : ""
                               }`}
-                              title={`${ben.beneficiaryName} · ${
-                                ben.bank?.bankName || ""
-                              } (${ben.accountNumber})`}
                             >
                               <UserCheck
                                 size={12}
                                 style={{ color: "#059669" }}
                               />
-                              <span>
-                                {ben.beneficiaryName.split(" ")[0]} (
-                                {(ben.bank?.bankName || "").slice(0, 6)}…)
-                              </span>
+                              <span>{ben.beneficiaryName.split(" ")[0]}</span>
                               <span
                                 className="ben-chip-remove"
-                                title="Remove saved recipient"
                                 onClick={(e) =>
                                   removeSavedBeneficiary(
                                     e,
@@ -2833,7 +3719,7 @@ export default function WalletPage({
                         color: "#374151"
                       }}
                     >
-                      Destination Bank
+                      Bank
                     </label>
 
                     <div
@@ -2850,8 +3736,8 @@ export default function WalletPage({
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
-                        padding: "11px 14px",
-                        borderRadius: "12px",
+                        padding: "10px 12px",
+                        borderRadius: "11px",
                         border: "1px solid #dcd6cd",
                         background: "#fff",
                         cursor: "pointer",
@@ -2864,9 +3750,7 @@ export default function WalletPage({
                           fontWeight: selectedBank ? "600" : "400"
                         }}
                       >
-                        {selectedBank
-                          ? selectedBank.bankName
-                          : "-- Select or search bank --"}
+                        {selectedBank ? selectedBank.bankName : "Select bank"}
                       </span>
                       <ChevronDown size={16} style={{ color: "#666" }} />
                     </div>
@@ -2880,10 +3764,10 @@ export default function WalletPage({
                           right: 0,
                           background: "#fff",
                           border: "1px solid #dcd6cd",
-                          borderRadius: "14px",
-                          boxShadow: "0 15px 35px rgba(0, 0, 0, 0.15)",
+                          borderRadius: "12px",
+                          boxShadow: "0 12px 30px rgba(0, 0, 0, 0.14)",
                           zIndex: 50,
-                          maxHeight: "230px",
+                          maxHeight: "220px",
                           display: "flex",
                           flexDirection: "column",
                           overflow: "hidden"
@@ -2891,18 +3775,18 @@ export default function WalletPage({
                       >
                         <div
                           style={{
-                            padding: "10px",
+                            padding: "8px 10px",
                             borderBottom: "1px solid #eee",
                             display: "flex",
                             alignItems: "center",
-                            gap: "10px",
+                            gap: "8px",
                             background: "#faf8f5"
                           }}
                         >
-                          <Search size={16} style={{ color: "#888" }} />
+                          <Search size={15} style={{ color: "#888" }} />
                           <input
                             type="text"
-                            placeholder="Search bank name (e.g. Kuda, GTB)..."
+                            placeholder="Search bank..."
                             value={bankSearch}
                             onChange={(e) => handleBankSearch(e.target.value)}
                             autoFocus
@@ -2911,16 +3795,16 @@ export default function WalletPage({
                               outline: "none",
                               background: "transparent",
                               width: "100%",
-                              fontSize: "16px"
+                              fontSize: "15px"
                             }}
                           />
                         </div>
 
-                        <div style={{ overflowY: "auto", maxHeight: "170px" }}>
+                        <div style={{ overflowY: "auto", maxHeight: "165px" }}>
                           {filteredBanks.length === 0 ? (
                             <div
                               style={{
-                                padding: "14px",
+                                padding: "12px",
                                 textAlign: "center",
                                 fontSize: "12px",
                                 color: "#6b7280"
@@ -2934,7 +3818,7 @@ export default function WalletPage({
                                 key={`${b.bankCode}-${i}`}
                                 onClick={() => selectBank(b)}
                                 style={{
-                                  padding: "10px 14px",
+                                  padding: "9px 12px",
                                   fontSize: "12px",
                                   cursor: "pointer",
                                   borderBottom: "1px solid #f5f3ef",
@@ -2967,18 +3851,17 @@ export default function WalletPage({
                         color: "#374151"
                       }}
                     >
-                      Account Number (10 Digits)
+                      Account Number
                     </label>
                     <input
                       type="text"
                       maxLength="10"
-                      placeholder="e.g. 0123456789"
+                      placeholder="10 digits"
                       style={{
                         width: "100%",
-                        padding: "11px 14px",
-                        borderRadius: "12px",
+                        padding: "10px 12px",
+                        borderRadius: "11px",
                         border: "1px solid #dcd6cd",
-                        fontSize: "16px",
                         outline: "none",
                         boxSizing: "border-box"
                       }}
@@ -2997,18 +3880,17 @@ export default function WalletPage({
                         color: "#6b7280",
                         display: "flex",
                         alignItems: "center",
-                        gap: "8px"
+                        gap: "6px"
                       }}
                     >
-                      <RefreshCcw size={14} className="spin" /> Verifying
-                      account name...
+                      <RefreshCcw size={13} className="spin" /> Verifying...
                     </div>
                   )}
 
                   {beneficiaryName && (
                     <div
                       style={{
-                        padding: "10px 14px",
+                        padding: "9px 12px",
                         background: "#d1fae5",
                         borderRadius: "10px",
                         color: "#065f46",
@@ -3016,36 +3898,10 @@ export default function WalletPage({
                         fontWeight: "700",
                         display: "flex",
                         alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "8px"
+                        gap: "6px"
                       }}
                     >
-                      <span
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "8px"
-                        }}
-                      >
-                        <Check size={15} /> Verified: {beneficiaryName}
-                      </span>
-                      {savedBeneficiaries.some(
-                        (b) =>
-                          b.accountNumber === transferForm.accountNumber &&
-                          b.bank?.bankCode === selectedBank?.bankCode
-                      ) && (
-                        <span
-                          style={{
-                            fontSize: "10px",
-                            background: "#065f46",
-                            color: "#fff",
-                            padding: "2px 7px",
-                            borderRadius: "10px"
-                          }}
-                        >
-                          Saved
-                        </span>
-                      )}
+                      <Check size={14} /> {beneficiaryName}
                     </div>
                   )}
 
@@ -3055,9 +3911,7 @@ export default function WalletPage({
                         display: "flex",
                         justifyContent: "space-between",
                         alignItems: "center",
-                        marginBottom: "4px",
-                        gap: "6px",
-                        flexWrap: "wrap"
+                        marginBottom: "4px"
                       }}
                     >
                       <label
@@ -3076,7 +3930,7 @@ export default function WalletPage({
                           fontWeight: "600"
                         }}
                       >
-                        Available: ₦
+                        Bal: ₦
                         {Number(
                           balanceData.walletBalance || 0
                         ).toLocaleString()}
@@ -3088,10 +3942,9 @@ export default function WalletPage({
                       placeholder="0.00"
                       style={{
                         width: "100%",
-                        padding: "11px 14px",
-                        borderRadius: "12px",
+                        padding: "10px 12px",
+                        borderRadius: "11px",
                         border: "1px solid #dcd6cd",
-                        fontSize: "16px",
                         outline: "none",
                         marginBottom: "8px",
                         boxSizing: "border-box"
@@ -3106,13 +3959,7 @@ export default function WalletPage({
                       required
                     />
 
-                    <div
-                      style={{
-                        display: "flex",
-                        gap: "6px",
-                        flexWrap: "wrap"
-                      }}
-                    >
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                       {[5000, 10000, 25000, 50000].map((amt) => (
                         <button
                           key={amt}
@@ -3124,7 +3971,7 @@ export default function WalletPage({
                             }))
                           }
                           style={{
-                            padding: "4px 10px",
+                            padding: "4px 9px",
                             background: "#f3f0ea",
                             border: "1px solid #e5e0d8",
                             borderRadius: "8px",
@@ -3146,7 +3993,7 @@ export default function WalletPage({
                           }))
                         }
                         style={{
-                          padding: "4px 10px",
+                          padding: "4px 9px",
                           background: "#202633",
                           border: "none",
                           borderRadius: "8px",
@@ -3171,17 +4018,16 @@ export default function WalletPage({
                         color: "#374151"
                       }}
                     >
-                      Narration (Optional)
+                      Note (Optional)
                     </label>
                     <input
                       type="text"
                       placeholder="CardNext Payout"
                       style={{
                         width: "100%",
-                        padding: "11px 14px",
-                        borderRadius: "12px",
+                        padding: "10px 12px",
+                        borderRadius: "11px",
                         border: "1px solid #dcd6cd",
-                        fontSize: "16px",
                         outline: "none",
                         boxSizing: "border-box"
                       }}
@@ -3198,18 +4044,18 @@ export default function WalletPage({
                   {transferError && (
                     <div
                       style={{
-                        padding: "10px",
+                        padding: "9px 12px",
                         background: "#fee2e2",
                         color: "#991b1b",
                         borderRadius: "10px",
                         fontSize: "12px",
                         display: "flex",
                         alignItems: "center",
-                        gap: "8px",
+                        gap: "6px",
                         fontWeight: "600"
                       }}
                     >
-                      <ShieldAlert size={16} /> {transferError}
+                      <ShieldAlert size={15} /> {transferError}
                     </div>
                   )}
 
@@ -3217,18 +4063,9 @@ export default function WalletPage({
                     type="submit"
                     className="elite-action-btn primary"
                     disabled={transferring || !beneficiaryName}
-                    style={{
-                      opacity: transferring || !beneficiaryName ? 0.7 : 1,
-                      marginTop: "4px",
-                      height: "44px",
-                      justifyContent: "center",
-                      fontSize: "13px",
-                      borderRadius: "12px"
-                    }}
+                    style={{ height: "42px", marginTop: "2px" }}
                   >
-                    {transferring
-                      ? "Processing Transfer..."
-                      : "Authorize & Send Money"}
+                    {transferring ? "Sending..." : "Send Money"}
                   </button>
                 </form>
               </>
@@ -3237,7 +4074,7 @@ export default function WalletPage({
         </div>
       )}
 
-      {/* Transaction Invoice Modal */}
+      {/* Receipt Modal */}
       {!isGuest && selectedReceiptTx && (
         <div
           className="elite-modal-overlay"
@@ -3245,22 +4082,20 @@ export default function WalletPage({
             if (e.target === e.currentTarget) setSelectedReceiptTx(null);
           }}
         >
-          <div className="elite-modal" style={{ maxWidth: "420px" }}>
+          <div className="elite-modal" style={{ maxWidth: "400px" }}>
             <div
               style={{
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                marginBottom: "18px"
+                marginBottom: "16px"
               }}
             >
-              <div
-                style={{ display: "flex", alignItems: "center", gap: "10px" }}
-              >
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                 <div
                   style={{
-                    width: "36px",
-                    height: "36px",
+                    width: "34px",
+                    height: "34px",
                     borderRadius: "10px",
                     background: isCreditTx(selectedReceiptTx.type)
                       ? "#d1fae5"
@@ -3273,15 +4108,15 @@ export default function WalletPage({
                   }}
                 >
                   {isCreditTx(selectedReceiptTx.type) ? (
-                    <ArrowDownLeft size={18} />
+                    <ArrowDownLeft size={17} />
                   ) : (
-                    <ArrowUpRight size={18} />
+                    <ArrowUpRight size={17} />
                   )}
                 </div>
                 <div>
                   <h3
                     style={{
-                      fontSize: "16px",
+                      fontSize: "15px",
                       fontWeight: "900",
                       color: "#111827",
                       margin: 0
@@ -3290,28 +4125,26 @@ export default function WalletPage({
                     CardNEXT Invoice
                   </h3>
                   <span style={{ fontSize: "11px", color: "#6b7280" }}>
-                    Official Transaction Receipt
+                    Receipt
                   </span>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedReceiptTx(null)}
+                aria-label="Close"
                 style={{
                   background: "#f3f0ea",
                   border: 0,
-                  width: "32px",
-                  height: "32px",
+                  width: "30px",
+                  height: "30px",
                   borderRadius: "50%",
                   display: "grid",
                   placeItems: "center",
                   cursor: "pointer"
                 }}
               >
-                <Plus
-                  size={18}
-                  style={{ transform: "rotate(45deg)", color: "#111" }}
-                />
+                <X size={15} style={{ color: "#111" }} />
               </button>
             </div>
 
@@ -3319,38 +4152,28 @@ export default function WalletPage({
               style={{
                 display: "flex",
                 flexDirection: "column",
-                gap: "12px",
-                padding: "16px",
+                gap: "10px",
+                padding: "14px",
                 background: "#fcfbf9",
-                borderRadius: "14px",
+                borderRadius: "12px",
                 border: "1px solid #eae5de"
               }}
             >
               <div
                 style={{
                   textAlign: "center",
-                  paddingBottom: "12px",
+                  paddingBottom: "10px",
                   borderBottom: "1px dashed #dcd6cd"
                 }}
               >
-                <span
-                  style={{
-                    fontSize: "11px",
-                    color: "#6b7280",
-                    fontWeight: "700",
-                    textTransform: "uppercase"
-                  }}
-                >
-                  Amount
-                </span>
                 <h2
                   style={{
-                    fontSize: "26px",
+                    fontSize: "24px",
                     fontWeight: "900",
                     color: isCreditTx(selectedReceiptTx.type)
                       ? "#059669"
                       : "#111827",
-                    margin: "4px 0 0"
+                    margin: 0
                   }}
                 >
                   {isCreditTx(selectedReceiptTx.type) ? "+" : "-"}
@@ -3362,27 +4185,11 @@ export default function WalletPage({
                 style={{
                   display: "flex",
                   flexDirection: "column",
-                  gap: "8px",
+                  gap: "7px",
                   fontSize: "12px"
                 }}
               >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: "10px"
-                  }}
-                >
-                  <span style={{ color: "#6b7280" }}>Issuer</span>
-                  <strong style={{ color: "#111827" }}>CardNEXT Invoice</strong>
-                </div>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: "10px"
-                  }}
-                >
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ color: "#6b7280" }}>Type</span>
                   <strong style={{ color: "#111827" }}>
                     {formatTxLabel(selectedReceiptTx)}
@@ -3395,7 +4202,7 @@ export default function WalletPage({
                     gap: "10px"
                   }}
                 >
-                  <span style={{ color: "#6b7280" }}>Reference</span>
+                  <span style={{ color: "#6b7280" }}>Ref</span>
                   <strong
                     style={{
                       fontFamily: "monospace",
@@ -3427,37 +4234,26 @@ export default function WalletPage({
             <button
               type="button"
               className="elite-action-btn dark"
-              style={{
-                width: "100%",
-                justifyContent: "center",
-                height: "42px",
-                borderRadius: "12px",
-                marginTop: "14px"
-              }}
+              style={{ width: "100%", height: "40px", marginTop: "12px" }}
               onClick={() => handleDownloadCardNextInvoice(selectedReceiptTx)}
             >
               {downloadedInvoiceRef ===
               (selectedReceiptTx.reference || selectedReceiptTx.id) ? (
                 <>
-                  <Check size={14} /> <span>CardNEXT Invoice Downloaded</span>
+                  <Check size={14} /> <span>Saved</span>
                 </>
               ) : (
                 <>
-                  <Download size={14} /> <span>Download CardNEXT Invoice</span>
+                  <Download size={14} /> <span>Download Invoice</span>
                 </>
               )}
             </button>
 
-            <div style={{ display: "flex", gap: "10px", marginTop: "10px" }}>
+            <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
               <button
                 type="button"
                 className="elite-action-btn light"
-                style={{
-                  flex: 1,
-                  justifyContent: "center",
-                  height: "42px",
-                  borderRadius: "12px"
-                }}
+                style={{ flex: 1, height: "40px" }}
                 onClick={() => handleCopy(selectedReceiptTx.reference)}
               >
                 <Copy size={14} /> <span>Copy Ref</span>
@@ -3465,12 +4261,7 @@ export default function WalletPage({
               <button
                 type="button"
                 className="elite-action-btn primary"
-                style={{
-                  flex: 1,
-                  justifyContent: "center",
-                  height: "42px",
-                  borderRadius: "12px"
-                }}
+                style={{ flex: 1, height: "40px" }}
                 onClick={() => {
                   setTsqRef(selectedReceiptTx.reference);
                   setSelectedReceiptTx(null);
@@ -3498,33 +4289,34 @@ export default function WalletPage({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                marginBottom: "20px"
+                marginBottom: "16px"
               }}
             >
               <div>
                 <h2
                   style={{
-                    fontSize: "19px",
+                    fontSize: "18px",
                     fontWeight: "900",
                     color: "#111827",
                     margin: 0
                   }}
                 >
-                  Transaction Query
+                  Transaction Status
                 </h2>
                 <p
                   style={{
-                    fontSize: "12px",
+                    fontSize: "11.5px",
                     color: "#6b7280",
                     margin: "2px 0 0"
                   }}
                 >
-                  Check real-time status from Kuda rail
+                  Query Kuda status by reference
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowTsqModal(false)}
+                aria-label="Close"
                 style={{
                   background: "#f3f0ea",
                   border: 0,
@@ -3536,42 +4328,34 @@ export default function WalletPage({
                   cursor: "pointer"
                 }}
               >
-                <Plus
-                  size={18}
-                  style={{ transform: "rotate(45deg)", color: "#111" }}
-                />
+                <X size={16} style={{ color: "#111" }} />
               </button>
             </div>
 
             <form
               onSubmit={handleTsqCheck}
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "14px"
-              }}
+              style={{ display: "flex", flexDirection: "column", gap: "12px" }}
             >
               <div>
                 <label
                   style={{
                     fontSize: "12px",
                     fontWeight: "700",
-                    marginBottom: "6px",
+                    marginBottom: "4px",
                     display: "block",
                     color: "#374151"
                   }}
                 >
-                  Request Reference
+                  Reference
                 </label>
                 <input
                   type="text"
                   placeholder="e.g. tf_170923849"
                   style={{
                     width: "100%",
-                    padding: "12px 14px",
-                    borderRadius: "12px",
+                    padding: "11px 12px",
+                    borderRadius: "11px",
                     border: "1px solid #dcd6cd",
-                    fontSize: "16px",
                     outline: "none",
                     boxSizing: "border-box"
                   }}
@@ -3584,25 +4368,20 @@ export default function WalletPage({
               <button
                 type="submit"
                 className="elite-action-btn dark"
-                style={{
-                  height: "44px",
-                  justifyContent: "center",
-                  fontSize: "13px",
-                  borderRadius: "12px"
-                }}
+                style={{ height: "42px" }}
                 disabled={checkingTsq}
               >
-                {checkingTsq ? "Querying Rail..." : "Query Transaction Status"}
+                {checkingTsq ? "Checking..." : "Check Status"}
               </button>
             </form>
 
             {tsqResult && (
               <div
                 style={{
-                  marginTop: "16px",
-                  padding: "14px",
+                  marginTop: "14px",
+                  padding: "12px",
                   background: "#f8fafc",
-                  borderRadius: "12px",
+                  borderRadius: "10px",
                   fontSize: "11px",
                   fontFamily: "monospace",
                   maxHeight: "180px",
