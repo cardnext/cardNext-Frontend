@@ -1,7 +1,26 @@
 // Wallet.jsx
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
-  Plus, Check, Copy, ArrowDownLeft, ArrowUpRight, Send, RefreshCcw, Search, ChevronDown, Activity, Sparkles, Coins, Eye, EyeOff, FileText, UserCheck, ShieldAlert, X, Download
+  Plus,
+  Check,
+  Copy,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Send,
+  RefreshCcw,
+  Search,
+  ChevronDown,
+  Activity,
+  Sparkles,
+  Coins,
+  Eye,
+  EyeOff,
+  FileText,
+  UserCheck,
+  ShieldAlert,
+  X,
+  Download,
+  CheckCircle2
 } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
@@ -49,7 +68,9 @@ function formatTxLabel(tx) {
       }
     }
     const provider = meta?.provider ? String(meta.provider).toUpperCase() : "";
-    const service = meta?.serviceType ? String(meta.serviceType).replace(/_/g, " ").toUpperCase() : "BILL PAYMENT";
+    const service = meta?.serviceType
+      ? String(meta.serviceType).replace(/_/g, " ").toUpperCase()
+      : "BILL PAYMENT";
     return provider ? `${provider} · ${service}` : service;
   }
   return rawType.replace(/_/g, " ").toUpperCase();
@@ -72,12 +93,13 @@ export default function WalletPage({
   currentUser = null,
   isGuestPreview = false,
   onGuestAction,
-  onRequireAuth,
-  onAddMoney
+  onRequireAuth
 }) {
   const isGuest = Boolean(isGuestPreview || !currentUser);
   const resolvedUserId = isGuest ? "" : readStoredUserId(currentUser);
-  const [userId, setUserId] = useState(() => (isGuestPreview || !currentUser ? "" : readStoredUserId(currentUser)));
+  const [userId, setUserId] = useState(() =>
+    isGuestPreview || !currentUser ? "" : readStoredUserId(currentUser)
+  );
 
   const triggerAuthPrompt = useCallback(
     (actionLabel = "wallet actions") => {
@@ -143,6 +165,7 @@ export default function WalletPage({
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [isClosingTransferModal, setIsClosingTransferModal] = useState(false);
   const [transferSuccessState, setTransferSuccessState] = useState(false);
+  const [transferReceiptDetails, setTransferReceiptDetails] = useState(null);
   const [banks, setBanks] = useState([]);
   const [filteredBanks, setFilteredBanks] = useState([]);
   const [bankSearch, setBankSearch] = useState("");
@@ -187,49 +210,55 @@ export default function WalletPage({
   const [tsqResult, setTsqResult] = useState(null);
   const [checkingTsq, setCheckingTsq] = useState(false);
 
-  const broadcastWalletState = useCallback((nextBalData, nextTxs, extraDetail = {}) => {
-    if (isGuest) return;
+  const broadcastWalletState = useCallback(
+    (nextBalData, nextTxs, extraDetail = {}) => {
+      if (isGuest) return;
 
-    let existingCache = {};
-    try {
-      const raw = localStorage.getItem(WALLET_CACHE_KEY);
-      if (raw) existingCache = JSON.parse(raw) || {};
-    } catch {}
+      let existingCache = {};
+      try {
+        const raw = localStorage.getItem(WALLET_CACHE_KEY);
+        if (raw) existingCache = JSON.parse(raw) || {};
+      } catch {}
 
-    const resolvedBal = nextBalData || existingCache.balanceData || balanceDataRef.current;
-    const resolvedTxs = Array.isArray(nextTxs)
-      ? nextTxs
-      : (Array.isArray(existingCache.transactions) ? existingCache.transactions : transactionsRef.current);
+      const resolvedBal =
+        nextBalData || existingCache.balanceData || balanceDataRef.current;
+      const resolvedTxs = Array.isArray(nextTxs)
+        ? nextTxs
+        : Array.isArray(existingCache.transactions)
+        ? existingCache.transactions
+        : transactionsRef.current;
 
-    const payloadToStore = {
-      ...existingCache,
-      balanceData: resolvedBal,
-      transactions: resolvedTxs,
-      updatedAt: Date.now()
-    };
+      const payloadToStore = {
+        ...existingCache,
+        balanceData: resolvedBal,
+        transactions: resolvedTxs,
+        updatedAt: Date.now()
+      };
 
-    try {
-      localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(payloadToStore));
-    } catch {}
+      try {
+        localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(payloadToStore));
+      } catch {}
 
-    window.dispatchEvent(
-      new CustomEvent(WALLET_UPDATED_EVENT, {
-        detail: {
-          balanceData: resolvedBal,
-          transactions: resolvedTxs,
-          walletBalance: Number(resolvedBal?.walletBalance || 0),
-          ...extraDetail
-        }
-      })
-    );
-  }, [isGuest]);
+      window.dispatchEvent(
+        new CustomEvent(WALLET_UPDATED_EVENT, {
+          detail: {
+            balanceData: resolvedBal,
+            transactions: resolvedTxs,
+            walletBalance: Number(resolvedBal?.walletBalance || 0),
+            ...extraDetail
+          }
+        })
+      );
+    },
+    [isGuest]
+  );
 
   const closeTopUpModalSleekly = useCallback(() => {
     setIsClosingTopUpModal(true);
     setTimeout(() => {
       setShowTopUpModal(false);
       setIsClosingTopUpModal(false);
-    }, 350);
+    }, 300);
   }, []);
 
   const closeTransferModalSleekly = useCallback(() => {
@@ -238,98 +267,115 @@ export default function WalletPage({
       setShowTransferModal(false);
       setIsClosingTransferModal(false);
       setTransferSuccessState(false);
+      setTransferReceiptDetails(null);
       setTransferSuccess("");
       setTransferForm({ accountNumber: "", amount: "", narration: "" });
       setSelectedBank(null);
       setBeneficiaryName("");
       setTransferError("");
-    }, 350);
+    }, 300);
   }, []);
 
   const triggerWaterDropAnimation = useCallback((amountAdded) => {
     setAnimatingDrop(true);
-    setLatestCreditNotification(`+₦${Number(amountAdded).toLocaleString()} Received!`);
+    setLatestCreditNotification(
+      `+₦${Number(amountAdded).toLocaleString()} Received!`
+    );
     setTimeout(() => {
       setAnimatingDrop(false);
     }, 3500);
   }, []);
 
-  const provisionVirtualAccountQuietly = useCallback(async (targetUserId, currentBal, currentTxs) => {
-    if (isGuest || !targetUserId) return;
-    setProvisioningAccount(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/wallet/virtual-account`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: Number(targetUserId) })
-      });
-      const data = await res.json();
-      if (data?.success) {
-        const updatedBal = {
-          ...currentBal,
-          accountNumber: data.accountNumber,
-          accountName: data.accountName
-        };
-        setBalanceData(updatedBal);
-        broadcastWalletState(updatedBal, currentTxs);
-      }
-    } catch (err) {
-      console.error("Quiet virtual account error:", err);
-    } finally {
-      setProvisioningAccount(false);
-    }
-  }, [broadcastWalletState, isGuest]);
-
-  const fetchWalletData = useCallback(async (targetUserId, isInitial = false) => {
-    if (isGuest) return;
-    const activeId = targetUserId || readStoredUserId(currentUser) || userId;
-    if (!activeId) return;
-
-    try {
+  const provisionVirtualAccountQuietly = useCallback(
+    async (targetUserId, currentBal, currentTxs) => {
+      if (isGuest || !targetUserId) return;
+      setProvisioningAccount(true);
       try {
-        await fetch(`${API_BASE}/api/wallet/sync-dva`, {
+        const res = await fetch(`${API_BASE}/api/wallet/virtual-account`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: Number(activeId) })
+          body: JSON.stringify({ userId: Number(targetUserId) })
         });
-      } catch {}
-
-      const [balRes, txRes] = await Promise.all([
-        fetch(`${API_BASE}/api/wallet/balance/${activeId}`),
-        fetch(`${API_BASE}/api/wallet/transactions/${activeId}`)
-      ]);
-      const balData = await balRes.json();
-      const txData = await txRes.json();
-
-      if (balData?.success) {
-        const newBal = Number(balData.walletBalance || 0);
-        const oldBal = Number(previousBalanceRef.current || 0);
-
-        if (!isInitial && newBal > oldBal) {
-          const diff = newBal - oldBal;
-          triggerWaterDropAnimation(diff);
-          closeTopUpModalSleekly();
+        const data = await res.json();
+        if (data?.success) {
+          const updatedBal = {
+            ...currentBal,
+            accountNumber: data.accountNumber,
+            accountName: data.accountName
+          };
+          setBalanceData(updatedBal);
+          broadcastWalletState(updatedBal, currentTxs);
         }
-
-        previousBalanceRef.current = newBal;
-        setBalanceData(balData);
-
-        let newTransactions = transactionsRef.current;
-        if (txData?.success && Array.isArray(txData.transactions)) {
-          newTransactions = txData.transactions;
-          setTransactions(newTransactions);
-        }
-
-        broadcastWalletState(balData, newTransactions);
-
-        if (!balData.accountNumber && !provisioningRef.current) {
-          provisionVirtualAccountQuietly(activeId, balData, newTransactions);
-        }
+      } catch (err) {
+        console.error("Quiet virtual account error:", err);
+      } finally {
+        setProvisioningAccount(false);
       }
-    } catch (err) {
-      console.error("Error fetching wallet data:", err);
-    }
-  }, [userId, currentUser, isGuest, triggerWaterDropAnimation, closeTopUpModalSleekly, broadcastWalletState, provisionVirtualAccountQuietly]);
+    },
+    [broadcastWalletState, isGuest]
+  );
+
+  const fetchWalletData = useCallback(
+    async (targetUserId, isInitial = false) => {
+      if (isGuest) return;
+      const activeId = targetUserId || readStoredUserId(currentUser) || userId;
+      if (!activeId) return;
+
+      try {
+        try {
+          await fetch(`${API_BASE}/api/wallet/sync-dva`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: Number(activeId) })
+          });
+        } catch {}
+
+        const [balRes, txRes] = await Promise.all([
+          fetch(`${API_BASE}/api/wallet/balance/${activeId}`),
+          fetch(`${API_BASE}/api/wallet/transactions/${activeId}`)
+        ]);
+        const balData = await balRes.json();
+        const txData = await txRes.json();
+
+        if (balData?.success) {
+          const newBal = Number(balData.walletBalance || 0);
+          const oldBal = Number(previousBalanceRef.current || 0);
+
+          if (!isInitial && newBal > oldBal) {
+            const diff = newBal - oldBal;
+            triggerWaterDropAnimation(diff);
+            closeTopUpModalSleekly();
+          }
+
+          previousBalanceRef.current = newBal;
+          setBalanceData(balData);
+
+          let newTransactions = transactionsRef.current;
+          if (txData?.success && Array.isArray(txData.transactions)) {
+            newTransactions = txData.transactions;
+            setTransactions(newTransactions);
+          }
+
+          broadcastWalletState(balData, newTransactions);
+
+          if (!balData.accountNumber && !provisioningRef.current) {
+            provisionVirtualAccountQuietly(activeId, balData, newTransactions);
+          }
+        }
+      } catch (err) {
+        console.error("Error fetching wallet data:", err);
+      }
+    },
+    [
+      userId,
+      currentUser,
+      isGuest,
+      triggerWaterDropAnimation,
+      closeTopUpModalSleekly,
+      broadcastWalletState,
+      provisionVirtualAccountQuietly
+    ]
+  );
 
   const loadCachedOrFetchBanks = useCallback(async () => {
     const cachedBanks = localStorage.getItem("cardnext_banks_cache");
@@ -347,12 +393,31 @@ export default function WalletPage({
       const res = await fetch(`${API_BASE}/api/wallet/banks`);
       const data = await res.json();
       if (data?.success) {
-        const list = data.banks || data.data?.Banks || data.data?.banks || data.data || [];
+        const list =
+          data.banks ||
+          data.data?.Banks ||
+          data.data?.banks ||
+          data.data ||
+          [];
         if (Array.isArray(list) && list.length > 0) {
-          const formatted = list.map(b => ({
-            bankName: b.bankName || b.BankName || b.name || b.bank_name || b.Bank || "Unknown Bank",
-            bankCode: b.bankCode || b.BankCode || b.code || b.bank_code || b.Code || ""
-          })).filter(b => b.bankCode);
+          const formatted = list
+            .map((b) => ({
+              bankName:
+                b.bankName ||
+                b.BankName ||
+                b.name ||
+                b.bank_name ||
+                b.Bank ||
+                "Unknown Bank",
+              bankCode:
+                b.bankCode ||
+                b.BankCode ||
+                b.code ||
+                b.bank_code ||
+                b.Code ||
+                ""
+            }))
+            .filter((b) => b.bankCode);
 
           setBanks(formatted);
           setFilteredBanks(formatted);
@@ -395,16 +460,16 @@ export default function WalletPage({
     loadCachedOrFetchBanks();
 
     const applyExternalWalletUpdate = (detail) => {
-      const nextBalObj = detail?.balanceData || (
-        typeof detail?.walletBalance === "number"
+      const nextBalObj =
+        detail?.balanceData ||
+        (typeof detail?.walletBalance === "number"
           ? {
               ...balanceDataRef.current,
               walletBalance: detail.walletBalance,
               netWorthUSD: detail.walletBalance / 1500,
               liquidity: `₦${Number(detail.walletBalance).toLocaleString()}`
             }
-          : null
-      );
+          : null);
 
       if (nextBalObj && typeof nextBalObj.walletBalance !== "undefined") {
         const nextNumericBal = Number(nextBalObj.walletBalance || 0);
@@ -414,7 +479,7 @@ export default function WalletPage({
           closeTopUpModalSleekly();
         }
         previousBalanceRef.current = nextNumericBal;
-        setBalanceData(prev => ({ ...prev, ...nextBalObj }));
+        setBalanceData((prev) => ({ ...prev, ...nextBalObj }));
       }
 
       if (Array.isArray(detail?.transactions)) {
@@ -458,10 +523,16 @@ export default function WalletPage({
     window.addEventListener("focus", handleFocus);
 
     const handleClickOutside = (event) => {
-      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(event.target)) {
+      if (
+        currencyDropdownRef.current &&
+        !currencyDropdownRef.current.contains(event.target)
+      ) {
         setIsCurrencyDropdownOpen(false);
       }
-      if (bankDropdownRef.current && !bankDropdownRef.current.contains(event.target)) {
+      if (
+        bankDropdownRef.current &&
+        !bankDropdownRef.current.contains(event.target)
+      ) {
         setIsBankDropdownOpen(false);
       }
     };
@@ -474,7 +545,15 @@ export default function WalletPage({
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [isGuest, resolvedUserId, currentUser, fetchWalletData, loadCachedOrFetchBanks, triggerWaterDropAnimation, closeTopUpModalSleekly]);
+  }, [
+    isGuest,
+    resolvedUserId,
+    currentUser,
+    fetchWalletData,
+    loadCachedOrFetchBanks,
+    triggerWaterDropAnimation,
+    closeTopUpModalSleekly
+  ]);
 
   const togglePrivacyMode = () => {
     const nextVal = !isBalanceHidden;
@@ -482,21 +561,27 @@ export default function WalletPage({
     localStorage.setItem("cardnext_balance_hidden", String(nextVal));
   };
 
-  const formatCurrencyValue = useCallback((amountInNGN, ignorePrivacy = false) => {
-    if (isBalanceHidden && !ignorePrivacy) return "••••••••";
-    const numericNGN = Number(amountInNGN || 0);
-    const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-    const amountInUSD = numericNGN / CURRENCIES.NGN.rate;
-    const converted = amountInUSD * curr.rate;
-    return `${curr.symbol}${converted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }, [currentCurrency, isBalanceHidden]);
+  const formatCurrencyValue = useCallback(
+    (amountInNGN, ignorePrivacy = false) => {
+      if (isBalanceHidden && !ignorePrivacy) return "••••••••";
+      const numericNGN = Number(amountInNGN || 0);
+      const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
+      const amountInUSD = numericNGN / CURRENCIES.NGN.rate;
+      const converted = amountInUSD * curr.rate;
+      return `${curr.symbol}${converted.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      })}`;
+    },
+    [currentCurrency, isBalanceHidden]
+  );
 
   const handleBankSearch = (query) => {
     setBankSearch(query);
     if (!query.trim()) {
       setFilteredBanks(banks);
     } else {
-      const filtered = banks.filter(b =>
+      const filtered = banks.filter((b) =>
         (b.bankName || "").toLowerCase().includes(query.toLowerCase())
       );
       setFilteredBanks(filtered);
@@ -516,18 +601,32 @@ export default function WalletPage({
       });
       const data = await res.json();
       if (data?.success) {
-        const name = data.beneficiaryName || data.data?.beneficiaryName || data.data?.accountName || data.data?.AccountName || data.data?.name;
+        const name =
+          data.beneficiaryName ||
+          data.data?.beneficiaryName ||
+          data.data?.accountName ||
+          data.data?.AccountName ||
+          data.data?.name;
         if (name) {
           setBeneficiaryName(name);
         } else {
-          setTransferError("We couldn't verify this account name. Please check the account number and bank.");
+          setTransferError(
+            "We couldn't verify this account name. Please check the account number and bank."
+          );
         }
       } else {
         const rawMsg = data?.message || "";
-        if (rawMsg.toLowerCase().includes("name enquiry") || rawMsg.toLowerCase().includes("not satisfied")) {
-          setTransferError("We couldn't find an account with that number at this bank. Please double-check the digits.");
+        if (
+          rawMsg.toLowerCase().includes("name enquiry") ||
+          rawMsg.toLowerCase().includes("not satisfied")
+        ) {
+          setTransferError(
+            "We couldn't find an account with that number at this bank. Please double-check the digits."
+          );
         } else {
-          setTransferError(rawMsg || "Unable to verify account. Please check the details.");
+          setTransferError(
+            rawMsg || "Unable to verify account. Please check the details."
+          );
         }
       }
     } catch {
@@ -553,13 +652,15 @@ export default function WalletPage({
 
   const handleAccountNumberChange = async (rawAccNum) => {
     const accNum = rawAccNum.replace(/\D/g, "").slice(0, 10);
-    setTransferForm(prev => ({ ...prev, accountNumber: accNum }));
+    setTransferForm((prev) => ({ ...prev, accountNumber: accNum }));
     setBeneficiaryName("");
     setTransferError("");
 
     if (accNum.length === 10) {
       const matchedBen = savedBeneficiaries.find(
-        b => b.accountNumber === accNum && (!selectedBank || b.bank?.bankCode === selectedBank.bankCode)
+        (b) =>
+          b.accountNumber === accNum &&
+          (!selectedBank || b.bank?.bankCode === selectedBank.bankCode)
       );
 
       if (matchedBen) {
@@ -577,10 +678,16 @@ export default function WalletPage({
   const saveBeneficiaryToList = (accNum, bName, bankObj) => {
     if (isGuest || !accNum || !bName || !bankObj) return;
     const existing = savedBeneficiaries.filter(
-      b => !(b.accountNumber === accNum && b.bank?.bankCode === bankObj.bankCode)
+      (b) =>
+        !(b.accountNumber === accNum && b.bank?.bankCode === bankObj.bankCode)
     );
     const updated = [
-      { accountNumber: accNum, beneficiaryName: bName, bank: bankObj, lastUsed: Date.now() },
+      {
+        accountNumber: accNum,
+        beneficiaryName: bName,
+        bank: bankObj,
+        lastUsed: Date.now()
+      },
       ...existing
     ].slice(0, 6);
     setSavedBeneficiaries(updated);
@@ -590,7 +697,7 @@ export default function WalletPage({
   const removeSavedBeneficiary = (e, accNum, bankCode) => {
     e.stopPropagation();
     const updated = savedBeneficiaries.filter(
-      b => !(b.accountNumber === accNum && b.bank?.bankCode === bankCode)
+      (b) => !(b.accountNumber === accNum && b.bank?.bankCode === bankCode)
     );
     setSavedBeneficiaries(updated);
     if (!isGuest) {
@@ -600,7 +707,7 @@ export default function WalletPage({
 
   const handleQuickSelectBeneficiary = (ben) => {
     setSelectedBank(ben.bank);
-    setTransferForm(prev => ({ ...prev, accountNumber: ben.accountNumber }));
+    setTransferForm((prev) => ({ ...prev, accountNumber: ben.accountNumber }));
     setBeneficiaryName(ben.beneficiaryName);
     setTransferError("");
   };
@@ -616,13 +723,22 @@ export default function WalletPage({
     setTransferSuccess("");
 
     const transferAmt = Number(transferForm.amount);
-    if (!transferForm.accountNumber || !selectedBank || !transferAmt || transferAmt <= 0) {
-      setTransferError("Please fill in all required transfer fields and select a bank.");
+    if (
+      !transferForm.accountNumber ||
+      !selectedBank ||
+      !transferAmt ||
+      transferAmt <= 0
+    ) {
+      setTransferError(
+        "Please fill in all required transfer fields and select a bank."
+      );
       return;
     }
 
     if (transferAmt > Number(balanceData.walletBalance || 0)) {
-      setTransferError("Insufficient wallet balance for this transfer amount.");
+      setTransferError(
+        "Insufficient wallet balance for this transfer amount."
+      );
       return;
     }
 
@@ -643,30 +759,53 @@ export default function WalletPage({
       const data = await res.json();
 
       if (data?.success) {
-        saveBeneficiaryToList(transferForm.accountNumber, beneficiaryName, selectedBank);
+        saveBeneficiaryToList(
+          transferForm.accountNumber,
+          beneficiaryName,
+          selectedBank
+        );
         const resolvedRecipient = beneficiaryName || "Verified Recipient";
-        setTransferSuccess(`Successfully sent ₦${transferAmt.toLocaleString()} to ${resolvedRecipient}`);
+        const txReference = data.requestRef || `tf_${Date.now()}`;
+        const createdAt = new Date().toISOString();
+
+        const optimisticTx = {
+          id: txReference,
+          reference: txReference,
+          type: "transfer",
+          amount: transferAmt,
+          currency: "NGN",
+          status: "success",
+          created_at: createdAt
+        };
+
+        setTransferReceiptDetails({
+          amount: transferAmt,
+          recipientName: resolvedRecipient,
+          bankName: selectedBank.bankName,
+          accountNumber: transferForm.accountNumber,
+          narration: transferForm.narration || "CardNext Payout",
+          reference: txReference,
+          date: createdAt,
+          txRecord: optimisticTx
+        });
+        setTransferSuccess(
+          `₦${transferAmt.toLocaleString()} has been sent to ${resolvedRecipient}.`
+        );
         setTransferSuccessState(true);
 
-        const nextNumericBal = typeof data.newBalance === "number"
-          ? Number(data.newBalance)
-          : Math.max(0, Number(balanceDataRef.current.walletBalance || 0) - transferAmt);
+        const nextNumericBal =
+          typeof data.newBalance === "number"
+            ? Number(data.newBalance)
+            : Math.max(
+                0,
+                Number(balanceDataRef.current.walletBalance || 0) - transferAmt
+              );
 
         const optimisticBal = {
           ...balanceDataRef.current,
           walletBalance: nextNumericBal,
           netWorthUSD: nextNumericBal / 1500,
           liquidity: `₦${nextNumericBal.toLocaleString()}`
-        };
-
-        const optimisticTx = {
-          id: data.requestRef || `tf_${Date.now()}`,
-          reference: data.requestRef || `tf_${Date.now()}`,
-          type: "transfer",
-          amount: transferAmt,
-          currency: "NGN",
-          status: "success",
-          created_at: new Date().toISOString()
         };
 
         const optimisticTxs = [optimisticTx, ...transactionsRef.current];
@@ -679,13 +818,6 @@ export default function WalletPage({
         });
 
         fetchWalletData(userId, false);
-        if (typeof onAddMoney === "function") {
-          onAddMoney(transferAmt);
-        }
-
-        setTimeout(() => {
-          closeTransferModalSleekly();
-        }, 1600);
       } else {
         setTransferError(data?.message || "Transfer failed.");
       }
@@ -715,7 +847,10 @@ export default function WalletPage({
       const data = await res.json();
       setTsqResult(data);
     } catch {
-      setTsqResult({ success: false, message: "Network error checking transaction status." });
+      setTsqResult({
+        success: false,
+        message: "Network error checking transaction status."
+      });
     } finally {
       setCheckingTsq(false);
     }
@@ -732,24 +867,32 @@ export default function WalletPage({
     }
   };
 
-  const isCreditTx = (type) => ["deposit", "credit", "bank_deposit"].includes(type);
+  const isCreditTx = (type) =>
+    ["deposit", "credit", "bank_deposit"].includes(type);
 
-  const handleDownloadCardNextInvoice = useCallback((tx) => {
-    if (!tx) return;
+  const handleDownloadCardNextInvoice = useCallback(
+    (tx) => {
+      if (!tx) return;
 
-    const refCode = String(tx.reference || tx.id || `CNX-${Date.now()}`);
-    const safeRefFilename = refCode.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const isCredit = isCreditTx(tx.type);
-    const txTypeLabel = formatTxLabel(tx);
-    const formattedAmount = `${isCredit ? "+" : "-"}${formatCurrencyValue(Number(tx.amount), true)}`;
-    const txDateString = new Date(tx.created_at || Date.now()).toLocaleString();
-    const statusLabel = (tx.status || "SUCCESSFUL").toUpperCase();
-    const holderName = balanceData.accountName || `CardNEXT User #${userId || "Account"}`;
-    const accountLine = balanceData.accountNumber
-      ? `Kuda Bank · ${balanceData.accountNumber}`
-      : "CardNEXT Wallet Ledger";
+      const refCode = String(tx.reference || tx.id || `CNX-${Date.now()}`);
+      const safeRefFilename = refCode.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const isCredit = isCreditTx(tx.type);
+      const txTypeLabel = formatTxLabel(tx);
+      const formattedAmount = `${isCredit ? "+" : "-"}${formatCurrencyValue(
+        Number(tx.amount),
+        true
+      )}`;
+      const txDateString = new Date(
+        tx.created_at || Date.now()
+      ).toLocaleString();
+      const statusLabel = (tx.status || "SUCCESSFUL").toUpperCase();
+      const holderName =
+        balanceData.accountName || `CardNEXT User #${userId || "Account"}`;
+      const accountLine = balanceData.accountNumber
+        ? `Kuda Bank · ${balanceData.accountNumber}`
+        : "CardNEXT Wallet Ledger";
 
-    const invoiceHtml = `<!DOCTYPE html>
+      const invoiceHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -957,25 +1100,35 @@ export default function WalletPage({
 </body>
 </html>`;
 
-    try {
-      const blob = new Blob([invoiceHtml], { type: "text/html;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `CardNEXT-Invoice-${safeRefFilename}.html`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      console.error("Failed to download CardNEXT invoice:", err);
-    }
+      try {
+        const blob = new Blob([invoiceHtml], {
+          type: "text/html;charset=utf-8"
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `CardNEXT-Invoice-${safeRefFilename}.html`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        console.error("Failed to download CardNEXT invoice:", err);
+      }
 
-    setDownloadedInvoiceRef(refCode);
-    setTimeout(() => {
-      setDownloadedInvoiceRef(prev => (prev === refCode ? "" : prev));
-    }, 2500);
-  }, [balanceData.accountName, balanceData.accountNumber, currentCurrency, formatCurrencyValue, userId]);
+      setDownloadedInvoiceRef(refCode);
+      setTimeout(() => {
+        setDownloadedInvoiceRef((prev) => (prev === refCode ? "" : prev));
+      }, 2500);
+    },
+    [
+      balanceData.accountName,
+      balanceData.accountNumber,
+      currentCurrency,
+      formatCurrencyValue,
+      userId
+    ]
+  );
 
   const handleOpenTopUp = () => {
     if (isGuest) {
@@ -990,6 +1143,10 @@ export default function WalletPage({
       triggerAuthPrompt("Send Money");
       return;
     }
+    setTransferSuccessState(false);
+    setTransferReceiptDetails(null);
+    setTransferError("");
+    setTransferSuccess("");
     setShowTransferModal(true);
   };
 
@@ -1535,32 +1692,135 @@ export default function WalletPage({
           to { opacity: 1; transform: translateY(0) scale(1); }
         }
 
-        .success-checkmark-container {
+        /* Premium Transfer Confirmation Pane */
+        .transfer-confirmation-pane {
           display: flex;
           flex-direction: column;
           align-items: center;
-          justify-content: center;
-          padding: 26px 10px;
           text-align: center;
-          animation: successFadeIn 0.35s ease-out;
+          padding: 6px 2px 2px;
+          animation: successFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
         }
 
-        .success-circle-icon {
-          width: 68px;
-          height: 68px;
-          background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        .confirmation-badge-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 5px 12px;
+          border-radius: 999px;
+          background: #ecfdf5;
+          border: 1px solid #a7f3d0;
+          color: #065f46;
+          font-size: 10.5px;
+          font-weight: 800;
+          letter-spacing: 0.7px;
+          text-transform: uppercase;
+          margin-bottom: 14px;
+        }
+
+        .confirmation-icon-ring {
+          position: relative;
+          width: 72px;
+          height: 72px;
           border-radius: 50%;
+          background: linear-gradient(135deg, #10b981 0%, #059669 100%);
           display: grid;
           place-items: center;
-          color: #fff;
-          box-shadow: 0 15px 30px rgba(16, 185, 129, 0.35);
+          color: #ffffff;
+          box-shadow:
+            0 14px 28px rgba(16, 185, 129, 0.3),
+            0 0 0 8px rgba(16, 185, 129, 0.1);
           animation: successPulsePop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+          margin-bottom: 16px;
+        }
+
+        .confirmation-title {
+          font-size: 21px;
+          font-weight: 900;
+          color: #111827;
+          letter-spacing: -0.4px;
+          margin: 0 0 6px;
+        }
+
+        .confirmation-subtitle {
+          font-size: 13px;
+          color: #6b7280;
+          line-height: 1.45;
+          max-width: 340px;
+          margin: 0 0 18px;
+        }
+
+        .confirmation-amount-card {
+          width: 100%;
+          background: linear-gradient(145deg, #22140c 0%, #3b2011 55%, #1d110a 100%);
+          color: #ffffff;
+          border-radius: 16px;
+          padding: 18px 20px;
+          margin-bottom: 14px;
+          box-shadow: 0 12px 26px rgba(34, 20, 12, 0.16);
+          border: 1px solid rgba(243, 199, 124, 0.25);
+        }
+
+        .confirmation-amount-kicker {
+          display: block;
+          font-size: 10px;
+          font-weight: 800;
+          letter-spacing: 1px;
+          text-transform: uppercase;
+          color: #e6c38d;
+          margin-bottom: 4px;
+        }
+
+        .confirmation-amount-value {
+          font-size: 30px;
+          font-weight: 900;
+          letter-spacing: -0.8px;
+          color: #ffffff;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .confirmation-summary-box {
+          width: 100%;
+          background: #faf8f5;
+          border: 1px solid #eae4da;
+          border-radius: 14px;
+          padding: 14px 16px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
           margin-bottom: 18px;
+          text-align: left;
+        }
+
+        .confirmation-summary-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+          font-size: 12px;
+        }
+
+        .confirmation-summary-row span {
+          color: #6b7280;
+          font-weight: 600;
+        }
+
+        .confirmation-summary-row strong {
+          color: #111827;
+          font-weight: 750;
+          text-align: right;
+          word-break: break-word;
+        }
+
+        .confirmation-actions {
+          width: 100%;
+          display: flex;
+          gap: 10px;
         }
 
         @keyframes successPulsePop {
           0% { transform: scale(0.5); opacity: 0; }
-          70% { transform: scale(1.1); opacity: 1; }
+          70% { transform: scale(1.08); opacity: 1; }
           100% { transform: scale(1); opacity: 1; }
         }
 
@@ -1858,11 +2118,19 @@ export default function WalletPage({
             padding: 18px 16px;
             border-radius: 16px;
           }
+
+          .confirmation-amount-value {
+            font-size: 25px;
+          }
         }
       `}</style>
 
       <div className="elite-top-full">
-        <div className={`water-drop-card wallet-hero-pane ${animatingDrop ? "dropping" : ""}`}>
+        <div
+          className={`water-drop-card wallet-hero-pane ${
+            animatingDrop ? "dropping" : ""
+          }`}
+        >
           <div className="water-drop-card-bg" aria-hidden="true">
             <div className="water-ripple-effect" />
             <div className="elite-ambient-glow" />
@@ -1878,7 +2146,8 @@ export default function WalletPage({
             <div className="wallet-hero-top">
               <div className="wallet-rail-label-row">
                 <span className="wallet-rail-kicker">
-                  TOTAL LIQUIDITY · {currentCurrency}{isGuest ? " · PREVIEW" : ""}
+                  TOTAL LIQUIDITY · {currentCurrency}
+                  {isGuest ? " · PREVIEW" : ""}
                 </span>
                 <button
                   type="button"
@@ -1891,21 +2160,33 @@ export default function WalletPage({
                 </button>
               </div>
 
-              <div className="custom-dropdown-container" ref={currencyDropdownRef}>
+              <div
+                className="custom-dropdown-container"
+                ref={currencyDropdownRef}
+              >
                 <button
                   type="button"
-                  className={`currency-dropdown-toggle ${isCurrencyDropdownOpen ? "open" : ""}`}
-                  onClick={() => setIsCurrencyDropdownOpen(v => !v)}
+                  className={`currency-dropdown-toggle ${
+                    isCurrencyDropdownOpen ? "open" : ""
+                  }`}
+                  onClick={() => setIsCurrencyDropdownOpen((v) => !v)}
                 >
                   <Coins size={13} />
-                  <span>{currentCurrency} ({CURRENCIES[currentCurrency].symbol})</span>
-                  <ChevronDown size={12} className={`chevron-icon ${isCurrencyDropdownOpen ? "rotate" : ""}`} />
+                  <span>
+                    {currentCurrency} ({CURRENCIES[currentCurrency].symbol})
+                  </span>
+                  <ChevronDown
+                    size={12}
+                    className={`chevron-icon ${
+                      isCurrencyDropdownOpen ? "rotate" : ""
+                    }`}
+                  />
                 </button>
 
                 {isCurrencyDropdownOpen && (
                   <div className="currency-dropdown-menu">
                     <div className="dropdown-menu-header">Select Currency</div>
-                    {Object.keys(CURRENCIES).map(code => {
+                    {Object.keys(CURRENCIES).map((code) => {
                       const curr = CURRENCIES[code];
                       const isSelected = currentCurrency === code;
                       return (
@@ -1913,12 +2194,14 @@ export default function WalletPage({
                           key={code}
                           role="button"
                           tabIndex={0}
-                          className={`currency-dropdown-item ${isSelected ? "selected" : ""}`}
+                          className={`currency-dropdown-item ${
+                            isSelected ? "selected" : ""
+                          }`}
                           onClick={() => {
                             setCurrentCurrency(code);
                             setIsCurrencyDropdownOpen(false);
                           }}
-                          onKeyDown={e => {
+                          onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
                               setCurrentCurrency(code);
@@ -1930,7 +2213,9 @@ export default function WalletPage({
                             <strong>{code}</strong>
                             <span>{curr.name}</span>
                           </div>
-                          <span className="currency-symbol-tag">{curr.symbol}</span>
+                          <span className="currency-symbol-tag">
+                            {curr.symbol}
+                          </span>
                         </div>
                       );
                     })}
@@ -1947,7 +2232,17 @@ export default function WalletPage({
 
             <div className="wallet-meta-badges">
               <span className="wallet-meta-badge">
-                ≈ {isBalanceHidden ? "$••••" : `$${Number(displayedNetWorthUSD || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} USD
+                ≈{" "}
+                {isBalanceHidden
+                  ? "$••••"
+                  : `$${Number(displayedNetWorthUSD || 0).toLocaleString(
+                      undefined,
+                      {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2
+                      }
+                    )}`}{" "}
+                USD
               </span>
               {displayedAccountNumber ? (
                 <span className="wallet-meta-badge gold">
@@ -1955,19 +2250,33 @@ export default function WalletPage({
                 </span>
               ) : (
                 <span className="wallet-meta-badge">
-                  {isGuest ? "Sign in for dedicated Kuda account" : "Kuda Bank Rail"}
+                  {isGuest
+                    ? "Sign in for dedicated Kuda account"
+                    : "Kuda Bank Rail"}
                 </span>
               )}
             </div>
 
             <div className="wallet-actions-row">
-              <button type="button" className="elite-action-btn primary" onClick={handleOpenTopUp}>
+              <button
+                type="button"
+                className="elite-action-btn primary"
+                onClick={handleOpenTopUp}
+              >
                 <ArrowDownLeft size={14} /> <span>Top Up</span>
               </button>
-              <button type="button" className="elite-action-btn glass-send" onClick={handleOpenTransfer}>
+              <button
+                type="button"
+                className="elite-action-btn glass-send"
+                onClick={handleOpenTransfer}
+              >
                 <Send size={14} /> <span>Send</span>
               </button>
-              <button type="button" className="elite-action-btn glass-tsq" onClick={handleOpenTsq}>
+              <button
+                type="button"
+                className="elite-action-btn glass-tsq"
+                onClick={handleOpenTsq}
+              >
                 <Activity size={14} /> <span>TSQ</span>
               </button>
             </div>
@@ -1985,15 +2294,30 @@ export default function WalletPage({
                 : "Real-time synchronized transactions (View Summary or download CardNEXT Invoice)"}
             </p>
           </div>
-          <button type="button" className="elite-action-btn light" style={{ height: "32px", padding: "0 12px", width: "auto" }} onClick={handleRefreshClick}>
+          <button
+            type="button"
+            className="elite-action-btn light"
+            style={{ height: "32px", padding: "0 12px", width: "auto" }}
+            onClick={handleRefreshClick}
+          >
             <RefreshCcw size={13} /> <span>Refresh</span>
           </button>
         </div>
 
         <div className="wallet-ledger-list no-scrollbar">
           {displayedTransactions.length === 0 ? (
-            <p style={{ fontSize: "12px", color: "#6b7280", textAlign: "center", padding: "28px 12px", margin: 0 }}>
-              {isGuest ? "No transactions in guest preview. Sign in to view your ledger." : "No transactions recorded yet."}
+            <p
+              style={{
+                fontSize: "12px",
+                color: "#6b7280",
+                textAlign: "center",
+                padding: "28px 12px",
+                margin: 0
+              }}
+            >
+              {isGuest
+                ? "No transactions in guest preview. Sign in to view your ledger."
+                : "No transactions recorded yet."}
             </p>
           ) : (
             displayedTransactions.map((tx, idx) => {
@@ -2001,35 +2325,64 @@ export default function WalletPage({
               const isCredit = isCreditTx(tx.type);
               const txLabel = formatTxLabel(tx);
               const txRef = tx.reference || tx.id || `TX-${idx}`;
-              const txDate = new Date(tx.created_at || Date.now()).toLocaleDateString();
+              const txDate = new Date(
+                tx.created_at || Date.now()
+              ).toLocaleDateString();
               const formattedAmt = formatCurrencyValue(Number(tx.amount));
               const isSummaryOpen = openSummaryKey === txKey;
 
               return (
                 <div key={txKey} className="wallet-tx-item">
-                  <div className="wallet-tx-row" onClick={() => setSelectedReceiptTx(tx)}>
+                  <div
+                    className="wallet-tx-row"
+                    onClick={() => setSelectedReceiptTx(tx)}
+                  >
                     <div className="wallet-tx-left">
-                      <div className={`wallet-tx-icon ${isCredit ? "credit" : "debit"}`}>
-                        {isCredit ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}
+                      <div
+                        className={`wallet-tx-icon ${
+                          isCredit ? "credit" : "debit"
+                        }`}
+                      >
+                        {isCredit ? (
+                          <ArrowDownLeft size={15} />
+                        ) : (
+                          <ArrowUpRight size={15} />
+                        )}
                       </div>
                       <div className="wallet-tx-meta">
                         <strong className="wallet-tx-type">{txLabel}</strong>
-                        <span className="wallet-tx-sub">Ref: {txRef} · {txDate}</span>
+                        <span className="wallet-tx-sub">
+                          Ref: {txRef} · {txDate}
+                        </span>
                       </div>
                     </div>
                     <div className="wallet-tx-right">
-                      <strong className={`wallet-tx-amount ${isCredit ? "credit" : "debit"}`}>
-                        {isCredit ? "+" : "-"}{formattedAmt}
+                      <strong
+                        className={`wallet-tx-amount ${
+                          isCredit ? "credit" : "debit"
+                        }`}
+                      >
+                        {isCredit ? "+" : "-"}
+                        {formattedAmt}
                       </strong>
-                      <FileText size={14} style={{ color: "#9ca3af", flexShrink: 0 }} />
+                      <FileText
+                        size={14}
+                        style={{ color: "#9ca3af", flexShrink: 0 }}
+                      />
                     </div>
                   </div>
 
                   <div className="wallet-tx-actions">
                     <button
                       type="button"
-                      className={`wallet-tx-action-btn summary ${isSummaryOpen ? "active" : ""}`}
-                      onClick={() => setOpenSummaryKey(prev => (prev === txKey ? null : txKey))}
+                      className={`wallet-tx-action-btn summary ${
+                        isSummaryOpen ? "active" : ""
+                      }`}
+                      onClick={() =>
+                        setOpenSummaryKey((prev) =>
+                          prev === txKey ? null : txKey
+                        )
+                      }
                     >
                       <FileText size={11} /> <span>Summary</span>
                     </button>
@@ -2057,8 +2410,9 @@ export default function WalletPage({
                         <code>{txRef}</code>
                       </div>
                       <p>
-                        <b>{txLabel}</b> ({tx.status || "completed"}) on <b>{txDate}</b>{" "}
-                        {isCredit ? "credited" : "debited"} <b>{formattedAmt}</b> on your CardNext wallet.
+                        <b>{txLabel}</b> ({tx.status || "completed"}) on{" "}
+                        <b>{txDate}</b> {isCredit ? "credited" : "debited"}{" "}
+                        <b>{formattedAmt}</b> on your CardNext wallet.
                       </p>
                     </div>
                   )}
@@ -2069,85 +2423,396 @@ export default function WalletPage({
         </div>
       </div>
 
+      {/* Fund Your Wallet Modal */}
       {!isGuest && showTopUpModal && (
-        <div className={`elite-modal-overlay ${isClosingTopUpModal ? "closing" : ""}`} onMouseDown={e => { if (e.target === e.currentTarget) closeTopUpModalSleekly(); }}>
+        <div
+          className={`elite-modal-overlay ${
+            isClosingTopUpModal ? "closing" : ""
+          }`}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeTopUpModalSleekly();
+          }}
+        >
           <div className="elite-modal">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "18px"
+              }}
+            >
               <div>
-                <h2 style={{ fontSize: "19px", fontWeight: "900", color: "#111827", margin: 0 }}>Fund Your Wallet</h2>
-                <p style={{ fontSize: "12px", color: "#6b7280", margin: "2px 0 0" }}>Instant automated deposit via your dedicated account</p>
+                <h2
+                  style={{
+                    fontSize: "19px",
+                    fontWeight: "900",
+                    color: "#111827",
+                    margin: 0
+                  }}
+                >
+                  Fund Your Wallet
+                </h2>
+                <p
+                  style={{
+                    fontSize: "12px",
+                    color: "#6b7280",
+                    margin: "2px 0 0"
+                  }}
+                >
+                  Instant automated deposit via your dedicated account
+                </p>
               </div>
-              <button type="button" onClick={closeTopUpModalSleekly} style={{ background: "#f3f0ea", border: 0, width: "32px", height: "32px", borderRadius: "50%", display: "grid", placeItems: "center", cursor: "pointer" }}>
-                <Plus size={18} style={{ transform: "rotate(45deg)", color: "#111" }} />
+              <button
+                type="button"
+                onClick={closeTopUpModalSleekly}
+                style={{
+                  background: "#f3f0ea",
+                  border: 0,
+                  width: "32px",
+                  height: "32px",
+                  borderRadius: "50%",
+                  display: "grid",
+                  placeItems: "center",
+                  cursor: "pointer"
+                }}
+              >
+                <Plus
+                  size={18}
+                  style={{ transform: "rotate(45deg)", color: "#111" }}
+                />
               </button>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px", textAlign: "center", padding: "6px 0" }}>
-              <p style={{ fontSize: "12px", color: "#4b5563", margin: 0 }}>Transfer any amount from your mobile banking app to your permanent account below. Once funds land, this panel will close automatically and animate your balance:</p>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "14px",
+                textAlign: "center",
+                padding: "6px 0"
+              }}
+            >
+              <p style={{ fontSize: "12px", color: "#4b5563", margin: 0 }}>
+                Transfer any amount from your mobile banking app to your
+                permanent account below. Once funds land, this panel will close
+                automatically and animate your balance:
+              </p>
 
-              <div style={{ padding: "18px", background: "#fdfbf7", borderRadius: "14px", border: "1px solid #eae5de" }}>
-                <span style={{ fontSize: "10px", color: "#b45309", fontWeight: "800", letterSpacing: "1px", display: "block", marginBottom: "6px" }}>DEDICATED ACCOUNT NUMBER</span>
-                <strong style={{ fontSize: "22px", fontFamily: "monospace", color: "#111827" }}>{balanceData.accountNumber || "Provisioning..."}</strong>
-                <span style={{ fontSize: "12px", color: "#6b7280", display: "block", marginTop: "6px" }}>Kuda Bank · {balanceData.accountName || "Account Holder"}</span>
+              <div
+                style={{
+                  padding: "18px",
+                  background: "#fdfbf7",
+                  borderRadius: "14px",
+                  border: "1px solid #eae5de"
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "10px",
+                    color: "#b45309",
+                    fontWeight: "800",
+                    letterSpacing: "1px",
+                    display: "block",
+                    marginBottom: "6px"
+                  }}
+                >
+                  DEDICATED ACCOUNT NUMBER
+                </span>
+                <strong
+                  style={{
+                    fontSize: "22px",
+                    fontFamily: "monospace",
+                    color: "#111827"
+                  }}
+                >
+                  {balanceData.accountNumber || "Provisioning..."}
+                </strong>
+                <span
+                  style={{
+                    fontSize: "12px",
+                    color: "#6b7280",
+                    display: "block",
+                    marginTop: "6px"
+                  }}
+                >
+                  Kuda Bank · {balanceData.accountName || "Account Holder"}
+                </span>
               </div>
 
               <button
                 type="button"
                 className="elite-action-btn dark"
-                style={{ height: "44px", justifyContent: "center", borderRadius: "12px" }}
+                style={{
+                  height: "44px",
+                  justifyContent: "center",
+                  borderRadius: "12px"
+                }}
                 onClick={() => handleCopy(balanceData.accountNumber, "acc")}
                 disabled={!balanceData.accountNumber}
               >
-                <Copy size={15} /> {copiedAcc ? "Copied Account Number!" : "Copy Account Number"}
+                <Copy size={15} />{" "}
+                {copiedAcc ? "Copied Account Number!" : "Copy Account Number"}
               </button>
             </div>
           </div>
         </div>
       )}
 
+      {/* Send Money Modal + Congratulations / Transfer Confirmation Pane */}
       {!isGuest && showTransferModal && (
-        <div className={`elite-modal-overlay ${isClosingTransferModal ? "closing" : ""}`} onMouseDown={e => { if (e.target === e.currentTarget && !transferSuccessState) closeTransferModalSleekly(); }}>
+        <div
+          className={`elite-modal-overlay ${
+            isClosingTransferModal ? "closing" : ""
+          }`}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeTransferModalSleekly();
+          }}
+        >
           <div className="elite-modal">
-            {transferSuccessState ? (
-              <div className="success-checkmark-container">
-                <div className="success-circle-icon">
-                  <Check size={34} strokeWidth={3} />
-                </div>
-                <h3 style={{ fontSize: "19px", fontWeight: "900", color: "#111827", margin: "0 0 8px 0" }}>Transfer Successful!</h3>
-                <p style={{ fontSize: "13px", color: "#6b7280", margin: 0 }}>{transferSuccess}</p>
-              </div>
-            ) : (
-              <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
-                  <div>
-                    <h2 style={{ fontSize: "19px", fontWeight: "900", color: "#111827", margin: 0 }}>Send Money</h2>
-                    <p style={{ fontSize: "12px", color: "#6b7280", margin: "2px 0 0" }}>Instant inter-bank payout via Kuda Rails</p>
-                  </div>
-                  <button type="button" onClick={closeTransferModalSleekly} style={{ background: "#f3f0ea", border: 0, width: "32px", height: "32px", borderRadius: "50%", display: "grid", placeItems: "center", cursor: "pointer" }}>
-                    <Plus size={18} style={{ transform: "rotate(45deg)", color: "#111" }} />
+            {transferSuccessState && transferReceiptDetails ? (
+              <div className="transfer-confirmation-pane">
+                <div
+                  style={{
+                    width: "100%",
+                    display: "flex",
+                    justifyContent: "flex-end",
+                    marginBottom: "4px"
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={closeTransferModalSleekly}
+                    aria-label="Close confirmation"
+                    style={{
+                      background: "#f3f0ea",
+                      border: 0,
+                      width: "32px",
+                      height: "32px",
+                      borderRadius: "50%",
+                      display: "grid",
+                      placeItems: "center",
+                      cursor: "pointer"
+                    }}
+                  >
+                    <X size={16} style={{ color: "#111827" }} />
                   </button>
                 </div>
 
-                <form onSubmit={handleTransferSubmit} style={{ display: "flex", flexDirection: "column", gap: "13px" }}>
+                <div className="confirmation-badge-pill">
+                  <CheckCircle2 size={13} />
+                  <span>Transfer Dispatched</span>
+                </div>
+
+                <div className="confirmation-icon-ring">
+                  <Check size={34} strokeWidth={3} />
+                </div>
+
+                <h3 className="confirmation-title">
+                  Congratulations! Funds Sent
+                </h3>
+                <p className="confirmation-subtitle">
+                  Your payout to{" "}
+                  <strong style={{ color: "#111827" }}>
+                    {transferReceiptDetails.recipientName}
+                  </strong>{" "}
+                  has been processed seamlessly.
+                </p>
+
+                <div className="confirmation-amount-card">
+                  <span className="confirmation-amount-kicker">
+                    Amount Sent
+                  </span>
+                  <div className="confirmation-amount-value">
+                    ₦{Number(transferReceiptDetails.amount).toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2
+                    })}
+                  </div>
+                </div>
+
+                <div className="confirmation-summary-box">
+                  <div className="confirmation-summary-row">
+                    <span>Recipient</span>
+                    <strong>{transferReceiptDetails.recipientName}</strong>
+                  </div>
+                  <div className="confirmation-summary-row">
+                    <span>Destination Bank</span>
+                    <strong>{transferReceiptDetails.bankName}</strong>
+                  </div>
+                  <div className="confirmation-summary-row">
+                    <span>Account Number</span>
+                    <strong style={{ fontFamily: "monospace" }}>
+                      {transferReceiptDetails.accountNumber}
+                    </strong>
+                  </div>
+                  <div className="confirmation-summary-row">
+                    <span>Reference</span>
+                    <strong
+                      style={{ fontFamily: "monospace", fontSize: "11px" }}
+                    >
+                      {transferReceiptDetails.reference}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="confirmation-actions">
+                  <button
+                    type="button"
+                    className="elite-action-btn light"
+                    style={{
+                      flex: 1,
+                      height: "44px",
+                      borderRadius: "12px",
+                      fontSize: "12.5px"
+                    }}
+                    onClick={() => {
+                      const receiptTx = transferReceiptDetails.txRecord;
+                      closeTransferModalSleekly();
+                      if (receiptTx) {
+                        setTimeout(() => setSelectedReceiptTx(receiptTx), 310);
+                      }
+                    }}
+                  >
+                    <FileText size={14} /> <span>View Receipt</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="elite-action-btn primary"
+                    style={{
+                      flex: 1,
+                      height: "44px",
+                      borderRadius: "12px",
+                      fontSize: "12.5px"
+                    }}
+                    onClick={closeTransferModalSleekly}
+                  >
+                    <span>Done</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: "18px"
+                  }}
+                >
+                  <div>
+                    <h2
+                      style={{
+                        fontSize: "19px",
+                        fontWeight: "900",
+                        color: "#111827",
+                        margin: 0
+                      }}
+                    >
+                      Send Money
+                    </h2>
+                    <p
+                      style={{
+                        fontSize: "12px",
+                        color: "#6b7280",
+                        margin: "2px 0 0"
+                      }}
+                    >
+                      Instant inter-bank payout via Kuda Rails
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeTransferModalSleekly}
+                    style={{
+                      background: "#f3f0ea",
+                      border: 0,
+                      width: "32px",
+                      height: "32px",
+                      borderRadius: "50%",
+                      display: "grid",
+                      placeItems: "center",
+                      cursor: "pointer"
+                    }}
+                  >
+                    <Plus
+                      size={18}
+                      style={{ transform: "rotate(45deg)", color: "#111" }}
+                    />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={handleTransferSubmit}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "13px"
+                  }}
+                >
                   {savedBeneficiaries.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                      <span style={{ fontSize: "10px", fontWeight: "800", color: "#6b7280", textTransform: "uppercase", letterSpacing: "0.5px" }}>Saved Recipients</span>
-                      <div style={{ display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "4px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "6px"
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "10px",
+                          fontWeight: "800",
+                          color: "#6b7280",
+                          textTransform: "uppercase",
+                          letterSpacing: "0.5px"
+                        }}
+                      >
+                        Saved Recipients
+                      </span>
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: "6px",
+                          overflowX: "auto",
+                          paddingBottom: "4px"
+                        }}
+                      >
                         {savedBeneficiaries.map((ben, idx) => {
-                          const isSelected = transferForm.accountNumber === ben.accountNumber && selectedBank?.bankCode === ben.bank?.bankCode;
+                          const isSelected =
+                            transferForm.accountNumber === ben.accountNumber &&
+                            selectedBank?.bankCode === ben.bank?.bankCode;
                           return (
                             <div
-                              key={`${ben.accountNumber}-${ben.bank?.bankCode || idx}-${idx}`}
+                              key={`${ben.accountNumber}-${
+                                ben.bank?.bankCode || idx
+                              }-${idx}`}
                               onClick={() => handleQuickSelectBeneficiary(ben)}
-                              className={`ben-chip ${isSelected ? "active" : ""}`}
-                              title={`${ben.beneficiaryName} · ${ben.bank?.bankName || ""} (${ben.accountNumber})`}
+                              className={`ben-chip ${
+                                isSelected ? "active" : ""
+                              }`}
+                              title={`${ben.beneficiaryName} · ${
+                                ben.bank?.bankName || ""
+                              } (${ben.accountNumber})`}
                             >
-                              <UserCheck size={12} style={{ color: "#059669" }} />
-                              <span>{ben.beneficiaryName.split(" ")[0]} ({(ben.bank?.bankName || "").slice(0, 6)}…)</span>
+                              <UserCheck
+                                size={12}
+                                style={{ color: "#059669" }}
+                              />
+                              <span>
+                                {ben.beneficiaryName.split(" ")[0]} (
+                                {(ben.bank?.bankName || "").slice(0, 6)}…)
+                              </span>
                               <span
                                 className="ben-chip-remove"
                                 title="Remove saved recipient"
-                                onClick={(e) => removeSavedBeneficiary(e, ben.accountNumber, ben.bank?.bankCode)}
+                                onClick={(e) =>
+                                  removeSavedBeneficiary(
+                                    e,
+                                    ben.accountNumber,
+                                    ben.bank?.bankCode
+                                  )
+                                }
                               >
                                 <X size={10} />
                               </span>
@@ -2159,16 +2824,26 @@ export default function WalletPage({
                   )}
 
                   <div style={{ position: "relative" }} ref={bankDropdownRef}>
-                    <label style={{ fontSize: "12px", fontWeight: "700", marginBottom: "4px", display: "block", color: "#374151" }}>Destination Bank</label>
+                    <label
+                      style={{
+                        fontSize: "12px",
+                        fontWeight: "700",
+                        marginBottom: "4px",
+                        display: "block",
+                        color: "#374151"
+                      }}
+                    >
+                      Destination Bank
+                    </label>
 
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={() => setIsBankDropdownOpen(v => !v)}
-                      onKeyDown={e => {
+                      onClick={() => setIsBankDropdownOpen((v) => !v)}
+                      onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          setIsBankDropdownOpen(v => !v);
+                          setIsBankDropdownOpen((v) => !v);
                         }
                       }}
                       style={{
@@ -2183,43 +2858,76 @@ export default function WalletPage({
                         fontSize: "13px"
                       }}
                     >
-                      <span style={{ color: selectedBank ? "#111" : "#9ca3af", fontWeight: selectedBank ? "600" : "400" }}>
-                        {selectedBank ? selectedBank.bankName : "-- Select or search bank --"}
+                      <span
+                        style={{
+                          color: selectedBank ? "#111" : "#9ca3af",
+                          fontWeight: selectedBank ? "600" : "400"
+                        }}
+                      >
+                        {selectedBank
+                          ? selectedBank.bankName
+                          : "-- Select or search bank --"}
                       </span>
                       <ChevronDown size={16} style={{ color: "#666" }} />
                     </div>
 
                     {isBankDropdownOpen && (
-                      <div style={{
-                        position: "absolute",
-                        top: "calc(100% + 6px)",
-                        left: 0,
-                        right: 0,
-                        background: "#fff",
-                        border: "1px solid #dcd6cd",
-                        borderRadius: "14px",
-                        boxShadow: "0 15px 35px rgba(0, 0, 0, 0.15)",
-                        zIndex: 50,
-                        maxHeight: "230px",
-                        display: "flex",
-                        flexDirection: "column",
-                        overflow: "hidden"
-                      }}>
-                        <div style={{ padding: "10px", borderBottom: "1px solid #eee", display: "flex", alignItems: "center", gap: "10px", background: "#faf8f5" }}>
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: "calc(100% + 6px)",
+                          left: 0,
+                          right: 0,
+                          background: "#fff",
+                          border: "1px solid #dcd6cd",
+                          borderRadius: "14px",
+                          boxShadow: "0 15px 35px rgba(0, 0, 0, 0.15)",
+                          zIndex: 50,
+                          maxHeight: "230px",
+                          display: "flex",
+                          flexDirection: "column",
+                          overflow: "hidden"
+                        }}
+                      >
+                        <div
+                          style={{
+                            padding: "10px",
+                            borderBottom: "1px solid #eee",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "10px",
+                            background: "#faf8f5"
+                          }}
+                        >
                           <Search size={16} style={{ color: "#888" }} />
                           <input
                             type="text"
                             placeholder="Search bank name (e.g. Kuda, GTB)..."
                             value={bankSearch}
-                            onChange={e => handleBankSearch(e.target.value)}
+                            onChange={(e) => handleBankSearch(e.target.value)}
                             autoFocus
-                            style={{ border: "none", outline: "none", background: "transparent", width: "100%", fontSize: "16px" }}
+                            style={{
+                              border: "none",
+                              outline: "none",
+                              background: "transparent",
+                              width: "100%",
+                              fontSize: "16px"
+                            }}
                           />
                         </div>
 
                         <div style={{ overflowY: "auto", maxHeight: "170px" }}>
                           {filteredBanks.length === 0 ? (
-                            <div style={{ padding: "14px", textAlign: "center", fontSize: "12px", color: "#6b7280" }}>No banks found</div>
+                            <div
+                              style={{
+                                padding: "14px",
+                                textAlign: "center",
+                                fontSize: "12px",
+                                color: "#6b7280"
+                              }}
+                            >
+                              No banks found
+                            </div>
                           ) : (
                             filteredBanks.map((b, i) => (
                               <div
@@ -2230,8 +2938,14 @@ export default function WalletPage({
                                   fontSize: "12px",
                                   cursor: "pointer",
                                   borderBottom: "1px solid #f5f3ef",
-                                  background: selectedBank?.bankCode === b.bankCode ? "#f7f2ed" : "transparent",
-                                  fontWeight: selectedBank?.bankCode === b.bankCode ? "700" : "400"
+                                  background:
+                                    selectedBank?.bankCode === b.bankCode
+                                      ? "#f7f2ed"
+                                      : "transparent",
+                                  fontWeight:
+                                    selectedBank?.bankCode === b.bankCode
+                                      ? "700"
+                                      : "400"
                                 }}
                               >
                                 {b.bankName}
@@ -2244,58 +2958,171 @@ export default function WalletPage({
                   </div>
 
                   <div>
-                    <label style={{ fontSize: "12px", fontWeight: "700", marginBottom: "4px", display: "block", color: "#374151" }}>Account Number (10 Digits)</label>
+                    <label
+                      style={{
+                        fontSize: "12px",
+                        fontWeight: "700",
+                        marginBottom: "4px",
+                        display: "block",
+                        color: "#374151"
+                      }}
+                    >
+                      Account Number (10 Digits)
+                    </label>
                     <input
                       type="text"
                       maxLength="10"
                       placeholder="e.g. 0123456789"
-                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "16px", outline: "none", boxSizing: "border-box" }}
+                      style={{
+                        width: "100%",
+                        padding: "11px 14px",
+                        borderRadius: "12px",
+                        border: "1px solid #dcd6cd",
+                        fontSize: "16px",
+                        outline: "none",
+                        boxSizing: "border-box"
+                      }}
                       value={transferForm.accountNumber}
-                      onChange={e => handleAccountNumberChange(e.target.value)}
+                      onChange={(e) =>
+                        handleAccountNumberChange(e.target.value)
+                      }
                       required
                     />
                   </div>
 
                   {verifyingName && (
-                    <div style={{ fontSize: "12px", color: "#6b7280", display: "flex", alignItems: "center", gap: "8px" }}>
-                      <RefreshCcw size={14} className="spin" /> Verifying account name...
+                    <div
+                      style={{
+                        fontSize: "12px",
+                        color: "#6b7280",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px"
+                      }}
+                    >
+                      <RefreshCcw size={14} className="spin" /> Verifying
+                      account name...
                     </div>
                   )}
 
                   {beneficiaryName && (
-                    <div style={{ padding: "10px 14px", background: "#d1fae5", borderRadius: "10px", color: "#065f46", fontSize: "12px", fontWeight: "700", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                      <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <div
+                      style={{
+                        padding: "10px 14px",
+                        background: "#d1fae5",
+                        borderRadius: "10px",
+                        color: "#065f46",
+                        fontSize: "12px",
+                        fontWeight: "700",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px"
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px"
+                        }}
+                      >
                         <Check size={15} /> Verified: {beneficiaryName}
                       </span>
-                      {savedBeneficiaries.some(b => b.accountNumber === transferForm.accountNumber && b.bank?.bankCode === selectedBank?.bankCode) && (
-                        <span style={{ fontSize: "10px", background: "#065f46", color: "#fff", padding: "2px 7px", borderRadius: "10px" }}>Saved</span>
+                      {savedBeneficiaries.some(
+                        (b) =>
+                          b.accountNumber === transferForm.accountNumber &&
+                          b.bank?.bankCode === selectedBank?.bankCode
+                      ) && (
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            background: "#065f46",
+                            color: "#fff",
+                            padding: "2px 7px",
+                            borderRadius: "10px"
+                          }}
+                        >
+                          Saved
+                        </span>
                       )}
                     </div>
                   )}
 
                   <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px", gap: "6px", flexWrap: "wrap" }}>
-                      <label style={{ fontSize: "12px", fontWeight: "700", color: "#374151" }}>Amount (₦)</label>
-                      <span style={{ fontSize: "11px", color: "#6b7280", fontWeight: "600" }}>
-                        Available: ₦{Number(balanceData.walletBalance || 0).toLocaleString()}
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: "4px",
+                        gap: "6px",
+                        flexWrap: "wrap"
+                      }}
+                    >
+                      <label
+                        style={{
+                          fontSize: "12px",
+                          fontWeight: "700",
+                          color: "#374151"
+                        }}
+                      >
+                        Amount (₦)
+                      </label>
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          color: "#6b7280",
+                          fontWeight: "600"
+                        }}
+                      >
+                        Available: ₦
+                        {Number(
+                          balanceData.walletBalance || 0
+                        ).toLocaleString()}
                       </span>
                     </div>
 
                     <input
                       type="number"
                       placeholder="0.00"
-                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "16px", outline: "none", marginBottom: "8px", boxSizing: "border-box" }}
+                      style={{
+                        width: "100%",
+                        padding: "11px 14px",
+                        borderRadius: "12px",
+                        border: "1px solid #dcd6cd",
+                        fontSize: "16px",
+                        outline: "none",
+                        marginBottom: "8px",
+                        boxSizing: "border-box"
+                      }}
                       value={transferForm.amount}
-                      onChange={e => setTransferForm({ ...transferForm, amount: e.target.value })}
+                      onChange={(e) =>
+                        setTransferForm({
+                          ...transferForm,
+                          amount: e.target.value
+                        })
+                      }
                       required
                     />
 
-                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: "6px",
+                        flexWrap: "wrap"
+                      }}
+                    >
                       {[5000, 10000, 25000, 50000].map((amt) => (
                         <button
                           key={amt}
                           type="button"
-                          onClick={() => setTransferForm(prev => ({ ...prev, amount: String(amt) }))}
+                          onClick={() =>
+                            setTransferForm((prev) => ({
+                              ...prev,
+                              amount: String(amt)
+                            }))
+                          }
                           style={{
                             padding: "4px 10px",
                             background: "#f3f0ea",
@@ -2312,7 +3139,12 @@ export default function WalletPage({
                       ))}
                       <button
                         type="button"
-                        onClick={() => setTransferForm(prev => ({ ...prev, amount: String(balanceData.walletBalance || 0) }))}
+                        onClick={() =>
+                          setTransferForm((prev) => ({
+                            ...prev,
+                            amount: String(balanceData.walletBalance || 0)
+                          }))
+                        }
                         style={{
                           padding: "4px 10px",
                           background: "#202633",
@@ -2330,18 +3162,53 @@ export default function WalletPage({
                   </div>
 
                   <div>
-                    <label style={{ fontSize: "12px", fontWeight: "700", marginBottom: "4px", display: "block", color: "#374151" }}>Narration (Optional)</label>
+                    <label
+                      style={{
+                        fontSize: "12px",
+                        fontWeight: "700",
+                        marginBottom: "4px",
+                        display: "block",
+                        color: "#374151"
+                      }}
+                    >
+                      Narration (Optional)
+                    </label>
                     <input
                       type="text"
                       placeholder="CardNext Payout"
-                      style={{ width: "100%", padding: "11px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "16px", outline: "none", boxSizing: "border-box" }}
+                      style={{
+                        width: "100%",
+                        padding: "11px 14px",
+                        borderRadius: "12px",
+                        border: "1px solid #dcd6cd",
+                        fontSize: "16px",
+                        outline: "none",
+                        boxSizing: "border-box"
+                      }}
                       value={transferForm.narration}
-                      onChange={e => setTransferForm({ ...transferForm, narration: e.target.value })}
+                      onChange={(e) =>
+                        setTransferForm({
+                          ...transferForm,
+                          narration: e.target.value
+                        })
+                      }
                     />
                   </div>
 
                   {transferError && (
-                    <div style={{ padding: "10px", background: "#fee2e2", color: "#991b1b", borderRadius: "10px", fontSize: "12px", display: "flex", alignItems: "center", gap: "8px", fontWeight: "600" }}>
+                    <div
+                      style={{
+                        padding: "10px",
+                        background: "#fee2e2",
+                        color: "#991b1b",
+                        borderRadius: "10px",
+                        fontSize: "12px",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        fontWeight: "600"
+                      }}
+                    >
                       <ShieldAlert size={16} /> {transferError}
                     </div>
                   )}
@@ -2350,9 +3217,18 @@ export default function WalletPage({
                     type="submit"
                     className="elite-action-btn primary"
                     disabled={transferring || !beneficiaryName}
-                    style={{ opacity: transferring || !beneficiaryName ? 0.7 : 1, marginTop: "4px", height: "44px", justifyContent: "center", fontSize: "13px", borderRadius: "12px" }}
+                    style={{
+                      opacity: transferring || !beneficiaryName ? 0.7 : 1,
+                      marginTop: "4px",
+                      height: "44px",
+                      justifyContent: "center",
+                      fontSize: "13px",
+                      borderRadius: "12px"
+                    }}
                   >
-                    {transferring ? "Processing Transfer..." : "Authorize & Send Money"}
+                    {transferring
+                      ? "Processing Transfer..."
+                      : "Authorize & Send Money"}
                   </button>
                 </form>
               </>
@@ -2361,48 +3237,189 @@ export default function WalletPage({
         </div>
       )}
 
+      {/* Transaction Invoice Modal */}
       {!isGuest && selectedReceiptTx && (
-        <div className="elite-modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setSelectedReceiptTx(null); }}>
+        <div
+          className="elite-modal-overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSelectedReceiptTx(null);
+          }}
+        >
           <div className="elite-modal" style={{ maxWidth: "420px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <div style={{ width: "36px", height: "36px", borderRadius: "10px", background: isCreditTx(selectedReceiptTx.type) ? "#d1fae5" : "#fee2e2", display: "grid", placeItems: "center", color: isCreditTx(selectedReceiptTx.type) ? "#065f46" : "#991b1b" }}>
-                  {isCreditTx(selectedReceiptTx.type) ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "18px"
+              }}
+            >
+              <div
+                style={{ display: "flex", alignItems: "center", gap: "10px" }}
+              >
+                <div
+                  style={{
+                    width: "36px",
+                    height: "36px",
+                    borderRadius: "10px",
+                    background: isCreditTx(selectedReceiptTx.type)
+                      ? "#d1fae5"
+                      : "#fee2e2",
+                    display: "grid",
+                    placeItems: "center",
+                    color: isCreditTx(selectedReceiptTx.type)
+                      ? "#065f46"
+                      : "#991b1b"
+                  }}
+                >
+                  {isCreditTx(selectedReceiptTx.type) ? (
+                    <ArrowDownLeft size={18} />
+                  ) : (
+                    <ArrowUpRight size={18} />
+                  )}
                 </div>
                 <div>
-                  <h3 style={{ fontSize: "16px", fontWeight: "900", color: "#111827", margin: 0 }}>CardNEXT Invoice</h3>
-                  <span style={{ fontSize: "11px", color: "#6b7280" }}>Official Transaction Receipt</span>
+                  <h3
+                    style={{
+                      fontSize: "16px",
+                      fontWeight: "900",
+                      color: "#111827",
+                      margin: 0
+                    }}
+                  >
+                    CardNEXT Invoice
+                  </h3>
+                  <span style={{ fontSize: "11px", color: "#6b7280" }}>
+                    Official Transaction Receipt
+                  </span>
                 </div>
               </div>
-              <button type="button" onClick={() => setSelectedReceiptTx(null)} style={{ background: "#f3f0ea", border: 0, width: "32px", height: "32px", borderRadius: "50%", display: "grid", placeItems: "center", cursor: "pointer" }}>
-                <Plus size={18} style={{ transform: "rotate(45deg)", color: "#111" }} />
+              <button
+                type="button"
+                onClick={() => setSelectedReceiptTx(null)}
+                style={{
+                  background: "#f3f0ea",
+                  border: 0,
+                  width: "32px",
+                  height: "32px",
+                  borderRadius: "50%",
+                  display: "grid",
+                  placeItems: "center",
+                  cursor: "pointer"
+                }}
+              >
+                <Plus
+                  size={18}
+                  style={{ transform: "rotate(45deg)", color: "#111" }}
+                />
               </button>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px", padding: "16px", background: "#fcfbf9", borderRadius: "14px", border: "1px solid #eae5de" }}>
-              <div style={{ textAlign: "center", paddingBottom: "12px", borderBottom: "1px dashed #dcd6cd" }}>
-                <span style={{ fontSize: "11px", color: "#6b7280", fontWeight: "700", textTransform: "uppercase" }}>Amount</span>
-                <h2 style={{ fontSize: "26px", fontWeight: "900", color: isCreditTx(selectedReceiptTx.type) ? "#059669" : "#111827", margin: "4px 0 0" }}>
-                  {isCreditTx(selectedReceiptTx.type) ? "+" : "-"}{formatCurrencyValue(Number(selectedReceiptTx.amount))}
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "12px",
+                padding: "16px",
+                background: "#fcfbf9",
+                borderRadius: "14px",
+                border: "1px solid #eae5de"
+              }}
+            >
+              <div
+                style={{
+                  textAlign: "center",
+                  paddingBottom: "12px",
+                  borderBottom: "1px dashed #dcd6cd"
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "11px",
+                    color: "#6b7280",
+                    fontWeight: "700",
+                    textTransform: "uppercase"
+                  }}
+                >
+                  Amount
+                </span>
+                <h2
+                  style={{
+                    fontSize: "26px",
+                    fontWeight: "900",
+                    color: isCreditTx(selectedReceiptTx.type)
+                      ? "#059669"
+                      : "#111827",
+                    margin: "4px 0 0"
+                  }}
+                >
+                  {isCreditTx(selectedReceiptTx.type) ? "+" : "-"}
+                  {formatCurrencyValue(Number(selectedReceiptTx.amount))}
                 </h2>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "12px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "10px" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px",
+                  fontSize: "12px"
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "10px"
+                  }}
+                >
                   <span style={{ color: "#6b7280" }}>Issuer</span>
                   <strong style={{ color: "#111827" }}>CardNEXT Invoice</strong>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "10px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "10px"
+                  }}
+                >
                   <span style={{ color: "#6b7280" }}>Type</span>
-                  <strong style={{ color: "#111827" }}>{formatTxLabel(selectedReceiptTx)}</strong>
+                  <strong style={{ color: "#111827" }}>
+                    {formatTxLabel(selectedReceiptTx)}
+                  </strong>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "10px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "10px"
+                  }}
+                >
                   <span style={{ color: "#6b7280" }}>Reference</span>
-                  <strong style={{ fontFamily: "monospace", color: "#111827", wordBreak: "break-all", textAlign: "right" }}>{selectedReceiptTx.reference}</strong>
+                  <strong
+                    style={{
+                      fontFamily: "monospace",
+                      color: "#111827",
+                      wordBreak: "break-all",
+                      textAlign: "right"
+                    }}
+                  >
+                    {selectedReceiptTx.reference}
+                  </strong>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "10px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "10px"
+                  }}
+                >
                   <span style={{ color: "#6b7280" }}>Date</span>
-                  <strong style={{ color: "#111827", textAlign: "right" }}>{new Date(selectedReceiptTx.created_at || Date.now()).toLocaleString()}</strong>
+                  <strong style={{ color: "#111827", textAlign: "right" }}>
+                    {new Date(
+                      selectedReceiptTx.created_at || Date.now()
+                    ).toLocaleString()}
+                  </strong>
                 </div>
               </div>
             </div>
@@ -2410,10 +3427,17 @@ export default function WalletPage({
             <button
               type="button"
               className="elite-action-btn dark"
-              style={{ width: "100%", justifyContent: "center", height: "42px", borderRadius: "12px", marginTop: "14px" }}
+              style={{
+                width: "100%",
+                justifyContent: "center",
+                height: "42px",
+                borderRadius: "12px",
+                marginTop: "14px"
+              }}
               onClick={() => handleDownloadCardNextInvoice(selectedReceiptTx)}
             >
-              {downloadedInvoiceRef === (selectedReceiptTx.reference || selectedReceiptTx.id) ? (
+              {downloadedInvoiceRef ===
+              (selectedReceiptTx.reference || selectedReceiptTx.id) ? (
                 <>
                   <Check size={14} /> <span>CardNEXT Invoice Downloaded</span>
                 </>
@@ -2428,7 +3452,12 @@ export default function WalletPage({
               <button
                 type="button"
                 className="elite-action-btn light"
-                style={{ flex: 1, justifyContent: "center", height: "42px", borderRadius: "12px" }}
+                style={{
+                  flex: 1,
+                  justifyContent: "center",
+                  height: "42px",
+                  borderRadius: "12px"
+                }}
                 onClick={() => handleCopy(selectedReceiptTx.reference)}
               >
                 <Copy size={14} /> <span>Copy Ref</span>
@@ -2436,7 +3465,12 @@ export default function WalletPage({
               <button
                 type="button"
                 className="elite-action-btn primary"
-                style={{ flex: 1, justifyContent: "center", height: "42px", borderRadius: "12px" }}
+                style={{
+                  flex: 1,
+                  justifyContent: "center",
+                  height: "42px",
+                  borderRadius: "12px"
+                }}
                 onClick={() => {
                   setTsqRef(selectedReceiptTx.reference);
                   setSelectedReceiptTx(null);
@@ -2450,40 +3484,135 @@ export default function WalletPage({
         </div>
       )}
 
+      {/* TSQ Modal */}
       {!isGuest && showTsqModal && (
-        <div className="elite-modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setShowTsqModal(false); }}>
+        <div
+          className="elite-modal-overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowTsqModal(false);
+          }}
+        >
           <div className="elite-modal">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "20px"
+              }}
+            >
               <div>
-                <h2 style={{ fontSize: "19px", fontWeight: "900", color: "#111827", margin: 0 }}>Transaction Query</h2>
-                <p style={{ fontSize: "12px", color: "#6b7280", margin: "2px 0 0" }}>Check real-time status from Kuda rail</p>
+                <h2
+                  style={{
+                    fontSize: "19px",
+                    fontWeight: "900",
+                    color: "#111827",
+                    margin: 0
+                  }}
+                >
+                  Transaction Query
+                </h2>
+                <p
+                  style={{
+                    fontSize: "12px",
+                    color: "#6b7280",
+                    margin: "2px 0 0"
+                  }}
+                >
+                  Check real-time status from Kuda rail
+                </p>
               </div>
-              <button type="button" onClick={() => setShowTsqModal(false)} style={{ background: "#f3f0ea", border: 0, width: "32px", height: "32px", borderRadius: "50%", display: "grid", placeItems: "center", cursor: "pointer" }}>
-                <Plus size={18} style={{ transform: "rotate(45deg)", color: "#111" }} />
+              <button
+                type="button"
+                onClick={() => setShowTsqModal(false)}
+                style={{
+                  background: "#f3f0ea",
+                  border: 0,
+                  width: "32px",
+                  height: "32px",
+                  borderRadius: "50%",
+                  display: "grid",
+                  placeItems: "center",
+                  cursor: "pointer"
+                }}
+              >
+                <Plus
+                  size={18}
+                  style={{ transform: "rotate(45deg)", color: "#111" }}
+                />
               </button>
             </div>
 
-            <form onSubmit={handleTsqCheck} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+            <form
+              onSubmit={handleTsqCheck}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "14px"
+              }}
+            >
               <div>
-                <label style={{ fontSize: "12px", fontWeight: "700", marginBottom: "6px", display: "block", color: "#374151" }}>Request Reference</label>
+                <label
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: "700",
+                    marginBottom: "6px",
+                    display: "block",
+                    color: "#374151"
+                  }}
+                >
+                  Request Reference
+                </label>
                 <input
                   type="text"
                   placeholder="e.g. tf_170923849"
-                  style={{ width: "100%", padding: "12px 14px", borderRadius: "12px", border: "1px solid #dcd6cd", fontSize: "16px", outline: "none", boxSizing: "border-box" }}
+                  style={{
+                    width: "100%",
+                    padding: "12px 14px",
+                    borderRadius: "12px",
+                    border: "1px solid #dcd6cd",
+                    fontSize: "16px",
+                    outline: "none",
+                    boxSizing: "border-box"
+                  }}
                   value={tsqRef}
-                  onChange={e => setTsqRef(e.target.value)}
+                  onChange={(e) => setTsqRef(e.target.value)}
                   required
                 />
               </div>
 
-              <button type="submit" className="elite-action-btn dark" style={{ height: "44px", justifyContent: "center", fontSize: "13px", borderRadius: "12px" }} disabled={checkingTsq}>
+              <button
+                type="submit"
+                className="elite-action-btn dark"
+                style={{
+                  height: "44px",
+                  justifyContent: "center",
+                  fontSize: "13px",
+                  borderRadius: "12px"
+                }}
+                disabled={checkingTsq}
+              >
                 {checkingTsq ? "Querying Rail..." : "Query Transaction Status"}
               </button>
             </form>
 
             {tsqResult && (
-              <div style={{ marginTop: "16px", padding: "14px", background: "#f8fafc", borderRadius: "12px", fontSize: "11px", fontFamily: "monospace", maxHeight: "180px", overflowY: "auto", border: "1px solid #e2e8f0" }}>
-                <pre style={{ margin: 0 }}>{JSON.stringify(tsqResult, null, 2)}</pre>
+              <div
+                style={{
+                  marginTop: "16px",
+                  padding: "14px",
+                  background: "#f8fafc",
+                  borderRadius: "12px",
+                  fontSize: "11px",
+                  fontFamily: "monospace",
+                  maxHeight: "180px",
+                  overflowY: "auto",
+                  border: "1px solid #e2e8f0"
+                }}
+              >
+                <pre style={{ margin: 0 }}>
+                  {JSON.stringify(tsqResult, null, 2)}
+                </pre>
               </div>
             )}
           </div>
