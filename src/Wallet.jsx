@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
-const DEFAULT_USD_TO_NGN = 1355;
+const DEFAULT_USD_TO_NGN = 1363.64;
 
 const buildCurrencies = (usdToNgn = DEFAULT_USD_TO_NGN) => ({
   NGN: {
@@ -56,31 +56,54 @@ const EMPTY_BALANCE_DATA = {
   accountName: ""
 };
 
-const ZIIROPAY_SERVICES = [
+const QUICK_SERVICES = [
   {
     id: "cards",
-    title: "Virtual USD Cards",
+    title: "USD Cards",
     tag: "CARDS",
-    description: "Issue cards, fund in USD, and freeze or unfreeze.",
-    cta: "Cards",
+    description: "Make, add money, lock, or unlock.",
+    cta: "Open",
     icon: CreditCard
   },
   {
     id: "stablecoins",
     title: "Stablecoins",
     tag: "COINS",
-    description: "Get deposit addresses and send USDT or USDC.",
-    cta: "Coins",
+    description: "Get address or send USDT/USDC.",
+    cta: "Open",
     icon: WalletIcon
   },
   {
     id: "remittance",
     title: "Global Payouts",
-    tag: "FX PAYOUT",
-    description: "Check FX quotes and send international transfers.",
-    cta: "Payouts",
+    tag: "PAYOUTS",
+    description: "Check rate and send abroad.",
+    cta: "Open",
     icon: Globe
   }
+];
+
+const COIN_TOKEN_OPTIONS = [
+  { value: "USDT", label: "USDT", meta: "Tether USD" },
+  { value: "USDC", label: "USDC", meta: "USD Coin" }
+];
+
+const COIN_NETWORK_OPTIONS = [
+  { value: "TRC20", label: "TRC20", meta: "Tron" },
+  { value: "ERC20", label: "ERC20", meta: "Ethereum" },
+  { value: "BEP20", label: "BEP20", meta: "BNB Chain" }
+];
+
+const REMIT_COUNTRY_OPTIONS = [
+  { value: "United Kingdom", label: "United Kingdom", meta: "GBP (£)" },
+  { value: "United States", label: "United States", meta: "USD ($)" },
+  { value: "Eurozone", label: "Eurozone", meta: "EUR (€)" },
+  { value: "Kenya", label: "Kenya", meta: "KES (KSh)" }
+];
+
+const REMIT_METHOD_OPTIONS = [
+  { value: "Bank Transfer", label: "Bank Transfer", meta: "Direct bank" },
+  { value: "Mobile Money", label: "Mobile Money", meta: "Mobile wallet" }
 ];
 
 function escapeHtml(value) {
@@ -127,6 +150,100 @@ function readStoredUserId(currentUser) {
   } catch {}
   const legacyId = localStorage.getItem("userId");
   return legacyId ? String(legacyId) : "";
+}
+
+function PremiumSelectPane({
+  label,
+  value,
+  options,
+  onChange,
+  placeholder = "Choose one"
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutside = (event) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  const selectedOption = options.find((opt) => opt.value === value) || null;
+
+  return (
+    <div
+      className="classy-field-group"
+      style={{ position: "relative", zIndex: open ? 90 : 1 }}
+      ref={containerRef}
+    >
+      {label && <label className="classy-field-label">{label}</label>}
+
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className={`premium-pane-trigger ${open ? "open" : ""}`}
+        aria-expanded={open}
+      >
+        <div className="premium-pane-trigger-text">
+          <span className="premium-pane-value">
+            {selectedOption ? selectedOption.label : placeholder}
+          </span>
+          {selectedOption?.meta && (
+            <span className="premium-pane-submeta">{selectedOption.meta}</span>
+          )}
+        </div>
+        <ChevronDown
+          size={15}
+          className={`chevron-icon ${open ? "rotate" : ""}`}
+        />
+      </button>
+
+      {open && (
+        <div className="premium-pane-menu" role="listbox">
+          {options.map((opt) => {
+            const isSelected = opt.value === value;
+            return (
+              <div
+                key={opt.value}
+                role="option"
+                tabIndex={0}
+                aria-selected={isSelected}
+                className={`premium-pane-option ${isSelected ? "selected" : ""}`}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onChange(opt.value);
+                    setOpen(false);
+                  }
+                }}
+              >
+                <div className="premium-pane-option-info">
+                  <strong>{opt.label}</strong>
+                  {opt.meta && <span>{opt.meta}</span>}
+                </div>
+                {isSelected && (
+                  <span className="premium-pane-check">
+                    <Check size={12} strokeWidth={2.8} />
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function WalletPage({
@@ -232,8 +349,8 @@ export default function WalletPage({
   const [transferError, setTransferError] = useState("");
   const [transferSuccess, setTransferSuccess] = useState("");
 
-  // ZiiroPay State
-  const [activeZiiroService, setActiveZiiroService] = useState(null);
+  // Card, Coin & Payout Modal State
+  const [activeServiceModal, setActiveServiceModal] = useState(null);
   const [ziiroCards, setZiiroCards] = useState([]);
   const [cardFundAmounts, setCardFundAmounts] = useState({});
   const [coinAsset, setCoinAsset] = useState("USDT");
@@ -247,8 +364,8 @@ export default function WalletPage({
   const [remitRecipientName, setRemitRecipientName] = useState("");
   const [remitRecipientAccount, setRemitRecipientAccount] = useState("");
   const [remitQuote, setRemitQuote] = useState(null);
-  const [ziiroStatusNote, setZiiroStatusNote] = useState("");
-  const [ziiroLoading, setZiiroLoading] = useState(false);
+  const [serviceStatusNote, setServiceStatusNote] = useState("");
+  const [serviceLoading, setServiceLoading] = useState(false);
 
   const storageKeyBeneficiaries = `cardnext_saved_beneficiaries_${userId || "guest"}`;
   const [savedBeneficiaries, setSavedBeneficiaries] = useState(() => {
@@ -545,7 +662,7 @@ export default function WalletPage({
       setShowTransferModal(false);
       setShowTsqModal(false);
       setSelectedReceiptTx(null);
-      setActiveZiiroService(null);
+      setActiveServiceModal(null);
       return;
     }
 
@@ -830,12 +947,12 @@ export default function WalletPage({
       !transferAmt ||
       transferAmt <= 0
     ) {
-      setTransferError("Select a bank, account number, and valid amount.");
+      setTransferError("Pick a bank, account number, and amount.");
       return;
     }
 
     if (transferAmt > Number(balanceData.walletBalance || 0)) {
-      setTransferError("Insufficient wallet balance.");
+      setTransferError("Not enough balance.");
       return;
     }
 
@@ -925,23 +1042,22 @@ export default function WalletPage({
     }
   };
 
-  // ZiiroPay Handlers
-  const handleOpenZiiroService = (serviceId) => {
+  const handleOpenServiceModal = (serviceId) => {
     if (isGuest) {
-      triggerAuthPrompt("ZiiroPay Services");
+      triggerAuthPrompt("Wallet Actions");
       return;
     }
-    setZiiroStatusNote("");
+    setServiceStatusNote("");
     setRemitQuote(null);
-    setActiveZiiroService(serviceId);
+    setActiveServiceModal(serviceId);
     if (serviceId === "cards" && userId) {
       fetchZiiroCards(userId);
     }
   };
 
   const handleCreateZiiroCard = async () => {
-    setZiiroLoading(true);
-    setZiiroStatusNote("");
+    setServiceLoading(true);
+    setServiceStatusNote("");
     try {
       const res = await fetch(`${API_BASE}/api/wallet/ziiropay/cards/issue`, {
         method: "POST",
@@ -954,20 +1070,20 @@ export default function WalletPage({
       const data = await res.json();
       if (data?.success && data.card) {
         setZiiroCards((prev) => [data.card, ...prev]);
-        setZiiroStatusNote(`Issued ${data.card.label} (•••• ${data.card.last4}).`);
+        setServiceStatusNote(`Card ready (•••• ${data.card.last4}).`);
       } else {
-        setZiiroStatusNote(data?.message || "Could not issue card.");
+        setServiceStatusNote(data?.message || "Could not create card.");
       }
     } catch {
-      setZiiroStatusNote("Network error issuing card.");
+      setServiceStatusNote("Network error.");
     } finally {
-      setZiiroLoading(false);
+      setServiceLoading(false);
     }
   };
 
   const handleToggleZiiroCardFreeze = async (card) => {
-    setZiiroLoading(true);
-    setZiiroStatusNote("");
+    setServiceLoading(true);
+    setServiceStatusNote("");
     try {
       const nextStatus = card.status === "ACTIVE" ? "FROZEN" : "ACTIVE";
       const res = await fetch(
@@ -990,20 +1106,22 @@ export default function WalletPage({
             c.id === card.id ? { ...c, status: data.status } : c
           )
         );
-        setZiiroStatusNote(`Card ${data.status.toLowerCase()}.`);
+        setServiceStatusNote(
+          data.status === "FROZEN" ? "Card locked." : "Card unlocked."
+        );
       }
     } catch {
-      setZiiroStatusNote("Network error updating card.");
+      setServiceStatusNote("Network error.");
     } finally {
-      setZiiroLoading(false);
+      setServiceLoading(false);
     }
   };
 
   const handleFundZiiroCard = async (card) => {
     const amt = Number(cardFundAmounts[card.id] || "");
     if (!amt || amt <= 0) return;
-    setZiiroLoading(true);
-    setZiiroStatusNote("");
+    setServiceLoading(true);
+    setServiceStatusNote("");
     try {
       const res = await fetch(
         `${API_BASE}/api/wallet/ziiropay/cards/${encodeURIComponent(
@@ -1031,25 +1149,21 @@ export default function WalletPage({
           )
         );
         setCardFundAmounts((prev) => ({ ...prev, [card.id]: "" }));
-        setZiiroStatusNote(
-          `Funded $${amt.toFixed(2)} at ₦${Number(
-            data.rateUsed || usdToNgnRate
-          ).toLocaleString()}/$.`
-        );
+        setServiceStatusNote(`Added $${amt.toFixed(2)}.`);
         fetchWalletData(userId, false);
       } else {
-        setZiiroStatusNote(data?.message || "Failed to fund card.");
+        setServiceStatusNote(data?.message || "Could not add money.");
       }
     } catch {
-      setZiiroStatusNote("Network error funding card.");
+      setServiceStatusNote("Network error.");
     } finally {
-      setZiiroLoading(false);
+      setServiceLoading(false);
     }
   };
 
   const handleGenerateCoinAddress = async () => {
-    setZiiroLoading(true);
-    setZiiroStatusNote("");
+    setServiceLoading(true);
+    setServiceStatusNote("");
     try {
       const res = await fetch(
         `${API_BASE}/api/wallet/ziiropay/coins/deposit-address`,
@@ -1066,14 +1180,14 @@ export default function WalletPage({
       const data = await res.json();
       if (data?.success && data.address) {
         setCoinDepositAddress(data.address);
-        setZiiroStatusNote(`${data.asset} (${data.network}) address ready.`);
+        setServiceStatusNote("Address ready.");
       } else {
-        setZiiroStatusNote(data?.message || "Could not generate address.");
+        setServiceStatusNote(data?.message || "Could not get address.");
       }
     } catch {
-      setZiiroStatusNote("Network error generating address.");
+      setServiceStatusNote("Network error.");
     } finally {
-      setZiiroLoading(false);
+      setServiceLoading(false);
     }
   };
 
@@ -1081,8 +1195,8 @@ export default function WalletPage({
     e.preventDefault();
     const amt = Number(coinSendAmount);
     if (!coinSendAddress.trim() || !amt || amt <= 0) return;
-    setZiiroLoading(true);
-    setZiiroStatusNote("");
+    setServiceLoading(true);
+    setServiceStatusNote("");
     try {
       const res = await fetch(`${API_BASE}/api/wallet/ziiropay/coins/send`, {
         method: "POST",
@@ -1097,25 +1211,25 @@ export default function WalletPage({
       });
       const data = await res.json();
       if (data?.success) {
-        setZiiroStatusNote(`Sent ${amt} ${coinAsset} (${coinNetwork}).`);
+        setServiceStatusNote(`Sent ${amt} ${coinAsset}.`);
         setCoinSendAddress("");
         setCoinSendAmount("");
         fetchWalletData(userId, false);
       } else {
-        setZiiroStatusNote(data?.message || "Failed to send coins.");
+        setServiceStatusNote(data?.message || "Send failed.");
       }
     } catch {
-      setZiiroStatusNote("Network error sending coins.");
+      setServiceStatusNote("Network error.");
     } finally {
-      setZiiroLoading(false);
+      setServiceLoading(false);
     }
   };
 
   const handleRemittanceQuote = async () => {
     const usd = Number(remitAmountUsd);
     if (!usd || usd <= 0) return;
-    setZiiroLoading(true);
-    setZiiroStatusNote("");
+    setServiceLoading(true);
+    setServiceStatusNote("");
     try {
       const res = await fetch(
         `${API_BASE}/api/wallet/ziiropay/remittance/quote`,
@@ -1133,12 +1247,12 @@ export default function WalletPage({
       if (data?.success && data.quote) {
         setRemitQuote(data.quote);
       } else {
-        setZiiroStatusNote(data?.message || "Failed to get quote.");
+        setServiceStatusNote(data?.message || "Could not get rate.");
       }
     } catch {
-      setZiiroStatusNote("Network error fetching quote.");
+      setServiceStatusNote("Network error.");
     } finally {
-      setZiiroLoading(false);
+      setServiceLoading(false);
     }
   };
 
@@ -1148,12 +1262,12 @@ export default function WalletPage({
     if (!usd || usd <= 0) return;
     if (!remitRecipientName.trim() || !remitRecipientAccount.trim()) {
       await handleRemittanceQuote();
-      setZiiroStatusNote("Quote updated. Enter recipient details to send.");
+      setServiceStatusNote("Rate ready. Add recipient details.");
       return;
     }
 
-    setZiiroLoading(true);
-    setZiiroStatusNote("");
+    setServiceLoading(true);
+    setServiceStatusNote("");
     try {
       const res = await fetch(
         `${API_BASE}/api/wallet/ziiropay/remittance/send`,
@@ -1172,21 +1286,19 @@ export default function WalletPage({
       );
       const data = await res.json();
       if (data?.success) {
-        setZiiroStatusNote(
-          `Sent $${usd.toFixed(2)} to ${remitRecipientName.trim()}.`
-        );
+        setServiceStatusNote(`Sent $${usd.toFixed(2)}.`);
         setRemitAmountUsd("");
         setRemitRecipientName("");
         setRemitRecipientAccount("");
         setRemitQuote(null);
         fetchWalletData(userId, false);
       } else {
-        setZiiroStatusNote(data?.message || "Payout failed.");
+        setServiceStatusNote(data?.message || "Send failed.");
       }
     } catch {
-      setZiiroStatusNote("Network error sending payout.");
+      setServiceStatusNote("Network error.");
     } finally {
-      setZiiroLoading(false);
+      setServiceLoading(false);
     }
   };
 
@@ -1540,7 +1652,7 @@ export default function WalletPage({
         .elite-wallet-wrapper input,
         .elite-wallet-wrapper textarea,
         .elite-wallet-wrapper select {
-          font-size: 15px;
+          font-size: 14px;
         }
 
         .elite-top-full {
@@ -1555,12 +1667,18 @@ export default function WalletPage({
           display: flex;
           flex-direction: column;
           justify-content: space-between;
-          border-radius: 18px;
-          background: linear-gradient(135deg, #ffffff 0%, #fcfbf9 100%);
+          border-radius: 20px;
+          background: linear-gradient(145deg, #ffffff 0%, #fcfaf6 100%);
           color: #202633;
-          box-shadow: 0 10px 28px rgba(45, 33, 20, 0.05);
-          border: 1px solid #e6e1d7;
+          box-shadow: 0 14px 34px rgba(38, 26, 15, 0.06), 0 2px 6px rgba(113, 59, 23, 0.04);
+          border: 1px solid #e7e0d4;
           position: relative;
+          transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+        }
+
+        .wallet-hero-pane:hover {
+          transform: translateY(-2px);
+          box-shadow: 0 20px 42px rgba(38, 26, 15, 0.08), 0 4px 10px rgba(113, 59, 23, 0.06);
         }
 
         .wallet-hero-top {
@@ -1593,18 +1711,19 @@ export default function WalletPage({
         .wallet-eye-toggle {
           background: #faf9f6;
           border: 1px solid #e9e7e2;
-          border-radius: 8px;
+          border-radius: 9px;
           cursor: pointer;
           color: #555b63;
           display: grid;
           place-items: center;
           width: 30px;
           height: 30px;
-          transition: background 0.15s ease, color 0.15s ease;
+          transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
         }
         .wallet-eye-toggle:hover {
           background: #f3efe8;
           color: #713b17;
+          transform: translateY(-1px);
         }
 
         .wallet-balance-hero-wrap {
@@ -1626,8 +1745,9 @@ export default function WalletPage({
           font-weight: 650;
           background: #faf9f6;
           padding: 4px 10px;
-          border-radius: 8px;
+          border-radius: 9px;
           border: 1px solid #e9e7e2;
+          box-shadow: 0 2px 6px rgba(25, 17, 13, 0.03);
         }
 
         .wallet-meta-badge.gold {
@@ -1650,17 +1770,21 @@ export default function WalletPage({
           justify-content: center;
           gap: 7px;
           padding: 10px 16px;
-          border-radius: 11px;
+          border-radius: 12px;
           font-weight: 700;
           font-size: 12px;
           cursor: pointer;
-          transition: all 0.18s ease;
+          transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
           border: none;
           white-space: nowrap;
         }
 
         .elite-action-btn:hover:not(:disabled) {
-          transform: translateY(-1px);
+          transform: translateY(-2px);
+        }
+
+        .elite-action-btn:active:not(:disabled) {
+          transform: translateY(0);
         }
 
         .elite-action-btn:disabled {
@@ -1669,127 +1793,96 @@ export default function WalletPage({
         }
 
         .elite-action-btn.primary {
-          background: #713b17;
+          background: linear-gradient(135deg, #7e431b 0%, #5c2e10 100%);
           color: #fff;
-          box-shadow: 0 4px 12px rgba(113, 59, 23, 0.18);
+          box-shadow: 0 8px 18px rgba(113, 59, 23, 0.24);
         }
         .elite-action-btn.primary:hover:not(:disabled) {
-          background: #542a12;
+          box-shadow: 0 12px 24px rgba(113, 59, 23, 0.32);
         }
 
         .elite-action-btn.dark {
-          background: #202633;
+          background: linear-gradient(135deg, #272f3f 0%, #171c26 100%);
           color: #fff;
+          box-shadow: 0 8px 18px rgba(23, 28, 38, 0.18);
         }
 
         .elite-action-btn.light {
-          background: #faf9f6;
+          background: rgba(255, 255, 255, 0.92);
           color: #713b17;
-          border: 1px solid #e9e7e2;
+          border: 1px solid #e6dfd3;
+          box-shadow: 0 4px 12px rgba(37, 30, 22, 0.05);
         }
 
         .elite-action-btn.glass-send {
-          background: #f6efe6;
-          border: 1px solid #e5d8c7;
+          background: linear-gradient(135deg, #fbf6ef 0%, #f2e7d8 100%);
+          border: 1px solid #e2d2bc;
           color: #713b17;
+          box-shadow: 0 6px 14px rgba(113, 59, 23, 0.08);
         }
 
         .elite-action-btn.glass-tsq {
-          background: #faf9f6;
+          background: rgba(250, 249, 246, 0.9);
           color: #4b5563;
-          border: 1px solid #e9e7e2;
+          border: 1px solid #e6e2da;
+          box-shadow: 0 4px 12px rgba(23, 19, 15, 0.04);
         }
 
-        .ziiro-hub-card {
-          padding: 18px 22px;
-          border-radius: 16px;
-          background: linear-gradient(135deg, #ffffff 0%, #fcfaf6 100%);
+        .quick-services-card {
+          padding: 16px 20px;
+          border-radius: 20px;
+          background: linear-gradient(145deg, #ffffff 0%, #fcfaf6 100%);
           border: 1px solid #e6dfd3;
-          box-shadow: 0 6px 20px rgba(37, 30, 22, 0.03);
-          display: flex;
-          flex-direction: column;
+          box-shadow: 0 12px 28px rgba(37, 30, 22, 0.045);
+        }
+
+        .quick-services-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
           gap: 12px;
         }
 
-        .ziiro-hub-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          flex-wrap: wrap;
-        }
-
-        .ziiro-hub-title {
-          font-size: 14px;
-          font-weight: 850;
-          color: #202633;
-          margin: 0;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-
-        .ziiro-hub-pill {
-          font-size: 9.5px;
-          font-weight: 800;
-          letter-spacing: 0.8px;
-          text-transform: uppercase;
-          color: #713b17;
-          background: #f6efe6;
-          border: 1px solid #e5d8c7;
-          padding: 3px 9px;
-          border-radius: 999px;
-        }
-
-        .ziiro-hub-sub {
-          font-size: 11px;
-          color: #7a808a;
-          margin: 2px 0 0;
-        }
-
-        .ziiro-services-grid {
-          display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 10px;
-        }
-
-        .ziiro-service-tile {
-          background: #faf9f6;
-          border: 1px solid #ebe5db;
-          border-radius: 13px;
-          padding: 13px 14px;
+        .quick-service-tile {
+          background: linear-gradient(160deg, #ffffff 0%, #faf7f2 100%);
+          border: 1px solid #e9e2d6;
+          border-radius: 16px;
+          padding: 14px 15px;
           display: flex;
           flex-direction: column;
           justify-content: space-between;
-          gap: 10px;
-          transition: border-color 0.16s ease, background 0.16s ease;
+          gap: 12px;
+          box-shadow: 0 8px 20px rgba(38, 26, 15, 0.045), 0 1px 3px rgba(113, 59, 23, 0.04);
+          transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.2s ease;
         }
 
-        .ziiro-service-tile:hover {
-          background: #fdfbf7;
-          border-color: #d6c3a9;
+        .quick-service-tile:hover {
+          transform: translateY(-3px);
+          background: linear-gradient(160deg, #ffffff 0%, #fdfaf4 100%);
+          border-color: #d6c1a3;
+          box-shadow: 0 16px 30px rgba(38, 26, 15, 0.08), 0 4px 10px rgba(113, 59, 23, 0.07);
         }
 
-        .ziiro-tile-top {
+        .quick-tile-top {
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 8px;
         }
 
-        .ziiro-tile-icon {
-          width: 30px;
-          height: 30px;
-          border-radius: 8px;
-          background: #f6efe6;
-          border: 1px solid #e5d8c7;
+        .quick-tile-icon {
+          width: 32px;
+          height: 32px;
+          border-radius: 10px;
+          background: linear-gradient(135deg, #f9f2e8 0%, #efe2d1 100%);
+          border: 1px solid #e2d1b9;
           color: #713b17;
           display: grid;
           place-items: center;
           flex-shrink: 0;
+          box-shadow: 0 3px 8px rgba(113, 59, 23, 0.08);
         }
 
-        .ziiro-tile-tag {
+        .quick-tile-tag {
           font-size: 9px;
           font-weight: 800;
           letter-spacing: 0.7px;
@@ -1797,41 +1890,43 @@ export default function WalletPage({
           text-transform: uppercase;
         }
 
-        .ziiro-tile-name {
-          font-size: 13px;
+        .quick-tile-name {
+          font-size: 13.5px;
           font-weight: 800;
           color: #202633;
-          margin: 8px 0 2px;
+          margin: 8px 0 3px;
         }
 
-        .ziiro-tile-desc {
+        .quick-tile-desc {
           font-size: 11px;
           color: #6b7280;
-          line-height: 1.35;
+          line-height: 1.38;
           margin: 0;
         }
 
-        .ziiro-tile-btn {
+        .quick-tile-btn {
           display: inline-flex;
           align-items: center;
           justify-content: space-between;
           gap: 6px;
           width: 100%;
-          padding: 7px 11px;
-          border-radius: 9px;
-          border: 1px solid #e5dfd5;
+          padding: 8px 12px;
+          border-radius: 10px;
+          border: 1px solid #e4ddd0;
           background: #ffffff;
           color: #713b17;
           font-size: 11px;
           font-weight: 750;
           cursor: pointer;
-          transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+          box-shadow: 0 3px 8px rgba(37, 30, 22, 0.04);
+          transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
         }
 
-        .ziiro-tile-btn:hover {
-          background: #713b17;
+        .quick-tile-btn:hover {
+          background: linear-gradient(135deg, #7e431b 0%, #5c2e10 100%);
           border-color: #713b17;
           color: #ffffff;
+          transform: translateY(-1px);
         }
 
         .wallet-ledger-card {
@@ -1839,10 +1934,10 @@ export default function WalletPage({
           flex-direction: column;
           gap: 14px;
           padding: 22px 24px;
-          border-radius: 16px;
-          border: 1px solid #e9e7e2;
-          background: #fff;
-          box-shadow: 0 6px 20px rgba(37, 30, 22, 0.03);
+          border-radius: 20px;
+          border: 1px solid #e7e1d6;
+          background: linear-gradient(180deg, #ffffff 0%, #fcfbf9 100%);
+          box-shadow: 0 12px 28px rgba(37, 30, 22, 0.045);
         }
 
         .wallet-ledger-header {
@@ -1878,14 +1973,17 @@ export default function WalletPage({
           flex-direction: column;
           gap: 7px;
           padding: 12px 14px;
-          background: #faf9f6;
-          border-radius: 12px;
-          border: 1px solid #f0ece6;
-          transition: background 0.15s;
+          background: #ffffff;
+          border-radius: 14px;
+          border: 1px solid #ece7de;
+          box-shadow: 0 4px 12px rgba(37, 30, 22, 0.03);
+          transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.15s;
         }
 
         .wallet-tx-item:hover {
-          background: #f5f1ea;
+          transform: translateY(-1px);
+          background: #fdfbf7;
+          box-shadow: 0 8px 18px rgba(37, 30, 22, 0.06);
         }
 
         .wallet-tx-row {
@@ -2179,6 +2277,7 @@ export default function WalletPage({
           place-items: center;
           color: #ffffff;
           margin-bottom: 14px;
+          box-shadow: 0 12px 24px rgba(5, 150, 105, 0.25);
         }
 
         .confirmation-title {
@@ -2198,9 +2297,10 @@ export default function WalletPage({
           width: 100%;
           background: linear-gradient(145deg, #22140c 0%, #3b2011 55%, #1d110a 100%);
           color: #ffffff;
-          border-radius: 14px;
+          border-radius: 16px;
           padding: 16px;
           margin-bottom: 12px;
+          box-shadow: 0 14px 28px rgba(34, 20, 12, 0.22);
         }
 
         .confirmation-amount-kicker {
@@ -2221,15 +2321,16 @@ export default function WalletPage({
 
         .confirmation-summary-box {
           width: 100%;
-          background: #faf8f5;
+          background: linear-gradient(180deg, #ffffff 0%, #faf8f5 100%);
           border: 1px solid #eae4da;
-          border-radius: 12px;
+          border-radius: 14px;
           padding: 12px 14px;
           display: flex;
           flex-direction: column;
           gap: 8px;
           margin-bottom: 16px;
           text-align: left;
+          box-shadow: 0 6px 16px rgba(37, 30, 22, 0.04);
         }
 
         .confirmation-summary-row {
@@ -2258,11 +2359,34 @@ export default function WalletPage({
           gap: 10px;
         }
 
+        @keyframes floatModalIn {
+          from {
+            opacity: 0;
+            transform: translateY(14px) scale(0.985);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+
+        @keyframes floatDropdownIn {
+          from {
+            opacity: 0;
+            transform: translateY(-6px) scale(0.98);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+
         .elite-modal-overlay {
           position: fixed;
           inset: 0;
-          background: rgba(23, 19, 15, 0.62);
-          backdrop-filter: blur(5px);
+          background: rgba(20, 14, 9, 0.56);
+          backdrop-filter: blur(8px);
+          -webkit-backdrop-filter: blur(8px);
           display: grid;
           place-items: center;
           z-index: 1000;
@@ -2270,16 +2394,271 @@ export default function WalletPage({
         }
 
         .elite-modal {
-          background: #fff;
-          border-radius: 18px;
+          background: linear-gradient(165deg, #ffffff 0%, #fcfaf6 100%);
+          border: 1px solid #eae2d5;
+          border-radius: 24px;
           padding: 24px;
           width: 100%;
-          max-width: 460px;
+          max-width: 468px;
           max-height: 90vh;
           overflow-y: auto;
-          box-shadow: 0 24px 48px rgba(0, 0, 0, 0.2);
+          box-shadow:
+            0 28px 64px rgba(18, 12, 7, 0.24),
+            0 8px 20px rgba(113, 59, 23, 0.12),
+            inset 0 1px 0 rgba(255, 255, 255, 0.9);
+          animation: floatModalIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
 
+        .modal-close-pill {
+          background: #f5f1ea;
+          border: 1px solid #e7e0d4;
+          width: 34px;
+          height: 34px;
+          border-radius: 50%;
+          display: grid;
+          place-items: center;
+          cursor: pointer;
+          color: #1f2937;
+          box-shadow: 0 4px 10px rgba(25, 17, 13, 0.06);
+          transition: transform 0.16s ease, background 0.16s ease, color 0.16s ease;
+        }
+
+        .modal-close-pill:hover {
+          background: #713b17;
+          border-color: #713b17;
+          color: #ffffff;
+          transform: translateY(-1px);
+        }
+
+        /* Classy Input Panes */
+        .classy-field-group {
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+        }
+
+        .classy-field-label {
+          font-size: 11px;
+          font-weight: 750;
+          letter-spacing: 0.3px;
+          color: #4b5563;
+          padding-left: 2px;
+        }
+
+        .classy-input-pane {
+          width: 100%;
+          padding: 11px 14px;
+          border-radius: 13px;
+          border: 1px solid #e2dbd0;
+          background: linear-gradient(180deg, #ffffff 0%, #fcfbf9 100%);
+          color: #111827;
+          font-weight: 600;
+          outline: none;
+          box-sizing: border-box;
+          box-shadow:
+            0 4px 12px rgba(37, 30, 22, 0.035),
+            inset 0 1px 0 rgba(255, 255, 255, 0.9);
+          transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, transform 0.18s ease;
+        }
+
+        .classy-input-pane:hover {
+          border-color: #d3c5b2;
+          background: #ffffff;
+        }
+
+        .classy-input-pane:focus {
+          border-color: #713b17;
+          background: #ffffff;
+          box-shadow:
+            0 0 0 4px rgba(113, 59, 23, 0.12),
+            0 10px 20px rgba(113, 59, 23, 0.08);
+          transform: translateY(-1px);
+        }
+
+        .classy-input-pane::placeholder {
+          color: #9ca3af;
+          font-weight: 500;
+        }
+
+        .classy-select-pane {
+          width: 100%;
+          padding: 10px 13px;
+          border-radius: 13px;
+          border: 1px solid #e2dbd0;
+          background: linear-gradient(180deg, #ffffff 0%, #faf8f4 100%);
+          color: #111827;
+          font-weight: 650;
+          outline: none;
+          cursor: pointer;
+          box-sizing: border-box;
+          box-shadow: 0 4px 12px rgba(37, 30, 22, 0.035);
+          transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.16s ease;
+        }
+
+        .classy-select-pane:hover {
+          border-color: #d3c5b2;
+          transform: translateY(-1px);
+        }
+
+        .classy-select-pane:focus,
+        .classy-select-pane.open {
+          border-color: #713b17;
+          box-shadow: 0 0 0 4px rgba(113, 59, 23, 0.12), 0 10px 20px rgba(113, 59, 23, 0.08);
+        }
+
+        .classy-floating-surface {
+          padding: 14px 16px;
+          border-radius: 16px;
+          background: linear-gradient(155deg, #ffffff 0%, #faf7f1 100%);
+          border: 1px solid #e8e0d2;
+          box-shadow: 0 10px 24px rgba(37, 30, 22, 0.05);
+        }
+
+        /* Premium Pane Dropdown */
+        .premium-pane-trigger {
+          width: 100%;
+          padding: 10px 13px;
+          border-radius: 14px;
+          border: 1px solid #dfd6c7;
+          background: linear-gradient(160deg, #ffffff 0%, #faf6ef 100%);
+          color: #111827;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          cursor: pointer;
+          text-align: left;
+          box-shadow:
+            0 6px 16px rgba(37, 30, 22, 0.045),
+            inset 0 1px 0 rgba(255, 255, 255, 0.9);
+          transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .premium-pane-trigger:hover {
+          border-color: #c9b293;
+          background: linear-gradient(160deg, #ffffff 0%, #fdf9f2 100%);
+          transform: translateY(-1px);
+          box-shadow: 0 10px 22px rgba(113, 59, 23, 0.08);
+        }
+
+        .premium-pane-trigger.open {
+          border-color: #713b17;
+          background: #ffffff;
+          box-shadow:
+            0 0 0 4px rgba(113, 59, 23, 0.12),
+            0 12px 24px rgba(113, 59, 23, 0.1);
+        }
+
+        .premium-pane-trigger-text {
+          display: flex;
+          flex-direction: column;
+          min-width: 0;
+        }
+
+        .premium-pane-value {
+          font-size: 13px;
+          font-weight: 800;
+          color: #1f242d;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        .premium-pane-submeta {
+          font-size: 10px;
+          font-weight: 650;
+          color: #7c6f60;
+          margin-top: 1px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        .premium-pane-menu {
+          position: absolute;
+          top: calc(100% + 7px);
+          left: 0;
+          right: 0;
+          background: linear-gradient(180deg, #ffffff 0%, #fcf9f3 100%);
+          border: 1px solid #d9cbb8;
+          border-radius: 16px;
+          padding: 6px;
+          box-shadow:
+            0 22px 46px rgba(20, 14, 9, 0.18),
+            0 8px 18px rgba(113, 59, 23, 0.1);
+          z-index: 95;
+          max-height: 220px;
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          animation: floatDropdownIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .premium-pane-option {
+          padding: 9px 11px;
+          border-radius: 11px;
+          border: 1px solid transparent;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+
+        .premium-pane-option:hover {
+          background: #faf5ec;
+          border-color: #e8dccb;
+          transform: translateX(1px);
+        }
+
+        .premium-pane-option.selected {
+          background: linear-gradient(135deg, #2b180e 0%, #472716 100%);
+          border-color: #5c331c;
+          color: #ffffff;
+          box-shadow: 0 6px 14px rgba(43, 24, 14, 0.18);
+        }
+
+        .premium-pane-option-info {
+          display: flex;
+          flex-direction: column;
+          min-width: 0;
+        }
+
+        .premium-pane-option-info strong {
+          font-size: 12.5px;
+          font-weight: 800;
+          color: #1f242d;
+        }
+
+        .premium-pane-option-info span {
+          font-size: 10px;
+          font-weight: 600;
+          color: #7c7469;
+        }
+
+        .premium-pane-option.selected .premium-pane-option-info strong {
+          color: #ffffff;
+        }
+
+        .premium-pane-option.selected .premium-pane-option-info span {
+          color: #e6c38d;
+        }
+
+        .premium-pane-check {
+          width: 20px;
+          height: 20px;
+          border-radius: 50%;
+          background: rgba(243, 199, 124, 0.2);
+          border: 1px solid rgba(243, 199, 124, 0.5);
+          color: #f3c77c;
+          display: grid;
+          place-items: center;
+          flex-shrink: 0;
+        }
+
+        /* Currency & Bank Dropdown Panes */
         .custom-dropdown-container {
           position: relative;
           user-select: none;
@@ -2290,26 +2669,31 @@ export default function WalletPage({
           display: inline-flex;
           align-items: center;
           gap: 6px;
-          padding: 6px 10px;
-          background: #faf9f6;
-          border: 1px solid #e9e7e2;
-          border-radius: 10px;
+          padding: 7px 12px;
+          background: linear-gradient(160deg, #ffffff 0%, #faf6ef 100%);
+          border: 1px solid #dfd6c7;
+          border-radius: 12px;
           font-size: 11px;
-          color: #333842;
-          font-weight: 700;
+          color: #2b241e;
+          font-weight: 800;
           cursor: pointer;
+          box-shadow: 0 5px 12px rgba(25, 17, 13, 0.05);
+          transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
         .currency-dropdown-toggle:hover,
         .currency-dropdown-toggle.open {
-          border-color: #d6c8b6;
-          background: #f3efe8;
+          border-color: #713b17;
+          background: #ffffff;
           color: #713b17;
+          box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.1), 0 10px 20px rgba(113, 59, 23, 0.1);
+          transform: translateY(-1px);
         }
 
         .chevron-icon {
-          transition: transform 0.2s ease;
+          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
           color: #6b7280;
+          flex-shrink: 0;
         }
 
         .chevron-icon.rotate {
@@ -2321,46 +2705,55 @@ export default function WalletPage({
           position: absolute;
           right: 0;
           top: calc(100% + 8px);
-          width: min(220px, calc(100vw - 32px));
-          background: #ffffff;
-          border: 1px solid #dfd7cb;
-          border-radius: 12px;
-          box-shadow: 0 16px 36px rgba(37, 30, 22, 0.14);
+          width: min(236px, calc(100vw - 28px));
+          background: linear-gradient(180deg, #ffffff 0%, #fcf9f3 100%);
+          border: 1px solid #d9cbb8;
+          border-radius: 16px;
+          padding: 6px;
+          box-shadow:
+            0 22px 46px rgba(25, 17, 13, 0.18),
+            0 8px 18px rgba(113, 59, 23, 0.1);
           z-index: 9999;
+          animation: floatDropdownIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
 
         .dropdown-menu-header {
-          padding: 8px 12px;
+          padding: 7px 10px;
           font-size: 9.5px;
           font-weight: 800;
-          color: #858b95;
+          color: #7c7469;
           text-transform: uppercase;
           letter-spacing: 0.8px;
-          border-bottom: 1px solid #f0ece4;
-          background: #faf9f6;
-          border-radius: 12px 12px 0 0;
+          border-bottom: 1px solid #efe9df;
+          margin-bottom: 4px;
         }
 
         .currency-dropdown-item {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding: 9px 12px;
+          padding: 9px 11px;
+          border-radius: 11px;
           cursor: pointer;
-          border-bottom: 1px solid #f5f2ec;
+          border: 1px solid transparent;
+          margin-bottom: 3px;
+          transition: all 0.15s ease;
         }
 
         .currency-dropdown-item:last-child {
-          border-bottom: 0;
-          border-radius: 0 0 12px 12px;
+          margin-bottom: 0;
         }
 
         .currency-dropdown-item:hover {
-          background: #faf8f4;
+          background: #faf5ec;
+          border-color: #e8dccb;
+          transform: translateX(1px);
         }
 
         .currency-dropdown-item.selected {
-          background: #f6efe6;
+          background: linear-gradient(135deg, #2b180e 0%, #472716 100%);
+          border-color: #5c331c;
+          box-shadow: 0 6px 14px rgba(43, 24, 14, 0.16);
         }
 
         .currency-info-meta {
@@ -2371,36 +2764,121 @@ export default function WalletPage({
         .currency-info-meta strong {
           font-size: 12px;
           color: #202633;
-          font-weight: 750;
+          font-weight: 800;
         }
 
         .currency-info-meta span {
           font-size: 10px;
-          color: #858b95;
+          color: #7c7469;
+        }
+
+        .currency-dropdown-item.selected .currency-info-meta strong {
+          color: #ffffff;
+        }
+
+        .currency-dropdown-item.selected .currency-info-meta span {
+          color: #e6c38d;
         }
 
         .currency-symbol-tag {
           font-size: 11px;
           font-weight: 800;
           color: #713b17;
-          background: #f6efe6;
-          padding: 2px 7px;
-          border-radius: 6px;
+          background: #ffffff;
+          border: 1px solid #e6ddd0;
+          padding: 2px 8px;
+          border-radius: 7px;
+          box-shadow: 0 2px 5px rgba(25, 17, 13, 0.04);
+        }
+
+        .currency-dropdown-item.selected .currency-symbol-tag {
+          background: rgba(243, 199, 124, 0.18);
+          border-color: rgba(243, 199, 124, 0.45);
+          color: #f3c77c;
+        }
+
+        .bank-dropdown-menu {
+          position: absolute;
+          top: calc(100% + 8px);
+          left: 0;
+          right: 0;
+          background: linear-gradient(180deg, #ffffff 0%, #fcf9f3 100%);
+          border: 1px solid #d9cbb8;
+          border-radius: 16px;
+          box-shadow:
+            0 22px 46px rgba(20, 14, 9, 0.2),
+            0 8px 18px rgba(113, 59, 23, 0.1);
+          z-index: 60;
+          max-height: 252px;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+          animation: floatDropdownIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .bank-search-pane {
+          padding: 9px 11px;
+          border-bottom: 1px solid #ebe3d6;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          background: #faf7f2;
+        }
+
+        .bank-options-scroll {
+          overflow-y: auto;
+          max-height: 198px;
+          padding: 6px;
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+        }
+
+        .bank-option-pane {
+          padding: 9px 11px;
+          border-radius: 11px;
+          font-size: 12px;
+          cursor: pointer;
+          border: 1px solid transparent;
+          color: #202633;
+          font-weight: 600;
+          transition: all 0.14s ease;
+        }
+
+        .bank-option-pane:hover {
+          background: #faf5ec;
+          border-color: #e8dccb;
+          transform: translateX(1px);
+        }
+
+        .bank-option-pane.selected {
+          background: linear-gradient(135deg, #2b180e 0%, #472716 100%);
+          border-color: #5c331c;
+          color: #ffffff;
+          font-weight: 800;
+          box-shadow: 0 6px 14px rgba(43, 24, 14, 0.16);
         }
 
         .ben-chip {
           display: inline-flex;
           align-items: center;
           gap: 5px;
-          padding: 5px 10px;
-          background: #f3f0ea;
-          border: 1px solid #e5e0d8;
+          padding: 5px 11px;
+          background: #ffffff;
+          border: 1px solid #e3dcd0;
           border-radius: 20px;
           font-size: 11px;
           font-weight: 700;
           color: #1f2937;
           cursor: pointer;
           white-space: nowrap;
+          box-shadow: 0 3px 8px rgba(37, 30, 22, 0.04);
+          transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .ben-chip:hover {
+          transform: translateY(-1px);
+          box-shadow: 0 6px 14px rgba(37, 30, 22, 0.08);
         }
 
         .ben-chip.active {
@@ -2425,17 +2903,25 @@ export default function WalletPage({
           color: #fff;
         }
 
-        .ziiro-mini-card {
-          background: linear-gradient(145deg, #22140c 0%, #3b2011 60%, #1d110a 100%);
+        .service-mini-card {
+          background: linear-gradient(145deg, #24150c 0%, #422413 55%, #1d110a 100%);
           color: #ffffff;
-          border-radius: 14px;
-          padding: 14px;
+          border: 1px solid rgba(230, 195, 141, 0.24);
+          border-radius: 18px;
+          padding: 16px;
           display: flex;
           flex-direction: column;
-          gap: 10px;
+          gap: 12px;
+          box-shadow: 0 16px 32px rgba(29, 17, 10, 0.24), 0 4px 10px rgba(113, 59, 23, 0.14);
+          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
         }
 
-        .ziiro-mini-card-top {
+        .service-mini-card:hover {
+          transform: translateY(-2px);
+          box-shadow: 0 20px 38px rgba(29, 17, 10, 0.28), 0 6px 14px rgba(113, 59, 23, 0.18);
+        }
+
+        .service-mini-card-top {
           display: flex;
           justify-content: space-between;
           align-items: center;
@@ -2444,19 +2930,44 @@ export default function WalletPage({
           font-weight: 750;
         }
 
-        .ziiro-status-chip {
+        .service-card-glass-input {
+          flex: 1;
+          min-width: 90px;
+          padding: 9px 12px;
+          border-radius: 11px;
+          border: 1px solid rgba(255, 255, 255, 0.22);
+          background: rgba(255, 255, 255, 0.11);
+          backdrop-filter: blur(6px);
+          color: #fff;
+          font-weight: 600;
+          outline: none;
+          transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+        }
+
+        .service-card-glass-input::placeholder {
+          color: rgba(255, 255, 255, 0.58);
+          font-weight: 500;
+        }
+
+        .service-card-glass-input:focus {
+          border-color: #f3c77c;
+          background: rgba(255, 255, 255, 0.17);
+          box-shadow: 0 0 0 3px rgba(243, 199, 124, 0.2);
+        }
+
+        .service-status-chip {
           font-size: 9px;
           font-weight: 800;
           padding: 2px 8px;
           border-radius: 999px;
         }
 
-        .ziiro-status-chip.active {
+        .service-status-chip.active {
           background: rgba(16, 185, 129, 0.22);
           color: #6ee7b7;
         }
 
-        .ziiro-status-chip.frozen {
+        .service-status-chip.frozen {
           background: rgba(251, 191, 36, 0.22);
           color: #fcd34d;
         }
@@ -2472,7 +2983,7 @@ export default function WalletPage({
 
         @media (max-width: 768px) {
           .elite-wallet-wrapper { gap: 10px; }
-          .wallet-hero-pane { padding: 16px; border-radius: 14px; }
+          .wallet-hero-pane { padding: 16px; border-radius: 16px; }
           .wallet-dashboard-balance-num { font-size: clamp(28px, 8vw, 36px); }
           .wallet-actions-row {
             display: grid;
@@ -2480,9 +2991,47 @@ export default function WalletPage({
             gap: 6px;
           }
           .elite-action-btn { padding: 8px 6px; font-size: 10.5px; }
-          .ziiro-services-grid { grid-template-columns: 1fr; }
-          .wallet-ledger-card { padding: 14px; border-radius: 14px; }
-          .elite-modal { padding: 18px 16px; border-radius: 16px; }
+          .quick-services-grid { grid-template-columns: 1fr; }
+          .wallet-ledger-card { padding: 14px; border-radius: 16px; }
+          .elite-modal-overlay { padding: 10px; }
+          .elite-modal {
+            padding: 16px 14px;
+            border-radius: 20px;
+            max-height: 92vh;
+          }
+          .classy-floating-surface {
+            padding: 12px;
+            border-radius: 14px;
+          }
+          .premium-pane-trigger {
+            padding: 9px 11px;
+            border-radius: 12px;
+          }
+          .premium-pane-value {
+            font-size: 12.5px;
+          }
+          .premium-pane-menu {
+            max-height: 196px;
+            border-radius: 14px;
+          }
+          .premium-pane-option {
+            padding: 9px 10px;
+          }
+          .currency-dropdown-menu {
+            width: min(215px, calc(100vw - 24px));
+            border-radius: 14px;
+          }
+          .bank-dropdown-menu {
+            max-height: 214px;
+            border-radius: 14px;
+          }
+          .bank-options-scroll {
+            max-height: 164px;
+          }
+          .bank-option-pane {
+            padding: 10px 10px;
+            font-size: 12.5px;
+          }
         }
       `}</style>
 
@@ -2613,10 +3162,10 @@ export default function WalletPage({
               ) : (
                 <span className="wallet-meta-badge">
                   {isGuest
-                    ? "Sign in for Kuda account"
+                    ? "Sign in for account"
                     : provisioningAccount
-                    ? "Setting up account..."
-                    : "Kuda Rail"}
+                    ? "Setting up..."
+                    : "Kuda"}
                 </span>
               )}
             </div>
@@ -2627,7 +3176,7 @@ export default function WalletPage({
                 className="elite-action-btn primary"
                 onClick={handleOpenTopUp}
               >
-                <ArrowDownLeft size={14} /> <span>Top Up</span>
+                <ArrowDownLeft size={14} /> <span>Add Money</span>
               </button>
               <button
                 type="button"
@@ -2641,47 +3190,35 @@ export default function WalletPage({
                 className="elite-action-btn glass-tsq"
                 onClick={handleOpenTsq}
               >
-                <Activity size={14} /> <span>TSQ</span>
+                <Activity size={14} /> <span>Check</span>
               </button>
             </div>
           </div>
         </div>
       </div>
 
-      {/* ZiiroPay Services */}
-      <div className="ziiro-hub-card">
-        <div className="ziiro-hub-header">
-          <div>
-            <h3 className="ziiro-hub-title">
-              <span>ZiiroPay</span>
-              <span className="ziiro-hub-pill">
-                ₦{Number(usdToNgnRate).toLocaleString()}/$
-              </span>
-            </h3>
-            <p className="ziiro-hub-sub">Cards, stablecoins, and global payouts</p>
-          </div>
-        </div>
-
-        <div className="ziiro-services-grid">
-          {ZIIROPAY_SERVICES.map((svc) => {
+      {/* Quick Action Tiles */}
+      <div className="quick-services-card">
+        <div className="quick-services-grid">
+          {QUICK_SERVICES.map((svc) => {
             const IconComponent = svc.icon;
             return (
-              <div key={svc.id} className="ziiro-service-tile">
+              <div key={svc.id} className="quick-service-tile">
                 <div>
-                  <div className="ziiro-tile-top">
-                    <div className="ziiro-tile-icon">
+                  <div className="quick-tile-top">
+                    <div className="quick-tile-icon">
                       <IconComponent size={15} />
                     </div>
-                    <span className="ziiro-tile-tag">{svc.tag}</span>
+                    <span className="quick-tile-tag">{svc.tag}</span>
                   </div>
-                  <h4 className="ziiro-tile-name">{svc.title}</h4>
-                  <p className="ziiro-tile-desc">{svc.description}</p>
+                  <h4 className="quick-tile-name">{svc.title}</h4>
+                  <p className="quick-tile-desc">{svc.description}</p>
                 </div>
 
                 <button
                   type="button"
-                  className="ziiro-tile-btn"
-                  onClick={() => handleOpenZiiroService(svc.id)}
+                  className="quick-tile-btn"
+                  onClick={() => handleOpenServiceModal(svc.id)}
                 >
                   <span>{svc.cta}</span>
                   <ArrowRight size={13} />
@@ -2696,11 +3233,11 @@ export default function WalletPage({
       <div className="wallet-ledger-card">
         <div className="wallet-ledger-header">
           <div>
-            <h3 className="wallet-ledger-title">Transactions</h3>
+            <h3 className="wallet-ledger-title">Activity</h3>
             <p className="wallet-ledger-sub">
               {isGuest
-                ? "Sign in to view history and invoices"
-                : "Recent activity, summaries, and invoices"}
+                ? "Sign in to view activity"
+                : "View summary or save receipt"}
             </p>
           </div>
           <button
@@ -2724,7 +3261,7 @@ export default function WalletPage({
                 margin: 0
               }}
             >
-              {isGuest ? "Sign in to view transactions." : "No transactions yet."}
+              {isGuest ? "Sign in to view activity." : "No activity yet."}
             </p>
           ) : (
             displayedTransactions.map((tx, idx) => {
@@ -2804,7 +3341,7 @@ export default function WalletPage({
                         </>
                       ) : (
                         <>
-                          <Download size={11} /> <span>Invoice</span>
+                          <Download size={11} /> <span>Receipt</span>
                         </>
                       )}
                     </button>
@@ -2829,12 +3366,12 @@ export default function WalletPage({
         </div>
       </div>
 
-      {/* ZiiroPay Modal */}
-      {!isGuest && activeZiiroService && (
+      {/* Service Modal */}
+      {!isGuest && activeServiceModal && (
         <div
           className="elite-modal-overlay"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setActiveZiiroService(null);
+            if (e.target === e.currentTarget) setActiveServiceModal(null);
           }}
         >
           <div className="elite-modal">
@@ -2843,7 +3380,7 @@ export default function WalletPage({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                marginBottom: "14px"
+                marginBottom: "16px"
               }}
             >
               <div>
@@ -2855,9 +3392,9 @@ export default function WalletPage({
                     margin: 0
                   }}
                 >
-                  {activeZiiroService === "cards" && "Virtual USD Cards"}
-                  {activeZiiroService === "stablecoins" && "Stablecoins"}
-                  {activeZiiroService === "remittance" && "Global Payouts"}
+                  {activeServiceModal === "cards" && "USD Cards"}
+                  {activeServiceModal === "stablecoins" && "Stablecoins"}
+                  {activeServiceModal === "remittance" && "Global Payouts"}
                 </h2>
                 <p
                   style={{
@@ -2866,73 +3403,71 @@ export default function WalletPage({
                     margin: "2px 0 0"
                   }}
                 >
-                  Rate: ₦{Number(usdToNgnRate).toLocaleString()} / $1
+                  ₦{Number(usdToNgnRate).toLocaleString()} / $1
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setActiveZiiroService(null)}
+                className="modal-close-pill"
+                onClick={() => setActiveServiceModal(null)}
                 aria-label="Close"
-                style={{
-                  background: "#f3f0ea",
-                  border: 0,
-                  width: "32px",
-                  height: "32px",
-                  borderRadius: "50%",
-                  display: "grid",
-                  placeItems: "center",
-                  cursor: "pointer"
-                }}
               >
-                <X size={16} style={{ color: "#111" }} />
+                <X size={16} />
               </button>
             </div>
 
-            {activeZiiroService === "cards" && (
+            {activeServiceModal === "cards" && (
               <div
-                style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+                style={{ display: "flex", flexDirection: "column", gap: "12px" }}
               >
                 <button
                   type="button"
                   className="elite-action-btn primary"
-                  style={{ height: "40px" }}
+                  style={{ height: "42px" }}
                   onClick={handleCreateZiiroCard}
-                  disabled={ziiroLoading}
+                  disabled={serviceLoading}
                 >
                   <Plus size={14} />
-                  <span>{ziiroLoading ? "Issuing..." : "Issue USD Card"}</span>
+                  <span>{serviceLoading ? "Making..." : "New Card"}</span>
                 </button>
 
                 {ziiroCards.length === 0 ? (
                   <div
-                    style={{
-                      padding: "16px",
-                      borderRadius: "12px",
-                      background: "#faf8f5",
-                      border: "1px solid #ece6dc",
-                      textAlign: "center",
-                      fontSize: "12px",
-                      color: "#6b7280"
-                    }}
+                    className="classy-floating-surface"
+                    style={{ textAlign: "center" }}
                   >
-                    No cards yet.
+                    <span
+                      style={{
+                        fontSize: "12px",
+                        color: "#6b7280",
+                        fontWeight: "600"
+                      }}
+                    >
+                      No card yet. Tap New Card.
+                    </span>
                   </div>
                 ) : (
                   ziiroCards.map((card) => (
-                    <div key={card.id} className="ziiro-mini-card">
-                      <div className="ziiro-mini-card-top">
+                    <div key={card.id} className="service-mini-card">
+                      <div className="service-mini-card-top">
                         <span>
                           {card.label} · •••• {card.last4}
                         </span>
                         <span
-                          className={`ziiro-status-chip ${
+                          className={`service-status-chip ${
                             card.status === "ACTIVE" ? "active" : "frozen"
                           }`}
                         >
-                          {card.status}
+                          {card.status === "ACTIVE" ? "ACTIVE" : "LOCKED"}
                         </span>
                       </div>
-                      <div style={{ fontSize: "20px", fontWeight: "900" }}>
+                      <div
+                        style={{
+                          fontSize: "22px",
+                          fontWeight: "900",
+                          letterSpacing: "-0.5px"
+                        }}
+                      >
                         ${Number(card.balanceUsd || 0).toFixed(2)}
                       </div>
                       <div
@@ -2940,7 +3475,7 @@ export default function WalletPage({
                       >
                         <input
                           type="number"
-                          placeholder="USD"
+                          placeholder="$ amount"
                           value={cardFundAmounts[card.id] || ""}
                           onChange={(e) =>
                             setCardFundAmounts((prev) => ({
@@ -2948,41 +3483,31 @@ export default function WalletPage({
                               [card.id]: e.target.value
                             }))
                           }
-                          style={{
-                            flex: 1,
-                            minWidth: "90px",
-                            padding: "7px 10px",
-                            borderRadius: "9px",
-                            border: "1px solid rgba(255,255,255,0.2)",
-                            background: "rgba(255,255,255,0.1)",
-                            color: "#fff",
-                            fontSize: "14px",
-                            outline: "none"
-                          }}
+                          className="service-card-glass-input"
                         />
                         <button
                           type="button"
                           className="elite-action-btn light"
-                          style={{ padding: "7px 12px" }}
+                          style={{ padding: "8px 13px" }}
                           onClick={() => handleFundZiiroCard(card)}
-                          disabled={ziiroLoading}
+                          disabled={serviceLoading}
                         >
-                          Fund
+                          Add $
                         </button>
                         <button
                           type="button"
                           className="elite-action-btn glass-send"
-                          style={{ padding: "7px 12px" }}
+                          style={{ padding: "8px 13px" }}
                           onClick={() => handleToggleZiiroCardFreeze(card)}
-                          disabled={ziiroLoading}
+                          disabled={serviceLoading}
                         >
                           {card.status === "ACTIVE" ? (
                             <>
-                              <Lock size={13} /> <span>Freeze</span>
+                              <Lock size={13} /> <span>Lock</span>
                             </>
                           ) : (
                             <>
-                              <Unlock size={13} /> <span>Unfreeze</span>
+                              <Unlock size={13} /> <span>Unlock</span>
                             </>
                           )}
                         </button>
@@ -2993,7 +3518,7 @@ export default function WalletPage({
               </div>
             )}
 
-            {activeZiiroService === "stablecoins" && (
+            {activeServiceModal === "stablecoins" && (
               <div
                 style={{ display: "flex", flexDirection: "column", gap: "12px" }}
               >
@@ -3004,71 +3529,21 @@ export default function WalletPage({
                     gap: "10px"
                   }}
                 >
-                  <div>
-                    <label
-                      style={{
-                        fontSize: "11px",
-                        fontWeight: "700",
-                        display: "block",
-                        marginBottom: "4px",
-                        color: "#374151"
-                      }}
-                    >
-                      Asset
-                    </label>
-                    <select
-                      value={coinAsset}
-                      onChange={(e) => setCoinAsset(e.target.value)}
-                      style={{
-                        width: "100%",
-                        padding: "9px 12px",
-                        borderRadius: "10px",
-                        border: "1px solid #dcd6cd",
-                        background: "#fff"
-                      }}
-                    >
-                      <option value="USDT">USDT</option>
-                      <option value="USDC">USDC</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label
-                      style={{
-                        fontSize: "11px",
-                        fontWeight: "700",
-                        display: "block",
-                        marginBottom: "4px",
-                        color: "#374151"
-                      }}
-                    >
-                      Network
-                    </label>
-                    <select
-                      value={coinNetwork}
-                      onChange={(e) => setCoinNetwork(e.target.value)}
-                      style={{
-                        width: "100%",
-                        padding: "9px 12px",
-                        borderRadius: "10px",
-                        border: "1px solid #dcd6cd",
-                        background: "#fff"
-                      }}
-                    >
-                      <option value="TRC20">TRC20</option>
-                      <option value="ERC20">ERC20</option>
-                      <option value="BEP20">BEP20</option>
-                    </select>
-                  </div>
+                  <PremiumSelectPane
+                    label="Coin"
+                    value={coinAsset}
+                    options={COIN_TOKEN_OPTIONS}
+                    onChange={setCoinAsset}
+                  />
+                  <PremiumSelectPane
+                    label="Network"
+                    value={coinNetwork}
+                    options={COIN_NETWORK_OPTIONS}
+                    onChange={setCoinNetwork}
+                  />
                 </div>
 
-                <div
-                  style={{
-                    padding: "12px",
-                    borderRadius: "12px",
-                    background: "#faf8f5",
-                    border: "1px solid #eae4da"
-                  }}
-                >
+                <div className="classy-floating-surface">
                   <div
                     style={{
                       display: "flex",
@@ -3079,21 +3554,23 @@ export default function WalletPage({
                   >
                     <span
                       style={{
-                        fontSize: "11px",
-                        fontWeight: "700",
-                        color: "#6b7280"
+                        fontSize: "10.5px",
+                        fontWeight: "800",
+                        letterSpacing: "0.5px",
+                        textTransform: "uppercase",
+                        color: "#713b17"
                       }}
                     >
-                      Deposit Address
+                      Receive address
                     </span>
                     <button
                       type="button"
                       className="elite-action-btn light"
-                      style={{ padding: "5px 10px", fontSize: "11px" }}
+                      style={{ padding: "5px 11px", fontSize: "11px" }}
                       onClick={handleGenerateCoinAddress}
-                      disabled={ziiroLoading}
+                      disabled={serviceLoading}
                     >
-                      {ziiroLoading ? "Generating..." : "Generate"}
+                      {serviceLoading ? "Loading..." : "Get address"}
                     </button>
                   </div>
                   <div
@@ -3106,157 +3583,97 @@ export default function WalletPage({
                       wordBreak: "break-all"
                     }}
                   >
-                    {coinDepositAddress || "Tap Generate for deposit address"}
+                    {coinDepositAddress || "Tap Get address"}
                   </div>
                 </div>
 
                 <form
                   onSubmit={handleSendCoin}
+                  className="classy-floating-surface"
                   style={{
                     display: "flex",
                     flexDirection: "column",
                     gap: "10px"
                   }}
                 >
-                  <input
-                    type="text"
-                    placeholder="Recipient address"
-                    value={coinSendAddress}
-                    onChange={(e) => setCoinSendAddress(e.target.value)}
-                    style={{
-                      width: "100%",
-                      padding: "10px 12px",
-                      borderRadius: "10px",
-                      border: "1px solid #dcd6cd",
-                      boxSizing: "border-box"
-                    }}
-                  />
-                  <div style={{ display: "flex", gap: "8px" }}>
+                  <div className="classy-field-group">
+                    <label className="classy-field-label">To address</label>
                     <input
-                      type="number"
-                      placeholder={`Amount (${coinAsset})`}
-                      value={coinSendAmount}
-                      onChange={(e) => setCoinSendAmount(e.target.value)}
-                      style={{
-                        flex: 1,
-                        padding: "10px 12px",
-                        borderRadius: "10px",
-                        border: "1px solid #dcd6cd"
-                      }}
+                      type="text"
+                      placeholder="Wallet address"
+                      value={coinSendAddress}
+                      onChange={(e) => setCoinSendAddress(e.target.value)}
+                      className="classy-input-pane"
                     />
-                    <button
-                      type="submit"
-                      className="elite-action-btn dark"
-                      style={{ padding: "0 16px" }}
-                      disabled={ziiroLoading}
-                    >
-                      Send
-                    </button>
+                  </div>
+                  <div className="classy-field-group">
+                    <label className="classy-field-label">Amount</label>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                      <input
+                        type="number"
+                        placeholder={coinAsset}
+                        value={coinSendAmount}
+                        onChange={(e) => setCoinSendAmount(e.target.value)}
+                        className="classy-input-pane"
+                        style={{ flex: 1 }}
+                      />
+                      <button
+                        type="submit"
+                        className="elite-action-btn dark"
+                        style={{ padding: "0 18px" }}
+                        disabled={serviceLoading}
+                      >
+                        Send
+                      </button>
+                    </div>
                   </div>
                 </form>
               </div>
             )}
 
-            {activeZiiroService === "remittance" && (
+            {activeServiceModal === "remittance" && (
               <form
                 onSubmit={handleRemittanceSend}
+                className="classy-floating-surface"
                 style={{
                   display: "flex",
                   flexDirection: "column",
-                  gap: "10px"
+                  gap: "12px"
                 }}
               >
-                <div>
-                  <label
-                    style={{
-                      fontSize: "11px",
-                      fontWeight: "700",
-                      display: "block",
-                      marginBottom: "4px",
-                      color: "#374151"
-                    }}
-                  >
-                    Destination
-                  </label>
-                  <select
-                    value={remitCountry}
-                    onChange={(e) => setRemitCountry(e.target.value)}
-                    style={{
-                      width: "100%",
-                      padding: "10px 12px",
-                      borderRadius: "10px",
-                      border: "1px solid #dcd6cd",
-                      background: "#fff"
-                    }}
-                  >
-                    <option value="United Kingdom">United Kingdom (GBP)</option>
-                    <option value="United States">United States (USD)</option>
-                    <option value="Eurozone">Eurozone (EUR)</option>
-                    <option value="Kenya">Kenya (KES)</option>
-                  </select>
-                </div>
+                <PremiumSelectPane
+                  label="Country"
+                  value={remitCountry}
+                  options={REMIT_COUNTRY_OPTIONS}
+                  onChange={setRemitCountry}
+                />
 
-                <div>
-                  <label
-                    style={{
-                      fontSize: "11px",
-                      fontWeight: "700",
-                      display: "block",
-                      marginBottom: "4px",
-                      color: "#374151"
-                    }}
-                  >
-                    Method
-                  </label>
-                  <select
-                    value={remitMethod}
-                    onChange={(e) => setRemitMethod(e.target.value)}
-                    style={{
-                      width: "100%",
-                      padding: "10px 12px",
-                      borderRadius: "10px",
-                      border: "1px solid #dcd6cd",
-                      background: "#fff"
-                    }}
-                  >
-                    <option value="Bank Transfer">Bank Transfer</option>
-                    <option value="Mobile Money">Mobile Money</option>
-                  </select>
-                </div>
+                <PremiumSelectPane
+                  label="Way to pay"
+                  value={remitMethod}
+                  options={REMIT_METHOD_OPTIONS}
+                  onChange={setRemitMethod}
+                />
 
-                <div>
-                  <label
-                    style={{
-                      fontSize: "11px",
-                      fontWeight: "700",
-                      display: "block",
-                      marginBottom: "4px",
-                      color: "#374151"
-                    }}
-                  >
-                    Amount (USD)
-                  </label>
+                <div className="classy-field-group">
+                  <label className="classy-field-label">Amount (USD)</label>
                   <div style={{ display: "flex", gap: "8px" }}>
                     <input
                       type="number"
-                      placeholder="100.00"
+                      placeholder="$100"
                       value={remitAmountUsd}
                       onChange={(e) => setRemitAmountUsd(e.target.value)}
-                      style={{
-                        flex: 1,
-                        padding: "10px 12px",
-                        borderRadius: "10px",
-                        border: "1px solid #dcd6cd"
-                      }}
+                      className="classy-input-pane"
+                      style={{ flex: 1 }}
                     />
                     <button
                       type="button"
                       className="elite-action-btn light"
-                      style={{ padding: "0 12px" }}
+                      style={{ padding: "0 14px" }}
                       onClick={handleRemittanceQuote}
-                      disabled={ziiroLoading}
+                      disabled={serviceLoading}
                     >
-                      Quote
+                      Rate
                     </button>
                   </div>
                 </div>
@@ -3264,23 +3681,24 @@ export default function WalletPage({
                 {remitQuote && (
                   <div
                     style={{
-                      padding: "10px 12px",
-                      borderRadius: "10px",
-                      background: "#faf8f5",
-                      border: "1px solid #eae4da",
+                      padding: "11px 13px",
+                      borderRadius: "12px",
+                      background: "#ffffff",
+                      border: "1px solid #e4ddd0",
+                      boxShadow: "0 4px 12px rgba(37, 30, 22, 0.04)",
                       fontSize: "11.5px",
                       color: "#374151"
                     }}
                   >
                     <div>
-                      Payout:{" "}
+                      They get:{" "}
                       <strong>
                         {remitQuote.payoutAmount} {remitQuote.payoutCurrency}
                       </strong>{" "}
                       (Fee: ${remitQuote.feeUsd})
                     </div>
-                    <div>
-                      Debit:{" "}
+                    <div style={{ marginTop: "3px" }}>
+                      You pay:{" "}
                       <strong>
                         ₦{Number(remitQuote.debitNgn).toLocaleString()}
                       </strong>
@@ -3288,59 +3706,54 @@ export default function WalletPage({
                   </div>
                 )}
 
-                <input
-                  type="text"
-                  placeholder="Recipient name"
-                  value={remitRecipientName}
-                  onChange={(e) => setRemitRecipientName(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "10px 12px",
-                    borderRadius: "10px",
-                    border: "1px solid #dcd6cd",
-                    boxSizing: "border-box"
-                  }}
-                />
+                <div className="classy-field-group">
+                  <label className="classy-field-label">Recipient name</label>
+                  <input
+                    type="text"
+                    placeholder="Full name"
+                    value={remitRecipientName}
+                    onChange={(e) => setRemitRecipientName(e.target.value)}
+                    className="classy-input-pane"
+                  />
+                </div>
 
-                <input
-                  type="text"
-                  placeholder="IBAN / account / phone"
-                  value={remitRecipientAccount}
-                  onChange={(e) => setRemitRecipientAccount(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "10px 12px",
-                    borderRadius: "10px",
-                    border: "1px solid #dcd6cd",
-                    boxSizing: "border-box"
-                  }}
-                />
+                <div className="classy-field-group">
+                  <label className="classy-field-label">Account / IBAN / phone</label>
+                  <input
+                    type="text"
+                    placeholder="Account, IBAN, or phone"
+                    value={remitRecipientAccount}
+                    onChange={(e) => setRemitRecipientAccount(e.target.value)}
+                    className="classy-input-pane"
+                  />
+                </div>
 
                 <button
                   type="submit"
                   className="elite-action-btn primary"
-                  style={{ height: "42px" }}
-                  disabled={ziiroLoading}
+                  style={{ height: "42px", marginTop: "2px" }}
+                  disabled={serviceLoading}
                 >
-                  {ziiroLoading ? "Sending..." : "Send Payout"}
+                  {serviceLoading ? "Sending..." : "Send"}
                 </button>
               </form>
             )}
 
-            {ziiroStatusNote && (
+            {serviceStatusNote && (
               <div
                 style={{
                   marginTop: "12px",
-                  padding: "10px 12px",
-                  borderRadius: "10px",
-                  background: "#f6efe6",
-                  border: "1px solid #e5d8c7",
+                  padding: "10px 13px",
+                  borderRadius: "12px",
+                  background: "linear-gradient(135deg, #f9f2e8 0%, #f2e6d5 100%)",
+                  border: "1px solid #e2d1b9",
+                  boxShadow: "0 6px 16px rgba(113, 59, 23, 0.08)",
                   fontSize: "11.5px",
-                  fontWeight: "650",
+                  fontWeight: "700",
                   color: "#713b17"
                 }}
               >
-                {ziiroStatusNote}
+                {serviceStatusNote}
               </div>
             )}
           </div>
@@ -3373,7 +3786,7 @@ export default function WalletPage({
                     margin: 0
                   }}
                 >
-                  Top Up Wallet
+                  Add Money
                 </h2>
                 <p
                   style={{
@@ -3382,25 +3795,16 @@ export default function WalletPage({
                     margin: "2px 0 0"
                   }}
                 >
-                  Transfer to your account below
+                  Transfer here to fund wallet
                 </p>
               </div>
               <button
                 type="button"
+                className="modal-close-pill"
                 onClick={closeTopUpModalSleekly}
                 aria-label="Close"
-                style={{
-                  background: "#f3f0ea",
-                  border: 0,
-                  width: "32px",
-                  height: "32px",
-                  borderRadius: "50%",
-                  display: "grid",
-                  placeItems: "center",
-                  cursor: "pointer"
-                }}
               >
-                <X size={16} style={{ color: "#111" }} />
+                <X size={16} />
               </button>
             </div>
 
@@ -3412,18 +3816,11 @@ export default function WalletPage({
                 textAlign: "center"
               }}
             >
-              <div
-                style={{
-                  padding: "18px",
-                  background: "#fdfbf7",
-                  borderRadius: "14px",
-                  border: "1px solid #eae5de"
-                }}
-              >
+              <div className="classy-floating-surface" style={{ padding: "20px" }}>
                 <span
                   style={{
                     fontSize: "10px",
-                    color: "#b45309",
+                    color: "#713b17",
                     fontWeight: "800",
                     letterSpacing: "1px",
                     display: "block",
@@ -3434,12 +3831,12 @@ export default function WalletPage({
                 </span>
                 <strong
                   style={{
-                    fontSize: "22px",
+                    fontSize: "23px",
                     fontFamily: "monospace",
                     color: "#111827"
                   }}
                 >
-                  {balanceData.accountNumber || "Provisioning..."}
+                  {balanceData.accountNumber || "Setting up..."}
                 </strong>
                 <span
                   style={{
@@ -3460,8 +3857,7 @@ export default function WalletPage({
                 onClick={() => handleCopy(balanceData.accountNumber, "acc")}
                 disabled={!balanceData.accountNumber}
               >
-                <Copy size={15} />{" "}
-                {copiedAcc ? "Copied!" : "Copy Account Number"}
+                <Copy size={15} /> {copiedAcc ? "Copied" : "Copy number"}
               </button>
             </div>
           </div>
@@ -3489,20 +3885,11 @@ export default function WalletPage({
                 >
                   <button
                     type="button"
+                    className="modal-close-pill"
                     onClick={closeTransferModalSleekly}
                     aria-label="Close"
-                    style={{
-                      background: "#f3f0ea",
-                      border: 0,
-                      width: "32px",
-                      height: "32px",
-                      borderRadius: "50%",
-                      display: "grid",
-                      placeItems: "center",
-                      cursor: "pointer"
-                    }}
                   >
-                    <X size={16} style={{ color: "#111827" }} />
+                    <X size={16} />
                   </button>
                 </div>
 
@@ -3515,9 +3902,9 @@ export default function WalletPage({
                   <Check size={32} strokeWidth={3} />
                 </div>
 
-                <h3 className="confirmation-title">Transfer Complete</h3>
+                <h3 className="confirmation-title">Sent</h3>
                 <p className="confirmation-subtitle">
-                  Sent to{" "}
+                  To{" "}
                   <strong style={{ color: "#111827" }}>
                     {transferReceiptDetails.recipientName}
                   </strong>
@@ -3553,7 +3940,7 @@ export default function WalletPage({
                     </strong>
                   </div>
                   <div className="confirmation-summary-row">
-                    <span>Reference</span>
+                    <span>Ref</span>
                     <strong
                       style={{ fontFamily: "monospace", fontSize: "11px" }}
                     >
@@ -3615,30 +4002,22 @@ export default function WalletPage({
                         margin: "2px 0 0"
                       }}
                     >
-                      Bank transfer via Kuda
+                      Enter bank, account, and amount
                     </p>
                   </div>
                   <button
                     type="button"
+                    className="modal-close-pill"
                     onClick={closeTransferModalSleekly}
                     aria-label="Close"
-                    style={{
-                      background: "#f3f0ea",
-                      border: 0,
-                      width: "32px",
-                      height: "32px",
-                      borderRadius: "50%",
-                      display: "grid",
-                      placeItems: "center",
-                      cursor: "pointer"
-                    }}
                   >
-                    <X size={16} style={{ color: "#111" }} />
+                    <X size={16} />
                   </button>
                 </div>
 
                 <form
                   onSubmit={handleTransferSubmit}
+                  className="classy-floating-surface"
                   style={{
                     display: "flex",
                     flexDirection: "column",
@@ -3709,18 +4088,12 @@ export default function WalletPage({
                     </div>
                   )}
 
-                  <div style={{ position: "relative" }} ref={bankDropdownRef}>
-                    <label
-                      style={{
-                        fontSize: "12px",
-                        fontWeight: "700",
-                        marginBottom: "4px",
-                        display: "block",
-                        color: "#374151"
-                      }}
-                    >
-                      Bank
-                    </label>
+                  <div
+                    className="classy-field-group"
+                    style={{ position: "relative" }}
+                    ref={bankDropdownRef}
+                  >
+                    <label className="classy-field-label">Bank</label>
 
                     <div
                       role="button"
@@ -3732,61 +4105,42 @@ export default function WalletPage({
                           setIsBankDropdownOpen((v) => !v);
                         }
                       }}
+                      className={`classy-select-pane ${
+                        isBankDropdownOpen ? "open" : ""
+                      }`}
                       style={{
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
-                        padding: "10px 12px",
-                        borderRadius: "11px",
-                        border: "1px solid #dcd6cd",
-                        background: "#fff",
-                        cursor: "pointer",
                         fontSize: "13px"
                       }}
                     >
                       <span
                         style={{
                           color: selectedBank ? "#111" : "#9ca3af",
-                          fontWeight: selectedBank ? "600" : "400"
+                          fontWeight: selectedBank ? "750" : "500"
                         }}
                       >
-                        {selectedBank ? selectedBank.bankName : "Select bank"}
+                        {selectedBank ? selectedBank.bankName : "Pick bank"}
                       </span>
-                      <ChevronDown size={16} style={{ color: "#666" }} />
+                      <ChevronDown
+                        size={16}
+                        className={`chevron-icon ${
+                          isBankDropdownOpen ? "rotate" : ""
+                        }`}
+                      />
                     </div>
 
                     {isBankDropdownOpen && (
-                      <div
-                        style={{
-                          position: "absolute",
-                          top: "calc(100% + 6px)",
-                          left: 0,
-                          right: 0,
-                          background: "#fff",
-                          border: "1px solid #dcd6cd",
-                          borderRadius: "12px",
-                          boxShadow: "0 12px 30px rgba(0, 0, 0, 0.14)",
-                          zIndex: 50,
-                          maxHeight: "220px",
-                          display: "flex",
-                          flexDirection: "column",
-                          overflow: "hidden"
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: "8px 10px",
-                            borderBottom: "1px solid #eee",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "8px",
-                            background: "#faf8f5"
-                          }}
-                        >
-                          <Search size={15} style={{ color: "#888" }} />
+                      <div className="bank-dropdown-menu">
+                        <div className="bank-search-pane">
+                          <Search
+                            size={15}
+                            style={{ color: "#713b17", flexShrink: 0 }}
+                          />
                           <input
                             type="text"
-                            placeholder="Search bank..."
+                            placeholder="Search bank"
                             value={bankSearch}
                             onChange={(e) => handleBankSearch(e.target.value)}
                             autoFocus
@@ -3795,12 +4149,14 @@ export default function WalletPage({
                               outline: "none",
                               background: "transparent",
                               width: "100%",
-                              fontSize: "15px"
+                              fontSize: "14px",
+                              color: "#111827",
+                              fontWeight: "600"
                             }}
                           />
                         </div>
 
-                        <div style={{ overflowY: "auto", maxHeight: "165px" }}>
+                        <div className="bank-options-scroll">
                           {filteredBanks.length === 0 ? (
                             <div
                               style={{
@@ -3813,58 +4169,45 @@ export default function WalletPage({
                               No banks found
                             </div>
                           ) : (
-                            filteredBanks.map((b, i) => (
-                              <div
-                                key={`${b.bankCode}-${i}`}
-                                onClick={() => selectBank(b)}
-                                style={{
-                                  padding: "9px 12px",
-                                  fontSize: "12px",
-                                  cursor: "pointer",
-                                  borderBottom: "1px solid #f5f3ef",
-                                  background:
-                                    selectedBank?.bankCode === b.bankCode
-                                      ? "#f7f2ed"
-                                      : "transparent",
-                                  fontWeight:
-                                    selectedBank?.bankCode === b.bankCode
-                                      ? "700"
-                                      : "400"
-                                }}
-                              >
-                                {b.bankName}
-                              </div>
-                            ))
+                            filteredBanks.map((b, i) => {
+                              const isBankSelected =
+                                selectedBank?.bankCode === b.bankCode;
+                              return (
+                                <div
+                                  key={`${b.bankCode}-${i}`}
+                                  onClick={() => selectBank(b)}
+                                  className={`bank-option-pane ${
+                                    isBankSelected ? "selected" : ""
+                                  }`}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: "8px"
+                                  }}
+                                >
+                                  <span>{b.bankName}</span>
+                                  {isBankSelected && (
+                                    <span className="premium-pane-check">
+                                      <Check size={12} strokeWidth={2.8} />
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })
                           )}
                         </div>
                       </div>
                     )}
                   </div>
 
-                  <div>
-                    <label
-                      style={{
-                        fontSize: "12px",
-                        fontWeight: "700",
-                        marginBottom: "4px",
-                        display: "block",
-                        color: "#374151"
-                      }}
-                    >
-                      Account Number
-                    </label>
+                  <div className="classy-field-group">
+                    <label className="classy-field-label">Account number</label>
                     <input
                       type="text"
                       maxLength="10"
                       placeholder="10 digits"
-                      style={{
-                        width: "100%",
-                        padding: "10px 12px",
-                        borderRadius: "11px",
-                        border: "1px solid #dcd6cd",
-                        outline: "none",
-                        boxSizing: "border-box"
-                      }}
+                      className="classy-input-pane"
                       value={transferForm.accountNumber}
                       onChange={(e) =>
                         handleAccountNumberChange(e.target.value)
@@ -3883,7 +4226,7 @@ export default function WalletPage({
                         gap: "6px"
                       }}
                     >
-                      <RefreshCcw size={13} className="spin" /> Verifying...
+                      <RefreshCcw size={13} className="spin" /> Checking name...
                     </div>
                   )}
 
@@ -3892,42 +4235,34 @@ export default function WalletPage({
                       style={{
                         padding: "9px 12px",
                         background: "#d1fae5",
-                        borderRadius: "10px",
+                        borderRadius: "11px",
                         color: "#065f46",
                         fontSize: "12px",
                         fontWeight: "700",
                         display: "flex",
                         alignItems: "center",
-                        gap: "6px"
+                        gap: "6px",
+                        boxShadow: "0 4px 10px rgba(5, 150, 105, 0.08)"
                       }}
                     >
                       <Check size={14} /> {beneficiaryName}
                     </div>
                   )}
 
-                  <div>
+                  <div className="classy-field-group">
                     <div
                       style={{
                         display: "flex",
                         justifyContent: "space-between",
-                        alignItems: "center",
-                        marginBottom: "4px"
+                        alignItems: "center"
                       }}
                     >
-                      <label
-                        style={{
-                          fontSize: "12px",
-                          fontWeight: "700",
-                          color: "#374151"
-                        }}
-                      >
-                        Amount (₦)
-                      </label>
+                      <label className="classy-field-label">Amount (₦)</label>
                       <span
                         style={{
                           fontSize: "11px",
                           color: "#6b7280",
-                          fontWeight: "600"
+                          fontWeight: "650"
                         }}
                       >
                         Bal: ₦
@@ -3939,16 +4274,9 @@ export default function WalletPage({
 
                     <input
                       type="number"
-                      placeholder="0.00"
-                      style={{
-                        width: "100%",
-                        padding: "10px 12px",
-                        borderRadius: "11px",
-                        border: "1px solid #dcd6cd",
-                        outline: "none",
-                        marginBottom: "8px",
-                        boxSizing: "border-box"
-                      }}
+                      placeholder="₦0.00"
+                      className="classy-input-pane"
+                      style={{ marginBottom: "4px" }}
                       value={transferForm.amount}
                       onChange={(e) =>
                         setTransferForm({
@@ -3971,14 +4299,15 @@ export default function WalletPage({
                             }))
                           }
                           style={{
-                            padding: "4px 9px",
-                            background: "#f3f0ea",
-                            border: "1px solid #e5e0d8",
-                            borderRadius: "8px",
+                            padding: "5px 10px",
+                            background: "#ffffff",
+                            border: "1px solid #e3dcd0",
+                            borderRadius: "9px",
                             fontSize: "11px",
                             fontWeight: "700",
                             color: "#374151",
-                            cursor: "pointer"
+                            cursor: "pointer",
+                            boxShadow: "0 2px 6px rgba(37, 30, 22, 0.04)"
                           }}
                         >
                           ₦{amt.toLocaleString()}
@@ -3993,14 +4322,15 @@ export default function WalletPage({
                           }))
                         }
                         style={{
-                          padding: "4px 9px",
+                          padding: "5px 10px",
                           background: "#202633",
                           border: "none",
-                          borderRadius: "8px",
+                          borderRadius: "9px",
                           fontSize: "11px",
                           fontWeight: "700",
                           color: "#fff",
-                          cursor: "pointer"
+                          cursor: "pointer",
+                          boxShadow: "0 3px 8px rgba(32, 38, 51, 0.16)"
                         }}
                       >
                         Max
@@ -4008,29 +4338,12 @@ export default function WalletPage({
                     </div>
                   </div>
 
-                  <div>
-                    <label
-                      style={{
-                        fontSize: "12px",
-                        fontWeight: "700",
-                        marginBottom: "4px",
-                        display: "block",
-                        color: "#374151"
-                      }}
-                    >
-                      Note (Optional)
-                    </label>
+                  <div className="classy-field-group">
+                    <label className="classy-field-label">Note</label>
                     <input
                       type="text"
-                      placeholder="CardNext Payout"
-                      style={{
-                        width: "100%",
-                        padding: "10px 12px",
-                        borderRadius: "11px",
-                        border: "1px solid #dcd6cd",
-                        outline: "none",
-                        boxSizing: "border-box"
-                      }}
+                      placeholder="Optional"
+                      className="classy-input-pane"
                       value={transferForm.narration}
                       onChange={(e) =>
                         setTransferForm({
@@ -4047,7 +4360,7 @@ export default function WalletPage({
                         padding: "9px 12px",
                         background: "#fee2e2",
                         color: "#991b1b",
-                        borderRadius: "10px",
+                        borderRadius: "11px",
                         fontSize: "12px",
                         display: "flex",
                         alignItems: "center",
@@ -4065,7 +4378,7 @@ export default function WalletPage({
                     disabled={transferring || !beneficiaryName}
                     style={{ height: "42px", marginTop: "2px" }}
                   >
-                    {transferring ? "Sending..." : "Send Money"}
+                    {transferring ? "Sending..." : "Send"}
                   </button>
                 </form>
               </>
@@ -4122,42 +4435,26 @@ export default function WalletPage({
                       margin: 0
                     }}
                   >
-                    CardNEXT Invoice
+                    Receipt
                   </h3>
                   <span style={{ fontSize: "11px", color: "#6b7280" }}>
-                    Receipt
+                    Details
                   </span>
                 </div>
               </div>
               <button
                 type="button"
+                className="modal-close-pill"
                 onClick={() => setSelectedReceiptTx(null)}
                 aria-label="Close"
-                style={{
-                  background: "#f3f0ea",
-                  border: 0,
-                  width: "30px",
-                  height: "30px",
-                  borderRadius: "50%",
-                  display: "grid",
-                  placeItems: "center",
-                  cursor: "pointer"
-                }}
               >
-                <X size={15} style={{ color: "#111" }} />
+                <X size={15} />
               </button>
             </div>
 
             <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "10px",
-                padding: "14px",
-                background: "#fcfbf9",
-                borderRadius: "12px",
-                border: "1px solid #eae5de"
-              }}
+              className="classy-floating-surface"
+              style={{ display: "flex", flexDirection: "column", gap: "10px" }}
             >
               <div
                 style={{
@@ -4244,7 +4541,7 @@ export default function WalletPage({
                 </>
               ) : (
                 <>
-                  <Download size={14} /> <span>Download Invoice</span>
+                  <Download size={14} /> <span>Save receipt</span>
                 </>
               )}
             </button>
@@ -4256,7 +4553,7 @@ export default function WalletPage({
                 style={{ flex: 1, height: "40px" }}
                 onClick={() => handleCopy(selectedReceiptTx.reference)}
               >
-                <Copy size={14} /> <span>Copy Ref</span>
+                <Copy size={14} /> <span>Copy ref</span>
               </button>
               <button
                 type="button"
@@ -4268,14 +4565,14 @@ export default function WalletPage({
                   setShowTsqModal(true);
                 }}
               >
-                <Activity size={14} /> <span>TSQ</span>
+                <Activity size={14} /> <span>Check</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* TSQ Modal */}
+      {/* Status Modal */}
       {!isGuest && showTsqModal && (
         <div
           className="elite-modal-overlay"
@@ -4301,7 +4598,7 @@ export default function WalletPage({
                     margin: 0
                   }}
                 >
-                  Transaction Status
+                  Check Status
                 </h2>
                 <p
                   style={{
@@ -4310,55 +4607,30 @@ export default function WalletPage({
                     margin: "2px 0 0"
                   }}
                 >
-                  Query Kuda status by reference
+                  Paste reference to check status
                 </p>
               </div>
               <button
                 type="button"
+                className="modal-close-pill"
                 onClick={() => setShowTsqModal(false)}
                 aria-label="Close"
-                style={{
-                  background: "#f3f0ea",
-                  border: 0,
-                  width: "32px",
-                  height: "32px",
-                  borderRadius: "50%",
-                  display: "grid",
-                  placeItems: "center",
-                  cursor: "pointer"
-                }}
               >
-                <X size={16} style={{ color: "#111" }} />
+                <X size={16} />
               </button>
             </div>
 
             <form
               onSubmit={handleTsqCheck}
+              className="classy-floating-surface"
               style={{ display: "flex", flexDirection: "column", gap: "12px" }}
             >
-              <div>
-                <label
-                  style={{
-                    fontSize: "12px",
-                    fontWeight: "700",
-                    marginBottom: "4px",
-                    display: "block",
-                    color: "#374151"
-                  }}
-                >
-                  Reference
-                </label>
+              <div className="classy-field-group">
+                <label className="classy-field-label">Reference</label>
                 <input
                   type="text"
-                  placeholder="e.g. tf_170923849"
-                  style={{
-                    width: "100%",
-                    padding: "11px 12px",
-                    borderRadius: "11px",
-                    border: "1px solid #dcd6cd",
-                    outline: "none",
-                    boxSizing: "border-box"
-                  }}
+                  placeholder="Paste reference"
+                  className="classy-input-pane"
                   value={tsqRef}
                   onChange={(e) => setTsqRef(e.target.value)}
                   required
@@ -4371,7 +4643,7 @@ export default function WalletPage({
                 style={{ height: "42px" }}
                 disabled={checkingTsq}
               >
-                {checkingTsq ? "Checking..." : "Check Status"}
+                {checkingTsq ? "Checking..." : "Check"}
               </button>
             </form>
 
@@ -4381,12 +4653,13 @@ export default function WalletPage({
                   marginTop: "14px",
                   padding: "12px",
                   background: "#f8fafc",
-                  borderRadius: "10px",
+                  borderRadius: "12px",
                   fontSize: "11px",
                   fontFamily: "monospace",
                   maxHeight: "180px",
                   overflowY: "auto",
-                  border: "1px solid #e2e8f0"
+                  border: "1px solid #e2e8f0",
+                  boxShadow: "0 6px 16px rgba(15, 23, 42, 0.05)"
                 }}
               >
                 <pre style={{ margin: 0 }}>
