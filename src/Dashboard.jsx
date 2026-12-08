@@ -578,6 +578,9 @@ function MiniIconNavRail({
               aria-label={label}
               title={label}
               onClick={() => {
+                if (typeof closeMobile === "function") {
+                  closeMobile();
+                }
                 setActivePage(key);
                 if (typeof onSelectLabel === "function") {
                   onSelectLabel(label);
@@ -1924,6 +1927,7 @@ export default function Dashboard() {
   activePageRef.current = activePage;
 
   const isSignedIn = Boolean(currentUser && (currentUser.id || currentUser.email));
+  const hasAnyModalOrPaneOpen = Boolean(showAddMoney || guestPromptAction || comingSoonFeature);
 
   const [walletBalance, setWalletBalance] = useState(() => {
     if (!initialUser) return 0;
@@ -1950,6 +1954,35 @@ export default function Dashboard() {
 
   const loggedInUserId = isSignedIn && currentUser?.id ? Number(currentUser.id) : null;
   const userEmail = isSignedIn ? (currentUser?.email || "") : "";
+
+  useEffect(() => {
+    if (hasAnyModalOrPaneOpen) {
+      setMobileOpen(false);
+      setMobileNavToastLabel("");
+    }
+  }, [hasAnyModalOrPaneOpen]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const observer = new MutationObserver(() => {
+      if (window.innerWidth > 768) return;
+      const openPaneOrDialog = document.querySelector(
+        '[role="dialog"], .modal-overlay, .drawer.is-open, .drawer.open, [class*="drawer"].open, [class*="drawer"].is-open, [class*="sheet"].open, [class*="sheet"].is-open'
+      );
+      if (openPaneOrDialog) {
+        setMobileOpen(false);
+      }
+    });
+
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "aria-hidden", "open"],
+    });
+
+    return () => observer.disconnect();
+  }, []);
 
   const syncUserFromStorage = useCallback((detail = null) => {
     const stored = readStoredUser();
@@ -2098,6 +2131,9 @@ export default function Dashboard() {
 
   const navigateSafe = useCallback((targetPage, options = {}) => {
     const { replace = false, fromPopstate = false } = options;
+    setMobileOpen(false);
+    setMobileNavToastLabel("");
+
     const persisted = readPersistedPage();
     const fallbackPage =
       (persisted && persisted !== "Auth" ? persisted : null) ||
@@ -2144,10 +2180,12 @@ export default function Dashboard() {
   }, [navigateSafe]);
 
   const handleGuestAction = useCallback((actionLabel = "this action") => {
+    setMobileOpen(false);
     setGuestPromptAction(actionLabel || "this action");
   }, []);
 
   const handleAddMoneyClick = useCallback(() => {
+    setMobileOpen(false);
     if (!isSignedIn) {
       handleGuestAction("Add money");
       return;
@@ -2230,6 +2268,7 @@ export default function Dashboard() {
 
     const handlePopState = (event) => {
       isPopstateRef.current = true;
+      setMobileOpen(false);
       const locPage = pageFromLocation();
       const rawStatePage = event?.state?.page;
       const persisted = readPersistedPage();
@@ -2310,6 +2349,7 @@ export default function Dashboard() {
     setLiveAlertToast(null);
     setShowAddMoney(false);
     setGuestPromptAction(null);
+    setMobileOpen(false);
     navigateSafe("CardGod", { replace: true });
   }, [navigateSafe]);
 
@@ -2741,7 +2781,7 @@ export default function Dashboard() {
             position: fixed;
             right: 24px;
             bottom: 24px;
-            z-index: 360;
+            z-index: 410;
             width: min(320px, calc(100vw - 32px));
             padding: 12px 14px;
             border-radius: 14px;
@@ -2982,17 +3022,33 @@ export default function Dashboard() {
             .app [class*="sidebar"]:not(.mobile-mini-icon-rail) {
               display: none !important;
             }
+            .app.pane-or-modal-open .mobile-mini-icon-rail {
+              transform: translateX(-80px) !important;
+              opacity: 0 !important;
+              pointer-events: none !important;
+            }
             .main-content {
               margin-left: 0 !important;
               width: 100% !important;
               max-width: 100% !important;
               padding: 8px 8px 18px !important;
             }
-            .app.drawer-open .main-content {
+            .app.drawer-open:not(.pane-or-modal-open) .main-content {
               margin-left: 56px !important;
               width: calc(100% - 56px) !important;
               max-width: calc(100% - 56px) !important;
               padding: 8px 6px 18px 2px !important;
+            }
+            .modal-overlay,
+            [role="dialog"],
+            .drawer,
+            .drawer.open,
+            .drawer.is-open,
+            [class*="drawer"],
+            [class*="modal"]:not(.modal-overlay):not(.coming-soon-modal),
+            [class*="sheet"],
+            [class*="pane"] {
+              z-index: 380 !important;
             }
             .desktop-only { display: none !important; }
             .textured-balance-num, .naked-glow-arrow, .bell-ring-icon { animation: none !important; }
@@ -3063,7 +3119,7 @@ export default function Dashboard() {
           @media (max-width: 360px) {
             .mobile-mini-icon-rail { width: 42px; padding: 7px 3px; border-radius: 13px; }
             .mini-rail-btn { width: 30px; height: 30px; border-radius: 8px; }
-            .app.drawer-open .main-content {
+            .app.drawer-open:not(.pane-or-modal-open) .main-content {
               margin-left: 50px !important;
               width: calc(100% - 50px) !important;
               max-width: calc(100% - 50px) !important;
@@ -3496,9 +3552,13 @@ export default function Dashboard() {
           .placeholder-page p { max-width: 480px; margin: 0 0 24px; color: #858b95; font-size: 13px; line-height: 1.8; }
         `}</style>
 
-        <div className={`app ${mobileOpen ? "drawer-open" : ""}`}>
+        <div
+          className={`app ${mobileOpen ? "drawer-open" : ""} ${
+            hasAnyModalOrPaneOpen ? "pane-or-modal-open" : ""
+          }`}
+        >
           <MiniIconNavRail
-            mobileOpen={mobileOpen}
+            mobileOpen={mobileOpen && !hasAnyModalOrPaneOpen}
             activePage={activePage}
             setActivePage={navigateSafe}
             closeMobile={() => setMobileOpen(false)}
@@ -3509,7 +3569,7 @@ export default function Dashboard() {
             activePage={activePage}
             setActivePage={navigateSafe}
             onGoToCardGod={handleGoToCardGod}
-            mobileOpen={mobileOpen}
+            mobileOpen={false}
             closeMobile={() => setMobileOpen(false)}
             collapsed={sidebarCollapsed}
             setCollapsed={setSidebarCollapsed}
@@ -3526,8 +3586,11 @@ export default function Dashboard() {
               isSignedIn={isSignedIn}
               walletBalance={walletBalance}
               setActivePage={navigateSafe}
-              mobileOpen={mobileOpen}
-              onToggleMobileNav={() => setMobileOpen((v) => !v)}
+              mobileOpen={mobileOpen && !hasAnyModalOrPaneOpen}
+              onToggleMobileNav={() => {
+                if (hasAnyModalOrPaneOpen) return;
+                setMobileOpen((v) => !v);
+              }}
               onSignOut={handleSignOut}
               onRequireAuth={handleGoToAuth}
               mobileNavToastLabel={mobileNavToastLabel}
@@ -3540,6 +3603,7 @@ export default function Dashboard() {
             <MobileGiftCardSubNav
               activePage={activePage}
               setActivePage={(page) => {
+                setMobileOpen(false);
                 navigateSafe(page);
                 triggerMobileFunctionLabel(page);
               }}
