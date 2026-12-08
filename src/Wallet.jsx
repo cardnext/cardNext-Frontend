@@ -61,7 +61,7 @@ const QUICK_SERVICES = [
     id: "cards",
     title: "USD Cards",
     tag: "CARDS",
-    description: "Make, add money, lock, or unlock.",
+    description: "Issue, fund, lock, or unlock virtual USD cards.",
     cta: "Open",
     icon: CreditCard
   },
@@ -69,7 +69,7 @@ const QUICK_SERVICES = [
     id: "stablecoins",
     title: "Stablecoins",
     tag: "COINS",
-    description: "Get address or send USDT/USDC.",
+    description: "Generate deposit addresses or send USDT & USDC.",
     cta: "Open",
     icon: WalletIcon
   },
@@ -77,7 +77,7 @@ const QUICK_SERVICES = [
     id: "remittance",
     title: "Global Payouts",
     tag: "PAYOUTS",
-    description: "Check rate and send abroad.",
+    description: "Check live FX quotes and send international payouts.",
     cta: "Open",
     icon: Globe
   }
@@ -453,14 +453,16 @@ export default function WalletPage({
   );
 
   const closeTopUpModalSleekly = useCallback(() => {
+    if (isClosingTopUpModal) return;
     setIsClosingTopUpModal(true);
     setTimeout(() => {
       setShowTopUpModal(false);
       setIsClosingTopUpModal(false);
-    }, 280);
-  }, []);
+    }, 220);
+  }, [isClosingTopUpModal]);
 
   const closeTransferModalSleekly = useCallback(() => {
+    if (isClosingTransferModal) return;
     setIsClosingTransferModal(true);
     setTimeout(() => {
       setShowTransferModal(false);
@@ -472,8 +474,8 @@ export default function WalletPage({
       setSelectedBank(null);
       setBeneficiaryName("");
       setTransferError("");
-    }, 280);
-  }, []);
+    }, 220);
+  }, [isClosingTransferModal]);
 
   const triggerWaterDropAnimation = useCallback((amountAdded) => {
     setAnimatingDrop(true);
@@ -1642,11 +1644,13 @@ export default function WalletPage({
       <style>{`
         .elite-wallet-wrapper {
           width: 100%;
+          max-width: 1120px;
+          margin-inline: auto;
           display: flex;
           flex-direction: column;
-          gap: 16px;
+          gap: 18px;
           font-family: inherit;
-          overflow: visible;
+          box-sizing: border-box;
         }
 
         .elite-wallet-wrapper input,
@@ -1659,7 +1663,6 @@ export default function WalletPage({
           width: 100%;
           position: relative;
           z-index: 60;
-          overflow: visible;
         }
 
         .wallet-hero-pane {
@@ -1667,10 +1670,12 @@ export default function WalletPage({
           display: flex;
           flex-direction: column;
           justify-content: space-between;
-          border-radius: 20px;
-          background: linear-gradient(145deg, #ffffff 0%, #fcfaf6 100%);
+          border-radius: 22px;
+          background: linear-gradient(145deg, #ffffff 0%, #fcfaf5 100%);
           color: #202633;
-          box-shadow: 0 14px 34px rgba(38, 26, 15, 0.06), 0 2px 6px rgba(113, 59, 23, 0.04);
+          box-shadow:
+            0 16px 36px rgba(38, 26, 15, 0.06),
+            0 2px 6px rgba(113, 59, 23, 0.04);
           border: 1px solid #e7e0d4;
           position: relative;
           transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
@@ -1678,7 +1683,9 @@ export default function WalletPage({
 
         .wallet-hero-pane:hover {
           transform: translateY(-2px);
-          box-shadow: 0 20px 42px rgba(38, 26, 15, 0.08), 0 4px 10px rgba(113, 59, 23, 0.06);
+          box-shadow:
+            0 22px 44px rgba(38, 26, 15, 0.08),
+            0 4px 10px rgba(113, 59, 23, 0.06);
         }
 
         .wallet-hero-top {
@@ -1686,7 +1693,7 @@ export default function WalletPage({
           align-items: center;
           justify-content: space-between;
           flex-wrap: wrap;
-          gap: 10px;
+          gap: 12px;
         }
 
         .wallet-rail-label-row {
@@ -1720,6 +1727,7 @@ export default function WalletPage({
           height: 30px;
           transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
         }
+
         .wallet-eye-toggle:hover {
           background: #f3efe8;
           color: #713b17;
@@ -1727,8 +1735,8 @@ export default function WalletPage({
         }
 
         .wallet-balance-hero-wrap {
-          margin: 14px 0 10px;
-          padding-bottom: 12px;
+          margin: 14px 0 12px;
+          padding-bottom: 14px;
           border-bottom: 1px solid #f0ece4;
         }
 
@@ -1744,8 +1752,8 @@ export default function WalletPage({
           color: #5a606a;
           font-weight: 650;
           background: #faf9f6;
-          padding: 4px 10px;
-          border-radius: 9px;
+          padding: 5px 11px;
+          border-radius: 10px;
           border: 1px solid #e9e7e2;
           box-shadow: 0 2px 6px rgba(25, 17, 13, 0.03);
         }
@@ -1758,10 +1766,10 @@ export default function WalletPage({
         }
 
         .wallet-actions-row {
-          display: flex;
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
           gap: 10px;
           margin-top: 18px;
-          flex-wrap: wrap;
         }
 
         .elite-action-btn {
@@ -1769,9 +1777,9 @@ export default function WalletPage({
           align-items: center;
           justify-content: center;
           gap: 7px;
-          padding: 10px 16px;
-          border-radius: 12px;
-          font-weight: 700;
+          padding: 11px 16px;
+          border-radius: 13px;
+          font-weight: 750;
           font-size: 12px;
           cursor: pointer;
           transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1797,6 +1805,7 @@ export default function WalletPage({
           color: #fff;
           box-shadow: 0 8px 18px rgba(113, 59, 23, 0.24);
         }
+
         .elite-action-btn.primary:hover:not(:disabled) {
           box-shadow: 0 12px 24px rgba(113, 59, 23, 0.32);
         }
@@ -1808,7 +1817,7 @@ export default function WalletPage({
         }
 
         .elite-action-btn.light {
-          background: rgba(255, 255, 255, 0.92);
+          background: rgba(255, 255, 255, 0.94);
           color: #713b17;
           border: 1px solid #e6dfd3;
           box-shadow: 0 4px 12px rgba(37, 30, 22, 0.05);
@@ -1822,15 +1831,15 @@ export default function WalletPage({
         }
 
         .elite-action-btn.glass-tsq {
-          background: rgba(250, 249, 246, 0.9);
+          background: rgba(250, 249, 246, 0.95);
           color: #4b5563;
           border: 1px solid #e6e2da;
           box-shadow: 0 4px 12px rgba(23, 19, 15, 0.04);
         }
 
         .quick-services-card {
-          padding: 16px 20px;
-          border-radius: 20px;
+          padding: 18px 20px;
+          border-radius: 22px;
           background: linear-gradient(145deg, #ffffff 0%, #fcfaf6 100%);
           border: 1px solid #e6dfd3;
           box-shadow: 0 12px 28px rgba(37, 30, 22, 0.045);
@@ -1839,19 +1848,21 @@ export default function WalletPage({
         .quick-services-grid {
           display: grid;
           grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 12px;
+          gap: 14px;
         }
 
         .quick-service-tile {
           background: linear-gradient(160deg, #ffffff 0%, #faf7f2 100%);
           border: 1px solid #e9e2d6;
-          border-radius: 16px;
-          padding: 14px 15px;
+          border-radius: 18px;
+          padding: 16px;
           display: flex;
           flex-direction: column;
           justify-content: space-between;
-          gap: 12px;
-          box-shadow: 0 8px 20px rgba(38, 26, 15, 0.045), 0 1px 3px rgba(113, 59, 23, 0.04);
+          gap: 14px;
+          box-shadow:
+            0 8px 20px rgba(38, 26, 15, 0.045),
+            0 1px 3px rgba(113, 59, 23, 0.04);
           transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.2s ease;
         }
 
@@ -1859,7 +1870,9 @@ export default function WalletPage({
           transform: translateY(-3px);
           background: linear-gradient(160deg, #ffffff 0%, #fdfaf4 100%);
           border-color: #d6c1a3;
-          box-shadow: 0 16px 30px rgba(38, 26, 15, 0.08), 0 4px 10px rgba(113, 59, 23, 0.07);
+          box-shadow:
+            0 16px 30px rgba(38, 26, 15, 0.08),
+            0 4px 10px rgba(113, 59, 23, 0.07);
         }
 
         .quick-tile-top {
@@ -1870,9 +1883,9 @@ export default function WalletPage({
         }
 
         .quick-tile-icon {
-          width: 32px;
-          height: 32px;
-          border-radius: 10px;
+          width: 34px;
+          height: 34px;
+          border-radius: 11px;
           background: linear-gradient(135deg, #f9f2e8 0%, #efe2d1 100%);
           border: 1px solid #e2d1b9;
           color: #713b17;
@@ -1883,24 +1896,24 @@ export default function WalletPage({
         }
 
         .quick-tile-tag {
-          font-size: 9px;
+          font-size: 9.5px;
           font-weight: 800;
-          letter-spacing: 0.7px;
+          letter-spacing: 0.8px;
           color: #713b17;
           text-transform: uppercase;
         }
 
         .quick-tile-name {
-          font-size: 13.5px;
+          font-size: 14px;
           font-weight: 800;
           color: #202633;
-          margin: 8px 0 3px;
+          margin: 10px 0 4px;
         }
 
         .quick-tile-desc {
-          font-size: 11px;
+          font-size: 11.5px;
           color: #6b7280;
-          line-height: 1.38;
+          line-height: 1.42;
           margin: 0;
         }
 
@@ -1910,12 +1923,12 @@ export default function WalletPage({
           justify-content: space-between;
           gap: 6px;
           width: 100%;
-          padding: 8px 12px;
-          border-radius: 10px;
+          padding: 9px 13px;
+          border-radius: 11px;
           border: 1px solid #e4ddd0;
           background: #ffffff;
           color: #713b17;
-          font-size: 11px;
+          font-size: 11.5px;
           font-weight: 750;
           cursor: pointer;
           box-shadow: 0 3px 8px rgba(37, 30, 22, 0.04);
@@ -1934,7 +1947,7 @@ export default function WalletPage({
           flex-direction: column;
           gap: 14px;
           padding: 22px 24px;
-          border-radius: 20px;
+          border-radius: 22px;
           border: 1px solid #e7e1d6;
           background: linear-gradient(180deg, #ffffff 0%, #fcfbf9 100%);
           box-shadow: 0 12px 28px rgba(37, 30, 22, 0.045);
@@ -1944,7 +1957,7 @@ export default function WalletPage({
           display: flex;
           justify-content: space-between;
           align-items: center;
-          gap: 10px;
+          gap: 12px;
         }
 
         .wallet-ledger-title {
@@ -1963,18 +1976,18 @@ export default function WalletPage({
         .wallet-ledger-list {
           display: flex;
           flex-direction: column;
-          gap: 8px;
-          max-height: 360px;
+          gap: 9px;
+          max-height: 380px;
           overflow-y: auto;
         }
 
         .wallet-tx-item {
           display: flex;
           flex-direction: column;
-          gap: 7px;
-          padding: 12px 14px;
+          gap: 8px;
+          padding: 13px 15px;
           background: #ffffff;
-          border-radius: 14px;
+          border-radius: 15px;
           border: 1px solid #ece7de;
           box-shadow: 0 4px 12px rgba(37, 30, 22, 0.03);
           transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.15s;
@@ -2003,9 +2016,9 @@ export default function WalletPage({
         }
 
         .wallet-tx-icon {
-          width: 34px;
-          height: 34px;
-          border-radius: 10px;
+          width: 36px;
+          height: 36px;
+          border-radius: 11px;
           display: grid;
           place-items: center;
           flex-shrink: 0;
@@ -2066,17 +2079,17 @@ export default function WalletPage({
         .wallet-tx-actions {
           display: flex;
           align-items: center;
-          gap: 6px;
+          gap: 7px;
           flex-wrap: wrap;
           border-top: 1px dashed #e6e0d6;
-          padding-top: 7px;
+          padding-top: 8px;
         }
 
         .wallet-tx-action-btn {
           display: inline-flex;
           align-items: center;
           gap: 4px;
-          padding: 4px 9px;
+          padding: 4px 10px;
           border-radius: 8px;
           font-size: 10.5px;
           font-weight: 700;
@@ -2150,10 +2163,10 @@ export default function WalletPage({
 
         @keyframes cardNextBrownGlow {
           0%, 100% {
-            text-shadow: 0 0 8px rgba(113, 59, 23, 0.2);
+            text-shadow: 0 0 8px rgba(113, 59, 23, 0.18);
           }
           50% {
-            text-shadow: 0 0 14px rgba(113, 59, 23, 0.36);
+            text-shadow: 0 0 14px rgba(113, 59, 23, 0.32);
           }
         }
 
@@ -2172,7 +2185,6 @@ export default function WalletPage({
 
         .water-drop-card {
           position: relative;
-          overflow: visible;
           transition: border-color 0.35s ease, box-shadow 0.35s ease;
         }
 
@@ -2362,7 +2374,7 @@ export default function WalletPage({
         @keyframes floatModalIn {
           from {
             opacity: 0;
-            transform: translateY(14px) scale(0.985);
+            transform: translateY(12px) scale(0.985);
           }
           to {
             opacity: 1;
@@ -2384,13 +2396,23 @@ export default function WalletPage({
         .elite-modal-overlay {
           position: fixed;
           inset: 0;
+          top: 0;
+          right: 0;
+          bottom: 0;
+          left: 0;
+          margin-left: 0;
+          width: 100vw;
+          height: 100vh;
           background: rgba(20, 14, 9, 0.56);
           backdrop-filter: blur(8px);
           -webkit-backdrop-filter: blur(8px);
-          display: grid;
-          place-items: center;
-          z-index: 1000;
-          padding: 16px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          z-index: 2000;
+          padding: 20px;
+          box-sizing: border-box;
+          overflow-y: auto;
         }
 
         .elite-modal {
@@ -2399,9 +2421,14 @@ export default function WalletPage({
           border-radius: 24px;
           padding: 24px;
           width: 100%;
-          max-width: 468px;
-          max-height: 90vh;
+          max-width: min(468px, 100%);
+          margin: auto;
+          margin-left: auto;
+          min-width: 0;
+          max-height: calc(100vh - 40px);
           overflow-y: auto;
+          overflow-x: hidden;
+          box-sizing: border-box;
           box-shadow:
             0 28px 64px rgba(18, 12, 7, 0.24),
             0 8px 20px rgba(113, 59, 23, 0.12),
@@ -2419,6 +2446,7 @@ export default function WalletPage({
           place-items: center;
           cursor: pointer;
           color: #1f2937;
+          flex-shrink: 0;
           box-shadow: 0 4px 10px rgba(25, 17, 13, 0.06);
           transition: transform 0.16s ease, background 0.16s ease, color 0.16s ease;
         }
@@ -2430,7 +2458,6 @@ export default function WalletPage({
           transform: translateY(-1px);
         }
 
-        /* Classy Input Panes */
         .classy-field-group {
           display: flex;
           flex-direction: column;
@@ -2514,7 +2541,6 @@ export default function WalletPage({
           box-shadow: 0 10px 24px rgba(37, 30, 22, 0.05);
         }
 
-        /* Premium Pane Dropdown */
         .premium-pane-trigger {
           width: 100%;
           padding: 10px 13px;
@@ -2658,7 +2684,6 @@ export default function WalletPage({
           flex-shrink: 0;
         }
 
-        /* Currency & Bank Dropdown Panes */
         .custom-dropdown-container {
           position: relative;
           user-select: none;
@@ -2981,23 +3006,47 @@ export default function WalletPage({
           animation: spin 1s linear infinite;
         }
 
+        @media (max-width: 900px) {
+          .elite-modal-overlay {
+            left: 0 !important;
+            right: 0 !important;
+            margin-left: 0 !important;
+            width: 100vw !important;
+            max-width: 100vw !important;
+            z-index: 2000 !important;
+          }
+          .elite-modal {
+            margin-left: auto !important;
+            margin-right: auto !important;
+            max-width: min(440px, 100%) !important;
+          }
+        }
+
         @media (max-width: 768px) {
-          .elite-wallet-wrapper { gap: 10px; }
-          .wallet-hero-pane { padding: 16px; border-radius: 16px; }
+          .elite-wallet-wrapper { gap: 12px; }
+          .wallet-hero-pane { padding: 18px 16px; border-radius: 18px; }
           .wallet-dashboard-balance-num { font-size: clamp(28px, 8vw, 36px); }
           .wallet-actions-row {
-            display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 6px;
+            gap: 8px;
           }
-          .elite-action-btn { padding: 8px 6px; font-size: 10.5px; }
-          .quick-services-grid { grid-template-columns: 1fr; }
-          .wallet-ledger-card { padding: 14px; border-radius: 16px; }
-          .elite-modal-overlay { padding: 10px; }
+          .elite-action-btn { padding: 9px 8px; font-size: 11px; }
+          .quick-services-card { padding: 14px; border-radius: 18px; }
+          .quick-services-grid { grid-template-columns: 1fr; gap: 10px; }
+          .wallet-ledger-card { padding: 16px 14px; border-radius: 18px; }
+          .elite-modal-overlay {
+            align-items: center;
+            justify-content: center;
+            padding: 76px 14px 20px;
+          }
           .elite-modal {
-            padding: 16px 14px;
+            width: 100%;
+            max-width: min(440px, 100%);
+            margin: auto;
+            min-width: 0;
+            padding: 18px 16px;
             border-radius: 20px;
-            max-height: 92vh;
+            max-height: calc(100vh - 96px);
           }
           .classy-floating-surface {
             padding: 12px;
@@ -3018,7 +3067,7 @@ export default function WalletPage({
             padding: 9px 10px;
           }
           .currency-dropdown-menu {
-            width: min(215px, calc(100vw - 24px));
+            width: min(215px, calc(100vw - 28px));
             border-radius: 14px;
           }
           .bank-dropdown-menu {
@@ -3243,7 +3292,7 @@ export default function WalletPage({
           <button
             type="button"
             className="elite-action-btn light"
-            style={{ height: "32px", padding: "0 12px" }}
+            style={{ height: "34px", padding: "0 13px" }}
             onClick={handleRefreshClick}
           >
             <RefreshCcw size={13} /> <span>Refresh</span>
@@ -3369,6 +3418,9 @@ export default function WalletPage({
       {/* Service Modal */}
       {!isGuest && activeServiceModal && (
         <div
+          role="dialog"
+          aria-modal="true"
+          data-pane="true"
           className="elite-modal-overlay"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setActiveServiceModal(null);
@@ -3763,6 +3815,9 @@ export default function WalletPage({
       {/* Top Up Modal */}
       {!isGuest && showTopUpModal && (
         <div
+          role="dialog"
+          aria-modal="true"
+          data-pane="true"
           className="elite-modal-overlay"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) closeTopUpModalSleekly();
@@ -3867,6 +3922,9 @@ export default function WalletPage({
       {/* Send Money Modal */}
       {!isGuest && showTransferModal && (
         <div
+          role="dialog"
+          aria-modal="true"
+          data-pane="true"
           className="elite-modal-overlay"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) closeTransferModalSleekly();
@@ -3904,7 +3962,7 @@ export default function WalletPage({
 
                 <h3 className="confirmation-title">Sent</h3>
                 <p className="confirmation-subtitle">
-                  To{" "}
+                  {transferSuccess || "Transfer completed"}{" "}
                   <strong style={{ color: "#111827" }}>
                     {transferReceiptDetails.recipientName}
                   </strong>
@@ -3958,7 +4016,7 @@ export default function WalletPage({
                       const receiptTx = transferReceiptDetails.txRecord;
                       closeTransferModalSleekly();
                       if (receiptTx) {
-                        setTimeout(() => setSelectedReceiptTx(receiptTx), 290);
+                        setTimeout(() => setSelectedReceiptTx(receiptTx), 240);
                       }
                     }}
                   >
@@ -4390,12 +4448,15 @@ export default function WalletPage({
       {/* Receipt Modal */}
       {!isGuest && selectedReceiptTx && (
         <div
+          role="dialog"
+          aria-modal="true"
+          data-pane="true"
           className="elite-modal-overlay"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setSelectedReceiptTx(null);
           }}
         >
-          <div className="elite-modal" style={{ maxWidth: "400px" }}>
+          <div className="elite-modal" style={{ maxWidth: "min(400px, 100%)" }}>
             <div
               style={{
                 display: "flex",
@@ -4575,6 +4636,9 @@ export default function WalletPage({
       {/* Status Modal */}
       {!isGuest && showTsqModal && (
         <div
+          role="dialog"
+          aria-modal="true"
+          data-pane="true"
           className="elite-modal-overlay"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setShowTsqModal(false);

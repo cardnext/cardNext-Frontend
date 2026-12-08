@@ -89,7 +89,8 @@ function readSessionState(propUser = null) {
     if (rawUser && rawUser !== "null" && rawUser !== "undefined") {
       const parsed = JSON.parse(rawUser);
       if (parsed && typeof parsed === "object") {
-        storedUser = parsed.user && typeof parsed.user === "object" ? parsed.user : parsed;
+        storedUser =
+          parsed.user && typeof parsed.user === "object" ? parsed.user : parsed;
       }
     }
   } catch {
@@ -98,7 +99,9 @@ function readSessionState(propUser = null) {
 
   const candidate =
     propUser && typeof propUser === "object"
-      ? (propUser.user && typeof propUser.user === "object" ? propUser.user : propUser)
+      ? propUser.user && typeof propUser.user === "object"
+        ? propUser.user
+        : propUser
       : storedUser;
 
   const hasValidIdentity = Boolean(
@@ -107,7 +110,9 @@ function readSessionState(propUser = null) {
       (candidate.id || candidate.email || candidate.name || candidate.fullName)
   );
 
-  const isSignedIn = Boolean(hasValidIdentity && (hasSessionFlag || hasToken || propUser));
+  const isSignedIn = Boolean(
+    hasValidIdentity && (hasSessionFlag || hasToken || propUser)
+  );
 
   if (!isSignedIn) {
     return {
@@ -150,7 +155,9 @@ function readSessionState(propUser = null) {
 
   try {
     if (!resolvedAvatar) {
-      resolvedAvatar = normalizeAvatarUrl(localStorage.getItem(USER_AVATAR_STORAGE_KEY));
+      resolvedAvatar = normalizeAvatarUrl(
+        localStorage.getItem(USER_AVATAR_STORAGE_KEY)
+      );
     }
   } catch {
     // Ignore storage read errors
@@ -188,17 +195,35 @@ export default function Sidebar({
   onRequireAuth,
 }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [giftCardsExpanded, setGiftCardsExpanded] = useState(() => isGiftCardRoute(activePage));
+  const [giftCardsExpanded, setGiftCardsExpanded] = useState(() =>
+    isGiftCardRoute(activePage)
+  );
   const [collapsedGiftMenuOpen, setCollapsedGiftMenuOpen] = useState(false);
-  const [sessionInfo, setSessionInfo] = useState(() => readSessionState(currentUser));
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 900 : false
+  );
+  const [sessionInfo, setSessionInfo] = useState(() =>
+    readSessionState(currentUser)
+  );
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const popoverRef = useRef(null);
   const giftSubmenuRef = useRef(null);
+
+  const isCompactRail = Boolean(collapsed || (isMobileViewport && mobileOpen));
 
   const refreshSession = useCallback(() => {
     setAvatarLoadFailed(false);
     setSessionInfo(readSessionState(currentUser));
   }, [currentUser]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobileViewport(window.innerWidth <= 900);
+    };
+    handleResize();
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   useEffect(() => {
     refreshSession();
@@ -215,10 +240,17 @@ export default function Sidebar({
   }, [activePage]);
 
   useEffect(() => {
-    if (!collapsed) {
+    if (!isCompactRail) {
       setCollapsedGiftMenuOpen(false);
     }
-  }, [collapsed]);
+  }, [isCompactRail]);
+
+  useEffect(() => {
+    if (!mobileOpen) {
+      setCollapsedGiftMenuOpen(false);
+      setProfileMenuOpen(false);
+    }
+  }, [mobileOpen]);
 
   useEffect(() => {
     const handleStorageChange = () => {
@@ -241,7 +273,10 @@ export default function Sidebar({
       if (popoverRef.current && !popoverRef.current.contains(event.target)) {
         setProfileMenuOpen(false);
       }
-      if (giftSubmenuRef.current && !giftSubmenuRef.current.contains(event.target)) {
+      if (
+        giftSubmenuRef.current &&
+        !giftSubmenuRef.current.contains(event.target)
+      ) {
         setCollapsedGiftMenuOpen(false);
       }
     };
@@ -295,7 +330,7 @@ export default function Sidebar({
 
   const handleGiftCardParentClick = () => {
     setProfileMenuOpen(false);
-    if (collapsed) {
+    if (isCompactRail) {
       setCollapsedGiftMenuOpen((prev) => !prev);
       return;
     }
@@ -345,7 +380,9 @@ export default function Sidebar({
     }
   };
 
-  const showProfileImage = Boolean(sessionInfo.isSignedIn && sessionInfo.avatarUrl && !avatarLoadFailed);
+  const showProfileImage = Boolean(
+    sessionInfo.isSignedIn && sessionInfo.avatarUrl && !avatarLoadFailed
+  );
 
   return (
     <>
@@ -353,13 +390,14 @@ export default function Sidebar({
         <button
           type="button"
           className="sidebar-scrim"
-          aria-label="Close menu"
+          aria-label="Close navigation rail"
           onClick={closeMobile}
         />
       )}
 
       <aside
-        className={`sidebar ${mobileOpen ? "sidebar-open" : ""} ${
+        aria-label="Primary sidebar"
+        className={`sidebar ${mobileOpen ? "sidebar-open mobile-rail-active" : ""} ${
           collapsed ? "collapsed" : ""
         }`}
       >
@@ -397,17 +435,17 @@ export default function Sidebar({
             aria-label="Close navigation"
             onClick={closeMobile}
           >
-            <X size={19} />
+            <X size={17} />
           </button>
         </div>
 
-        {!collapsed && <p className="nav-caption">WORKSPACE</p>}
+        {!isCompactRail && <p className="nav-caption">WORKSPACE</p>}
 
         <nav className="sidebar-nav" aria-label="Main navigation">
           {navigation.map(({ label, icon: Icon, children }) => {
             if (Array.isArray(children) && children.length > 0) {
               const isParentActive = isGiftCardRoute(activePage);
-              const isOpen = !collapsed && giftCardsExpanded;
+              const isOpen = !isCompactRail && giftCardsExpanded;
 
               return (
                 <div
@@ -421,23 +459,28 @@ export default function Sidebar({
                       isParentActive ? "active" : ""
                     }`}
                     onClick={handleGiftCardParentClick}
-                    aria-expanded={collapsed ? collapsedGiftMenuOpen : isOpen}
-                    title={collapsed ? label : undefined}
+                    aria-expanded={isCompactRail ? collapsedGiftMenuOpen : isOpen}
+                    title={isCompactRail ? label : undefined}
+                    aria-label={isCompactRail ? label : undefined}
                   >
-                    <Icon size={18} strokeWidth={1.9} />
-                    {!collapsed && (
+                    <Icon size={17} strokeWidth={1.9} />
+                    {!isCompactRail && (
                       <>
                         <span className="nav-group-label">{label}</span>
                         <ChevronDown
                           size={14}
-                          className={`nav-group-chevron ${isOpen ? "rotated" : ""}`}
+                          className={`nav-group-chevron ${
+                            isOpen ? "rotated" : ""
+                          }`}
                         />
                       </>
                     )}
-                    {isParentActive && !isOpen && <span className="active-indicator" />}
+                    {isParentActive && !isOpen && (
+                      <span className="active-indicator" />
+                    )}
                   </button>
 
-                  {!collapsed && (
+                  {!isCompactRail && (
                     <div className={`nav-submenu ${isOpen ? "open" : ""}`}>
                       <div className="nav-submenu-inner">
                         {children.map((sub) => {
@@ -446,7 +489,9 @@ export default function Sidebar({
                             <button
                               key={sub.page}
                               type="button"
-                              className={`nav-subitem ${isSubActive ? "active" : ""}`}
+                              className={`nav-subitem ${
+                                isSubActive ? "active" : ""
+                              }`}
                               onClick={() => handleNavigate(sub.page)}
                               aria-current={isSubActive ? "page" : undefined}
                             >
@@ -459,8 +504,12 @@ export default function Sidebar({
                     </div>
                   )}
 
-                  {collapsed && collapsedGiftMenuOpen && (
-                    <div className="collapsed-submenu-popover" role="menu" aria-label="Gift Cards options">
+                  {isCompactRail && collapsedGiftMenuOpen && (
+                    <div
+                      className="collapsed-submenu-popover"
+                      role="menu"
+                      aria-label="Gift Cards options"
+                    >
                       <span className="collapsed-submenu-title">{label}</span>
                       {children.map((sub) => {
                         const isSubActive = activePage === sub.page;
@@ -469,7 +518,9 @@ export default function Sidebar({
                             key={sub.page}
                             type="button"
                             role="menuitem"
-                            className={`collapsed-submenu-btn ${isSubActive ? "active" : ""}`}
+                            className={`collapsed-submenu-btn ${
+                              isSubActive ? "active" : ""
+                            }`}
                             onClick={() => handleNavigate(sub.page)}
                           >
                             {sub.label}
@@ -490,10 +541,11 @@ export default function Sidebar({
                 className={`nav-item ${isActive ? "active" : ""}`}
                 onClick={() => handleNavigate(label)}
                 aria-current={isActive ? "page" : undefined}
-                title={collapsed ? label : undefined}
+                title={isCompactRail ? label : undefined}
+                aria-label={isCompactRail ? label : undefined}
               >
-                <Icon size={18} strokeWidth={1.9} />
-                {!collapsed && <span>{label}</span>}
+                <Icon size={17} strokeWidth={1.9} />
+                {!isCompactRail && <span>{label}</span>}
                 {isActive && <span className="active-indicator" />}
               </button>
             );
@@ -501,16 +553,17 @@ export default function Sidebar({
         </nav>
 
         <div className="sidebar-bottom">
-          {!collapsed && <p className="nav-caption">PREFERENCES</p>}
+          {!isCompactRail && <p className="nav-caption">PREFERENCES</p>}
 
           <button
             type="button"
             className={`nav-item ${activePage === "Settings" ? "active" : ""}`}
             onClick={() => handleNavigate("Settings")}
-            title={collapsed ? "Settings" : undefined}
+            title={isCompactRail ? "Settings" : undefined}
+            aria-label={isCompactRail ? "Settings" : undefined}
           >
-            <Settings size={18} strokeWidth={1.9} />
-            {!collapsed && <span>Settings</span>}
+            <Settings size={17} strokeWidth={1.9} />
+            {!isCompactRail && <span>Settings</span>}
             {activePage === "Settings" && <span className="active-indicator" />}
           </button>
 
@@ -520,10 +573,11 @@ export default function Sidebar({
               activePage === "Help & Support" ? "active" : ""
             }`}
             onClick={() => handleNavigate("Help & Support")}
-            title={collapsed ? "Help & Support" : undefined}
+            title={isCompactRail ? "Help & Support" : undefined}
+            aria-label={isCompactRail ? "Help & Support" : undefined}
           >
-            <CircleHelp size={18} strokeWidth={1.9} />
-            {!collapsed && <span>Help &amp; Support</span>}
+            <CircleHelp size={17} strokeWidth={1.9} />
+            {!isCompactRail && <span>Help &amp; Support</span>}
             {activePage === "Help & Support" && (
               <span className="active-indicator" />
             )}
@@ -595,12 +649,14 @@ export default function Sidebar({
                   sessionInfo.initials
                 )}
               </div>
-              {!collapsed && (
+              {!isCompactRail && (
                 <>
                   <div className="profile-details">
                     <strong>{sessionInfo.fullName}</strong>
                     <span className="premium-label">
-                      {sessionInfo.isSignedIn ? "Premium Member" : "Guest Preview"}
+                      {sessionInfo.isSignedIn
+                        ? "Premium Member"
+                        : "Guest Preview"}
                     </span>
                   </div>
                   <MoreHorizontal size={17} className="profile-more" />
@@ -1114,57 +1170,136 @@ export default function Sidebar({
 
         @media (max-width: 900px) {
           .sidebar {
-            transform: translateX(-100%);
-            width: 260px !important;
-            min-width: 260px !important;
-            padding: 28px 16px 20px !important;
-            align-items: stretch !important;
+            transform: translateX(-120%);
+            top: 6px;
+            bottom: 6px;
+            left: 6px;
+            height: calc(100vh - 12px);
+            width: 50px !important;
+            min-width: 50px !important;
+            padding: 10px 4px !important;
+            align-items: center !important;
+            border-radius: 15px;
+            border: 1px solid #e6e2da;
+            background: rgba(247, 246, 243, 0.96);
+            backdrop-filter: blur(10px);
+            box-shadow: 0 12px 28px rgba(25, 17, 13, 0.12);
+            z-index: 95;
+            overflow-y: auto !important;
+            overflow-x: visible !important;
+            scrollbar-width: none;
           }
-          .sidebar.sidebar-open {
+
+          .sidebar::-webkit-scrollbar {
+            display: none;
+          }
+
+          .sidebar.sidebar-open,
+          .sidebar.mobile-rail-active {
             transform: translateX(0);
           }
+
+          .sidebar .nav-caption,
+          .sidebar .nav-item > span:not(.active-indicator),
+          .sidebar .nav-group-label,
+          .sidebar .nav-group-chevron,
+          .sidebar .nav-submenu,
+          .sidebar .profile-details,
+          .sidebar .profile-more,
+          .sidebar .mobile-close {
+            display: none !important;
+          }
+
           .sidebar .brand {
-            padding: 0 0 12px 0;
+            padding: 0 0 8px 0;
+            justify-content: center;
           }
+
           .sidebar .brand-svg-container {
-            height: 72px;
-            padding-left: 2px;
+            width: 36px;
+            height: 36px;
+            padding-left: 0;
+            justify-content: center;
+            overflow: hidden;
+            border-radius: 10px;
           }
+
           .sidebar .brand-svg-logo {
-            height: 118px;
-            margin-left: 0px;
-            margin-right: -10px;
+            height: 38px;
+            margin: 0;
+            object-position: center;
           }
-          .sidebar .nav-caption {
-            margin: 0 10px 10px;
-          }
+
           .sidebar .sidebar-nav {
-            gap: 6px;
+            gap: 4px;
+            align-items: center;
+            width: 100%;
           }
+
+          .sidebar .nav-group {
+            align-items: center;
+          }
+
           .sidebar .nav-item {
-            gap: 14px;
-            min-height: 46px;
-            padding: 0 14px;
+            justify-content: center;
+            width: 36px;
+            min-height: 36px;
+            padding: 0;
+            border-radius: 9px;
           }
+
           .sidebar .active-indicator {
-            right: -16px;
+            display: none;
           }
+
+          .sidebar .collapsed-submenu-popover {
+            left: calc(100% + 8px);
+            top: 0;
+            z-index: 160;
+          }
+
           .sidebar .sidebar-bottom {
             margin-top: auto;
-            padding-top: 24px;
+            padding-top: 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
           }
+
+          .sidebar .profile-container {
+            margin-top: 6px;
+            width: auto;
+          }
+
+          .sidebar .profile {
+            padding: 0;
+            border: 0;
+            background: transparent;
+            box-shadow: none;
+          }
+
+          .sidebar .profile-image {
+            width: 32px;
+            height: 32px;
+            font-size: 10px;
+          }
+
+          .sidebar .profile-popover {
+            left: calc(100% + 8px);
+            bottom: 0;
+            width: 210px;
+            z-index: 9999;
+          }
+
           .sidebar-scrim {
             display: block;
             position: fixed;
             inset: 0;
-            background: rgba(32, 24, 16, 0.35);
-            z-index: 90;
+            background: rgba(32, 24, 16, 0.16);
+            z-index: 80;
           }
-          .mobile-close {
-            display: grid;
-            place-items: center;
-            margin-left: auto;
-          }
+
           .collapse-toggle-embedded {
             display: none;
           }

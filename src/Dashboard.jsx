@@ -65,19 +65,6 @@ const NAV_ITEMS = [
   { key: "Help & Support", label: "Help & Support", icon: HelpCircle },
 ];
 
-const MOBILE_RAIL_ITEMS = [
-  { key: "Dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { key: "Wallet & Cards", label: "Wallet & Cards", icon: Wallet },
-  { key: "Global eSIMs", label: "Global eSIMs", icon: Smartphone },
-  { key: "Bills & Utilities", label: "Bills & Utilities", icon: ReceiptText },
-  { key: "Gift Cards", label: "Gift Cards", icon: Gift },
-  { key: "Crypto & RWA", label: "Crypto & RWA", icon: Bitcoin },
-  { key: "Tools", label: "Tools", icon: Wrench },
-  { key: "Travel & Flights", label: "Travel & Flights", icon: Plane },
-  { key: "Settings", label: "Settings", icon: Settings },
-  { key: "Help & Support", label: "Help & Support", icon: HelpCircle },
-];
-
 const VALID_PAGES = new Set([...NAV_ITEMS.map((item) => item.key), "Auth", "CardGod"]);
 
 const PAGE_ICONS = NAV_ITEMS.reduce((acc, item) => {
@@ -398,19 +385,27 @@ class DashboardErrorBoundary extends React.Component {
         >
           <div
             style={{
-              maxWidth: "460px",
+              maxWidth: "440px",
               width: "100%",
               background: "#fff",
               border: "1px solid #e9e7e2",
-              borderRadius: "16px",
-              padding: "28px",
-              boxShadow: "0 10px 28px rgba(37, 30, 22, 0.06)",
+              borderRadius: "18px",
+              padding: "26px 28px",
+              boxShadow: "0 14px 34px rgba(37, 30, 22, 0.08)",
             }}
           >
-            <div style={{ fontSize: "10px", fontWeight: 800, letterSpacing: "0.9px", color: "#8c522b", textTransform: "uppercase" }}>
+            <div
+              style={{
+                fontSize: "9.5px",
+                fontWeight: 800,
+                letterSpacing: "1px",
+                color: "#8c522b",
+                textTransform: "uppercase",
+              }}
+            >
               CARDNEXT RECOVERY
             </div>
-            <h2 style={{ margin: "8px 0 10px", fontSize: "20px", color: "#202633" }}>
+            <h2 style={{ margin: "7px 0 8px", fontSize: "20px", fontWeight: 800, color: "#202633" }}>
               Something interrupted this view
             </h2>
             <p style={{ margin: "0 0 18px", fontSize: "12px", color: "#6b7280", lineHeight: 1.55 }}>
@@ -420,8 +415,8 @@ class DashboardErrorBoundary extends React.Component {
               type="button"
               onClick={this.handleReset}
               style={{
-                height: "40px",
-                padding: "0 16px",
+                height: "42px",
+                padding: "0 18px",
                 borderRadius: "10px",
                 border: 0,
                 background: "#713b17",
@@ -547,63 +542,6 @@ function formatNotificationTime(rawDate) {
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d ago`;
   return parsed.toLocaleDateString();
-}
-
-function MiniIconNavRail({
-  mobileOpen,
-  activePage,
-  setActivePage,
-  closeMobile,
-  onSelectLabel,
-}) {
-  return (
-    <aside
-      className={`mobile-mini-icon-rail mobile-only ${mobileOpen ? "is-open" : ""}`}
-      aria-label="Quick icon navigation"
-      aria-hidden={!mobileOpen}
-    >
-      <nav className="mini-rail-list no-scrollbar">
-        {MOBILE_RAIL_ITEMS.map(({ key, label, icon: Icon }, idx) => {
-          const isGiftSection =
-            key === "Gift Cards" &&
-            (activePage === "Gift Cards" || activePage === "Sell Gift Cards");
-          const isActive = activePage === key || isGiftSection;
-
-          return (
-            <button
-              key={key}
-              type="button"
-              className={`mini-rail-btn ${isActive ? "is-active" : ""}`}
-              style={{ transitionDelay: mobileOpen ? `${Math.min(idx * 22, 160)}ms` : "0ms" }}
-              aria-label={label}
-              title={label}
-              onClick={() => {
-                if (typeof closeMobile === "function") {
-                  closeMobile();
-                }
-                setActivePage(key);
-                if (typeof onSelectLabel === "function") {
-                  onSelectLabel(label);
-                }
-              }}
-            >
-              <Icon size={16} strokeWidth={isActive ? 2.4 : 1.95} />
-            </button>
-          );
-        })}
-      </nav>
-
-      <button
-        type="button"
-        className="mini-rail-close"
-        aria-label="Close icon navigation"
-        title="Close"
-        onClick={closeMobile}
-      >
-        <X size={14} />
-      </button>
-    </aside>
-  );
 }
 
 function MobileGiftCardSubNav({ activePage, setActivePage }) {
@@ -1061,10 +999,10 @@ function GuestAuthPromptModal({ actionLabel, onSignIn, close }) {
     >
       <section className="modal coming-soon-modal" role="dialog" aria-modal="true" aria-labelledby="guest-auth-title">
         <button type="button" className="modal-close" aria-label="Close modal" onClick={close}>
-          <X size={19} />
+          <X size={18} />
         </button>
         <div className="coming-soon-icon-badge">
-          <Lock size={26} />
+          <Lock size={24} />
         </div>
         <span className="modal-kicker">ACCOUNT REQUIRED</span>
         <h2 id="guest-auth-title">Sign in to continue</h2>
@@ -1081,10 +1019,10 @@ function GuestAuthPromptModal({ actionLabel, onSignIn, close }) {
               onSignIn();
             }}
           >
-            Sign in / Sign up <ArrowRight size={16} />
+            Sign in / Sign up <ArrowRight size={15} />
           </button>
         </div>
-        <button type="button" className="text-button" style={{ marginTop: "16px" }} onClick={close}>
+        <button type="button" className="text-button" style={{ marginTop: "14px" }} onClick={close}>
           Continue browsing preview
         </button>
       </section>
@@ -1101,22 +1039,31 @@ function AddMoneyModal({
 }) {
   const cached = readInitialWalletCache();
   const cachedBal = cached?.balanceData || {};
+  const fallbackHolderName = currentUser?.name || currentUser?.fullName || "Account Holder";
 
   const [accountNumber, setAccountNumber] = useState(() => cachedBal.accountNumber || "");
-  const [accountName, setAccountName] = useState(
-    () => cachedBal.accountName || currentUser?.name || currentUser?.fullName || "Account Holder"
-  );
+  const [accountName, setAccountName] = useState(() => cachedBal.accountName || fallbackHolderName);
   const [copiedAcc, setCopiedAcc] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
 
   const prevBalanceRef = useRef(Number(walletBalance || cachedBal.walletBalance || 0));
+  const accountNameRef = useRef(accountName);
+  accountNameRef.current = accountName;
   const provisioningRef = useRef(false);
+  const closeTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   const handleSleekClose = useCallback(() => {
     setIsClosing(true);
-    setTimeout(() => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
       close();
-    }, 300);
+    }, 220);
   }, [close]);
 
   const handleCopyAccount = async () => {
@@ -1143,13 +1090,14 @@ function AddMoneyModal({
         });
         const data = await readJsonIfOk(res);
         if (active && data?.success && data.accountNumber) {
+          const resolvedName = data.accountName || baseBalData.accountName || accountNameRef.current;
           setAccountNumber(data.accountNumber);
           if (data.accountName) setAccountName(data.accountName);
 
           const nextBal = {
             ...baseBalData,
             accountNumber: data.accountNumber,
-            accountName: data.accountName || baseBalData.accountName || accountName,
+            accountName: resolvedName,
           };
           const prevCache = readInitialWalletCache() || {};
           try {
@@ -1260,7 +1208,7 @@ function AddMoneyModal({
       active = false;
       clearInterval(interval);
     };
-  }, [userId, accountName, onWalletSynced, handleSleekClose]);
+  }, [userId, onWalletSynced, handleSleekClose]);
 
   return (
     <div
@@ -1271,57 +1219,35 @@ function AddMoneyModal({
       role="presentation"
     >
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby="fund-wallet-title">
-        <div className="modal-header" style={{ marginBottom: "18px" }}>
+        <div className="modal-header">
           <div>
             <span className="modal-kicker">WALLET FUNDING</span>
-            <h2 id="fund-wallet-title" style={{ fontSize: "19px", fontWeight: "900", color: "#111827", margin: 0 }}>
-              Fund Your Wallet
-            </h2>
-            <p style={{ fontSize: "12px", color: "#6b7280", margin: "2px 0 0" }}>
-              Instant automated deposit via your dedicated account
-            </p>
+            <h2 id="fund-wallet-title">Fund Your Wallet</h2>
+            <p>Instant automated deposit via your dedicated account</p>
           </div>
           <button type="button" className="modal-close" aria-label="Close modal" onClick={handleSleekClose}>
-            <X size={19} />
+            <X size={18} />
           </button>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: "14px", textAlign: "center", padding: "6px 0" }}>
-          <p style={{ fontSize: "12px", color: "#4b5563", margin: 0 }}>
+        <div className="fund-modal-body">
+          <p className="fund-modal-helper">
             Transfer any amount from your mobile banking app to your permanent account below. Once funds land, this
-            panel will close automatically and animate your balance:
+            panel will close automatically and update your balance:
           </p>
 
-          <div style={{ padding: "18px", background: "#fdfbf7", borderRadius: "14px", border: "1px solid #eae5de" }}>
-            <span
-              style={{
-                fontSize: "10px",
-                color: "#b45309",
-                fontWeight: "800",
-                letterSpacing: "1px",
-                display: "block",
-                marginBottom: "6px",
-              }}
-            >
-              DEDICATED ACCOUNT NUMBER
-            </span>
-            <strong style={{ fontSize: "22px", fontFamily: "monospace", color: "#111827" }}>
-              {accountNumber || "Provisioning..."}
-            </strong>
-            <span style={{ fontSize: "12px", color: "#6b7280", display: "block", marginTop: "6px" }}>
-              Kuda Bank · {accountName || "Account Holder"}
+          <div className="fund-account-box">
+            <span className="fund-account-kicker">DEDICATED ACCOUNT NUMBER</span>
+            <strong className="fund-account-number">{accountNumber || "Provisioning..."}</strong>
+            <span className="fund-account-meta">
+              Kuda Bank · {accountName || fallbackHolderName}
             </span>
           </div>
 
           <button
             type="button"
             className="modal-submit"
-            style={{
-              height: "44px",
-              justifyContent: "center",
-              borderRadius: "12px",
-              background: "#202633",
-            }}
+            style={{ background: "#202633" }}
             onClick={handleCopyAccount}
             disabled={!accountNumber}
           >
@@ -1346,10 +1272,10 @@ function ComingSoonModal({ featureName, close }) {
     >
       <section className="modal coming-soon-modal" role="dialog" aria-modal="true">
         <button type="button" className="modal-close" aria-label="Close modal" onClick={close}>
-          <X size={19} />
+          <X size={18} />
         </button>
         <div className="coming-soon-icon-badge">
-          <Clock size={28} />
+          <Clock size={26} />
         </div>
         <span className="modal-kicker">CARDNEXT EXCLUSIVE</span>
         <h2>{featureName} is Coming Soon</h2>
@@ -1373,18 +1299,18 @@ function ComingSoonModal({ featureName, close }) {
               }}
               disabled={!email}
             >
-              Notify me at launch <ArrowRight size={16} />
+              Notify me at launch <ArrowRight size={15} />
             </button>
           </div>
         ) : (
           <div className="success-notify-box">
-            <Check size={20} />
+            <Check size={18} />
             <span>
               You're on the VIP waitlist! We'll notify you as soon as {featureName} goes live.
             </span>
           </div>
         )}
-        <button type="button" className="text-button" style={{ marginTop: "16px" }} onClick={close}>
+        <button type="button" className="text-button" style={{ marginTop: "14px" }} onClick={close}>
           Back to dashboard
         </button>
       </section>
@@ -1414,19 +1340,19 @@ function TransactionDetailModal({ transaction, close }) {
             </p>
           </div>
           <button type="button" className="modal-close" aria-label="Close modal" onClick={close}>
-            <X size={19} />
+            <X size={18} />
           </button>
         </div>
-        <div style={{ background: "#f9f6f0", padding: "16px", borderRadius: "12px", marginBottom: "20px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-            <span style={{ color: "#858b95", fontSize: "12px" }}>Amount</span>
-            <strong className={`transaction-amount tabular-nums ${transaction.type || ""}`} style={{ fontSize: "16px" }}>
+        <div className="tx-receipt-card">
+          <div className="tx-receipt-row">
+            <span>Amount</span>
+            <strong className={`transaction-amount tabular-nums ${transaction.type || ""}`} style={{ fontSize: "15px" }}>
               {transaction.currency || "₦"}
               {safeTxAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </strong>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-            <span style={{ color: "#858b95", fontSize: "12px" }}>Type</span>
+          <div className="tx-receipt-row">
+            <span>Type</span>
             <span
               style={{
                 textTransform: "uppercase",
@@ -1438,14 +1364,16 @@ function TransactionDetailModal({ transaction, close }) {
               {transaction.type || "Transaction"}
             </span>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-            <span style={{ color: "#858b95", fontSize: "12px" }}>Reference</span>
-            <span style={{ fontSize: "11px", fontFamily: "monospace" }}>{transaction.reference || transaction.id || "N/A"}</span>
+          <div className="tx-receipt-row">
+            <span>Reference</span>
+            <span style={{ fontSize: "11px", fontFamily: "monospace", color: "#202633" }}>
+              {transaction.reference || transaction.id || "N/A"}
+            </span>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <span style={{ color: "#858b95", fontSize: "12px" }}>Status</span>
+          <div className="tx-receipt-row">
+            <span>Status</span>
             <span style={{ fontSize: "11px", fontWeight: "700", color: "#139768" }}>
-              {transaction.status ? transaction.status.toUpperCase() : "SUCCESSFUL"}
+              {transaction.status ? String(transaction.status).toUpperCase() : "SUCCESSFUL"}
             </span>
           </div>
         </div>
@@ -1965,7 +1893,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const observer = new MutationObserver(() => {
-      if (window.innerWidth > 768) return;
+      if (window.innerWidth > 900) return;
       const openPaneOrDialog = document.querySelector(
         '[role="dialog"], .modal-overlay, .drawer.is-open, .drawer.open, [class*="drawer"].open, [class*="drawer"].is-open, [class*="sheet"].open, [class*="sheet"].is-open'
       );
@@ -2389,39 +2317,37 @@ export default function Dashboard() {
         return;
       }
 
-      setWalletBalance((prev) => {
-        const resolved = typeof nextValueOrUpdater === "function" ? nextValueOrUpdater(prev) : nextValueOrUpdater;
-        const numeric = Number.isFinite(Number(resolved)) ? Number(resolved) : prev;
+      const resolved =
+        typeof nextValueOrUpdater === "function" ? nextValueOrUpdater(walletBalance) : nextValueOrUpdater;
+      const numeric = Number.isFinite(Number(resolved)) ? Number(resolved) : walletBalance;
+      setWalletBalance(numeric);
 
-        try {
-          const currentCache = readInitialWalletCache() || {};
-          const nextBalanceData = {
-            ...(currentCache.balanceData || {}),
-            walletBalance: numeric,
-            netWorthUSD: numeric / 1500,
-            liquidity: `₦${numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-          };
-          const nextCache = {
-            ...currentCache,
-            balanceData: nextBalanceData,
-            updatedAt: Date.now(),
-          };
-          localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(nextCache));
-          window.dispatchEvent(
-            new CustomEvent(WALLET_UPDATED_EVENT, {
-              detail: {
-                balanceData: nextBalanceData,
-                transactions: Array.isArray(currentCache.transactions) ? currentCache.transactions : undefined,
-                walletBalance: numeric,
-              },
-            })
-          );
-        } catch {}
-
-        return numeric;
-      });
+      try {
+        const currentCache = readInitialWalletCache() || {};
+        const nextBalanceData = {
+          ...(currentCache.balanceData || {}),
+          walletBalance: numeric,
+          netWorthUSD: numeric / 1500,
+          liquidity: `₦${numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        };
+        const nextCache = {
+          ...currentCache,
+          balanceData: nextBalanceData,
+          updatedAt: Date.now(),
+        };
+        localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(nextCache));
+        window.dispatchEvent(
+          new CustomEvent(WALLET_UPDATED_EVENT, {
+            detail: {
+              balanceData: nextBalanceData,
+              transactions: Array.isArray(currentCache.transactions) ? currentCache.transactions : undefined,
+              walletBalance: numeric,
+            },
+          })
+        );
+      } catch {}
     },
-    [handleGuestAction, isSignedIn]
+    [handleGuestAction, isSignedIn, walletBalance]
   );
 
   useEffect(() => {
@@ -2842,7 +2768,7 @@ export default function Dashboard() {
             width: calc(100% - ${desktopSidebarWidth});
             max-width: calc(100% - ${desktopSidebarWidth});
             min-height: 100vh;
-            padding: 32px 48px;
+            padding: 28px 40px;
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
@@ -2873,86 +2799,6 @@ export default function Dashboard() {
           .naked-glow-arrow {
             color: #9e5c26;
             animation: arrowPulseGlow 2.4s ease-in-out infinite;
-          }
-
-          .mobile-mini-icon-rail {
-            position: fixed;
-            top: 6px;
-            left: 6px;
-            bottom: 6px;
-            z-index: 55;
-            width: 48px;
-            padding: 8px 4px;
-            border-radius: 15px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: space-between;
-            background: linear-gradient(175deg, #1b110b 0%, #341b0e 55%, #1d1009 100%);
-            border: 1px solid rgba(243, 199, 124, 0.28);
-            box-shadow: 0 14px 32px rgba(15, 9, 5, 0.24);
-            transform: translateX(-66px);
-            opacity: 0;
-            pointer-events: none;
-            will-change: transform, opacity;
-            transition:
-              transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
-              opacity 0.24s ease;
-          }
-          .mobile-mini-icon-rail.is-open {
-            transform: translateX(0);
-            opacity: 1;
-            pointer-events: auto;
-          }
-          .mini-rail-list {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 4px;
-            flex: 1;
-            overflow-y: auto;
-            padding: 2px 0;
-            width: 100%;
-          }
-          .mini-rail-btn {
-            width: 34px;
-            height: 34px;
-            border-radius: 9px;
-            display: grid;
-            place-items: center;
-            background: transparent;
-            color: #cbb8a4;
-            flex-shrink: 0;
-            transition:
-              background 0.16s ease,
-              color 0.16s ease,
-              transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-          }
-          .mini-rail-btn:hover {
-            background: rgba(255, 255, 255, 0.08);
-            color: #fff5e4;
-            transform: scale(1.06);
-          }
-          .mini-rail-btn.is-active {
-            background: linear-gradient(145deg, #f3c77c 0%, #d49442 100%);
-            color: #231107;
-            box-shadow: 0 5px 14px rgba(243, 199, 124, 0.32);
-          }
-          .mini-rail-close {
-            width: 28px;
-            height: 28px;
-            border-radius: 8px;
-            display: grid;
-            place-items: center;
-            background: rgba(255, 255, 255, 0.07);
-            color: #e7d7c5;
-            flex-shrink: 0;
-            transition: background 0.16s ease, color 0.16s ease, transform 0.2s ease;
-          }
-          .mini-rail-close:hover {
-            background: rgba(255, 255, 255, 0.14);
-            color: #fff;
-            transform: rotate(90deg);
           }
 
           .mobile-nav-label-pill {
@@ -3016,14 +2862,9 @@ export default function Dashboard() {
             filter: drop-shadow(0 0 7px rgba(217, 155, 56, 0.28));
           }
 
-          @media (max-width: 768px) {
-            .app .sidebar,
-            .app aside.sidebar,
-            .app [class*="sidebar"]:not(.mobile-mini-icon-rail) {
-              display: none !important;
-            }
-            .app.pane-or-modal-open .mobile-mini-icon-rail {
-              transform: translateX(-80px) !important;
+          @media (max-width: 900px) {
+            .app.pane-or-modal-open .sidebar.mobile-rail-active {
+              transform: translateX(-120%) !important;
               opacity: 0 !important;
               pointer-events: none !important;
             }
@@ -3034,10 +2875,10 @@ export default function Dashboard() {
               padding: 8px 8px 18px !important;
             }
             .app.drawer-open:not(.pane-or-modal-open) .main-content {
-              margin-left: 56px !important;
-              width: calc(100% - 56px) !important;
-              max-width: calc(100% - 56px) !important;
-              padding: 8px 6px 18px 2px !important;
+              margin-left: 64px !important;
+              width: calc(100% - 64px) !important;
+              max-width: calc(100% - 64px) !important;
+              padding: 8px 10px 18px 4px !important;
             }
             .modal-overlay,
             [role="dialog"],
@@ -3113,26 +2954,29 @@ export default function Dashboard() {
             .mobile-full-history-btn { min-height: 30px !important; font-size: 9px !important; margin-top: 7px !important; padding: 0 8px !important; }
             .empty-state { padding: 14px 6px !important; font-size: 10px !important; }
 
+            .modal { padding: 20px 18px !important; border-radius: 16px !important; max-height: 88vh !important; }
+            .modal-header { margin-bottom: 16px !important; }
+            .modal-header h2 { font-size: 19px !important; }
+            .coming-soon-modal { padding: 28px 20px 22px !important; }
+            .coming-soon-modal h2 { font-size: 20px !important; }
+
             .app-footer { margin-top: 12px !important; padding-top: 8px !important; flex-direction: column; align-items: center; text-align: center; gap: 2px !important; font-size: 8.5px !important; }
           }
 
           @media (max-width: 360px) {
-            .mobile-mini-icon-rail { width: 42px; padding: 7px 3px; border-radius: 13px; }
-            .mini-rail-btn { width: 30px; height: 30px; border-radius: 8px; }
             .app.drawer-open:not(.pane-or-modal-open) .main-content {
-              margin-left: 50px !important;
-              width: calc(100% - 50px) !important;
-              max-width: calc(100% - 50px) !important;
-              padding: 7px 5px 16px 2px !important;
+              margin-left: 60px !important;
+              width: calc(100% - 60px) !important;
+              max-width: calc(100% - 60px) !important;
+              padding: 7px 8px 16px 4px !important;
             }
             .textured-balance-num { font-size: 26px !important; }
             .vault-ledger-grid { grid-template-columns: 1fr !important; }
             .quick-grid { grid-template-columns: 1fr !important; }
           }
 
-          @media (min-width: 769px) {
+          @media (min-width: 901px) {
             .mobile-only { display: none !important; }
-            .mobile-mini-icon-rail { display: none !important; }
             .mobile-nav-arrow-btn { display: none !important; }
           }
 
@@ -3141,20 +2985,20 @@ export default function Dashboard() {
             z-index: 250;
             display: flex;
             width: 100%;
-            margin-bottom: 30px;
-            padding-bottom: 22px;
+            margin-bottom: 24px;
+            padding-bottom: 18px;
             border-bottom: 1px solid rgba(233, 231, 226, 0.9);
           }
-          .header-inner-wrap { display: flex; align-items: center; justify-content: space-between; gap: 20px; width: 100%; position: relative; z-index: 250; }
+          .header-inner-wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; position: relative; z-index: 250; }
           .header-left-cluster { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
           .header-right-cluster { display: flex; align-items: center; gap: 10px; flex-shrink: 0; position: relative; z-index: 260; }
-          @media (max-width: 768px) {
+          @media (max-width: 900px) {
             .header-right-cluster { justify-content: flex-end; width: auto; }
           }
 
           .header-title-block { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
 
-          .header-wallet-badge { display: flex; align-items: center; gap: 6px; padding: 9px 14px; background: #fff; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; font-weight: 750; color: var(--brown); box-shadow: var(--shadow); white-space: nowrap; cursor: pointer; }
+          .header-wallet-badge { display: flex; align-items: center; gap: 6px; padding: 9px 14px; background: #fff; border: 1px solid var(--border); border-radius: 11px; font-size: 12px; font-weight: 750; color: var(--brown); box-shadow: var(--shadow); white-space: nowrap; cursor: pointer; }
           .header-wallet-badge:hover { border-color: #c9b097; }
 
           .mobile-actions-dropdown-wrap { position: relative; z-index: 280; }
@@ -3241,8 +3085,8 @@ export default function Dashboard() {
           .notif-item-msg { font-size: 10.5px; font-weight: 500; color: #5b626d; line-height: 1.38; text-align: left; }
 
           .content-container { width: 100%; max-width: 100%; flex: 1; position: relative; z-index: 10; }
-          .dashboard-grid { display: flex; flex-direction: column; gap: 28px; width: 100%; max-width: 100%; }
-          .dashboard-balance-row, .dashboard-sub-grid { display: flex; flex-direction: column; gap: 28px; width: 100%; max-width: 100%; }
+          .dashboard-grid { display: flex; flex-direction: column; gap: 22px; width: 100%; max-width: 100%; }
+          .dashboard-balance-row, .dashboard-sub-grid { display: flex; flex-direction: column; gap: 22px; width: 100%; max-width: 100%; }
           .dashboard-balance-row { position: relative; z-index: 20; }
           .dashboard-sub-grid { position: relative; z-index: 10; }
           @media (max-width: 900px) {
@@ -3250,19 +3094,19 @@ export default function Dashboard() {
             .dashboard-balance-row, .dashboard-sub-grid { gap: 8px; }
           }
 
-          .card { min-width: 0; max-width: 100%; padding: 28px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); width: 100%; }
+          .card { min-width: 0; max-width: 100%; padding: 24px 26px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); width: 100%; }
 
-          .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 24px; }
-          .section-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #242933; font-size: 16px; font-weight: 750; letter-spacing: -.25px; }
+          .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
+          .section-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #242933; font-size: 15.5px; font-weight: 750; letter-spacing: -.25px; }
           .section-heading p { margin: 4px 0 0; color: #969ba2; font-size: 11.5px; line-height: 1.5; }
           .section-kicker { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 6px; color: #b07a4c; font-size: 9.5px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; }
-          .text-button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 0; color: var(--brown); background: transparent; white-space: nowrap; font-size: 11px; font-weight: 700; cursor: pointer; }
+          .text-button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 0; color: var(--brown); background: transparent; white-space: nowrap; font-size: 11.5px; font-weight: 700; cursor: pointer; }
           .text-button:hover { color: #a2612d; }
 
           .luxury-vault-card {
             position: relative;
             overflow: visible;
-            padding: 26px 28px;
+            padding: 24px 26px;
             border-radius: 16px;
             color: var(--text);
             background: var(--card);
@@ -3311,7 +3155,7 @@ export default function Dashboard() {
           .vault-hero-row {
             position: relative; z-index: 2;
             display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap;
-            gap: 14px; margin-top: 16px; padding-bottom: 14px;
+            gap: 14px; margin-top: 14px; padding-bottom: 14px;
             border-bottom: 1px solid #f0ece4;
           }
           .vault-hero-amount-wrap {
@@ -3343,7 +3187,7 @@ export default function Dashboard() {
 
           .vault-ledger-grid {
             position: relative; z-index: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 12px; margin-top: 16px;
+            gap: 12px; margin-top: 14px;
           }
           .vault-ledger-cell, .vault-crypto-cell {
             padding: 13px 15px; border-radius: 12px; cursor: pointer; min-width: 0;
@@ -3385,16 +3229,16 @@ export default function Dashboard() {
             font-size: 9px; font-weight: 700; color: #333842;
           }
 
-          .balance-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 18px; border: 1px solid var(--border); border-radius: 9px; color: var(--brown); background: #faf9f6; font-size: 12px; font-weight: 600; transition: background .18s; cursor: pointer; }
+          .balance-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 18px; border: 1px solid var(--border); border-radius: 10px; color: var(--brown); background: #faf9f6; font-size: 12px; font-weight: 600; transition: background .18s; cursor: pointer; }
           .balance-button:hover { background: #f3efe8; }
 
           .quick-section { min-width: 0; width: 100%; max-width: 100%; }
-          .quick-section .section-heading { margin-bottom: 16px; }
+          .quick-section .section-heading { margin-bottom: 14px; }
           .quick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; width: 100%; }
-          .quick-card { position: relative; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 12px; min-width: 0; min-height: 130px; padding: 18px 10px; border: 1px solid var(--border); border-radius: 14px; color: #333842; background: white; box-shadow: var(--shadow); transition: transform .18s, box-shadow .18s, border-color .18s; width: 100%; cursor: pointer; }
-          .quick-card:hover { transform: translateY(-3px); border-color: #d7c1a8; box-shadow: 0 10px 22px #2d21140c; }
+          .quick-card { position: relative; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 11px; min-width: 0; min-height: 122px; padding: 16px 12px; border: 1px solid var(--border); border-radius: 14px; color: #333842; background: white; box-shadow: var(--shadow); transition: transform .18s, box-shadow .18s, border-color .18s; width: 100%; cursor: pointer; }
+          .quick-card:hover { transform: translateY(-2px); border-color: #d7c1a8; box-shadow: 0 10px 22px #2d21140c; }
           .quick-card > span:nth-child(2) { font-size: 12px; font-weight: 650; text-align: center; }
-          .quick-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 13px; }
+          .quick-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; }
           .quick-icon.blue { color: #4288d6; background: #eaf3ff; }
           .quick-icon.green { color: #169b6b; background: #e7f7ef; }
           .quick-icon.orange { color: #c57c23; background: #fff1dc; }
@@ -3479,7 +3323,7 @@ export default function Dashboard() {
             overflow: hidden;
           }
           .tx-collapse.is-open .tx-collapse-inner {
-            padding-top: 14px;
+            padding-top: 12px;
           }
 
           .transactions-list { display: flex; flex-direction: column; gap: 2px; }
@@ -3496,7 +3340,7 @@ export default function Dashboard() {
           }
           .tx-expand-all-btn {
             width: 100%;
-            margin-top: 14px;
+            margin-top: 12px;
             background: #f5f3ef;
             color: var(--brown);
             border: 1px solid #e7dfd3;
@@ -3506,13 +3350,13 @@ export default function Dashboard() {
             background: #ede7dd;
           }
 
-          .transaction { display: flex; align-items: center; gap: 14px; min-height: 66px; border-bottom: 1px solid #f0efec; padding: 4px 8px; border-radius: 10px; min-width: 0; cursor: pointer; }
+          .transaction { display: flex; align-items: center; gap: 14px; min-height: 60px; border-bottom: 1px solid #f0efec; padding: 6px 8px; border-radius: 10px; min-width: 0; cursor: pointer; }
           .transaction:hover { background: #f9f6f1; }
           .transaction:last-child { border-bottom: 0; }
-          .transaction-icon { display: grid; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; border-radius: 12px; }
+          .transaction-icon { display: grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; border-radius: 11px; }
           .transaction-icon.debit { color: #d7655e; background: #fff0ed; }
           .transaction-icon.credit { color: #149b6b; background: #e9f8f0; }
-          .transaction-info { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+          .transaction-info { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
           .transaction-info strong { overflow: hidden; color: #343842; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
           .transaction-info span { color: #989ca2; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
           .transaction-info i { padding: 0 2px; font-style: normal; }
@@ -3521,35 +3365,50 @@ export default function Dashboard() {
           .transaction-amount.debit { color: #333842; }
           .transaction-more { display: grid; place-items: center; flex: 0 0 auto; width: 28px; height: 28px; color: #a4a6a7; background: transparent; border-radius: 7px; cursor: pointer; transition: background 0.14s ease, color 0.14s ease; }
           .transaction-more:hover { background: #efeae2; color: var(--brown); }
-          .empty-state { padding: 24px 10px; color: var(--muted); font-size: 11.5px; text-align: center; }
+          .empty-state { padding: 20px 10px; color: var(--muted); font-size: 11.5px; text-align: center; }
 
-          .app-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 40px; padding: 20px 0 0; border-top: 1px solid #e9e6df; color: #a0a19d; font-size: 10px; width: 100%; box-sizing: border-box; }
+          .app-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 32px; padding: 18px 0 0; border-top: 1px solid #e9e6df; color: #a0a19d; font-size: 10.5px; width: 100%; box-sizing: border-box; }
           .app-footer span:last-child { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: center; }
           .app-footer i { width: 4px; height: 4px; border-radius: 50%; background: #c6a77e; }
 
-          .modal-overlay { position: fixed; inset: 0; z-index: 400; display: flex; align-items: center; justify-content: center; padding: 20px; background: #17130fc4; backdrop-filter: blur(5px); }
-          .modal { width: min(100%, 450px); max-height: min(90vh, 700px); overflow-y: auto; padding: 30px; border: 1px solid #ffffffaa; border-radius: 18px; background: #fff; box-shadow: 0 25px 90px #0004; }
-          .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 25px; }
-          .modal-kicker { color: #a47750; font-size: 9px; font-weight: 800; letter-spacing: 1.2px; }
-          .modal-header h2 { margin: 7px 0 6px; color: #272b31; font-size: 24px; letter-spacing: -.6px; }
-          .modal-header p { margin: 0; color: #888e95; font-size: 11px; line-height: 1.6; }
-          .modal-close { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; color: #666b72; background: #f5f3ef; cursor: pointer; }
-          .modal-submit { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 18px; border-radius: 10px; color: white; background: var(--brown); font-size: 12px; font-weight: 700; transition: .18s; cursor: pointer; }
+          .modal-overlay { position: fixed; inset: 0; z-index: 400; display: flex; align-items: center; justify-content: center; padding: 18px; background: #17130fc4; backdrop-filter: blur(5px); }
+          .modal-overlay.closing { opacity: 0; transition: opacity 0.2s ease; }
+          .modal { position: relative; width: min(100%, 430px); max-height: min(88vh, 660px); overflow-y: auto; padding: 24px 26px; border: 1px solid #ebe6dd; border-radius: 18px; background: #fff; box-shadow: 0 24px 72px rgba(20, 14, 8, 0.22); }
+          .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
+          .modal-kicker { color: #a47750; font-size: 9.5px; font-weight: 800; letter-spacing: 1.1px; display: block; }
+          .modal-header h2 { margin: 5px 0 4px; color: #202633; font-size: 20px; font-weight: 850; letter-spacing: -.4px; }
+          .modal-header p { margin: 0; color: #858b95; font-size: 11.5px; line-height: 1.5; }
+          .modal-close { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 auto; border-radius: 10px; color: #666b72; background: #f5f3ef; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
+          .modal-close:hover { background: #eae5dc; color: #202633; }
+          .modal-submit { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 18px; border-radius: 11px; color: white; background: var(--brown); font-size: 12px; font-weight: 700; transition: .18s; cursor: pointer; }
+          .modal-submit:hover:not(:disabled) { background: #582d11; }
 
-          .coming-soon-modal { text-align: center; padding: 40px 30px 30px; }
-          .coming-soon-icon-badge { display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 20px; background: #f7eee3; color: var(--brown); border-radius: 20px; box-shadow: 0 8px 20px rgba(113, 59, 23, 0.1); }
-          .coming-soon-modal h2 { margin: 8px 0 10px; font-size: 24px; font-weight: 800; }
-          .coming-soon-modal p { color: var(--muted); font-size: 12px; line-height: 1.6; margin-bottom: 24px; }
+          .fund-modal-body { display: flex; flex-direction: column; gap: 14px; text-align: center; }
+          .fund-modal-helper { font-size: 11.5px; color: #5b626d; line-height: 1.5; margin: 0; }
+          .fund-account-box { padding: 16px; background: #fdfbf7; border-radius: 14px; border: 1px solid #eae5de; }
+          .fund-account-kicker { font-size: 9.5px; color: #b45309; font-weight: 800; letter-spacing: 1px; display: block; margin-bottom: 6px; }
+          .fund-account-number { font-size: 21px; font-family: monospace; color: #111827; letter-spacing: 0.5px; }
+          .fund-account-meta { font-size: 11.5px; color: #6b7280; display: block; margin-top: 6px; }
+
+          .tx-receipt-card { background: #f9f6f0; border: 1px solid #ece6dc; padding: 15px 16px; border-radius: 13px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 10px; }
+          .tx-receipt-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+          .tx-receipt-row > span:first-child { color: #858b95; font-size: 11.5px; }
+
+          .coming-soon-modal { text-align: center; padding: 34px 26px 26px; }
+          .coming-soon-modal .modal-close { position: absolute; top: 16px; right: 16px; }
+          .coming-soon-icon-badge { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto 16px; background: #f7eee3; color: var(--brown); border-radius: 16px; box-shadow: 0 8px 20px rgba(113, 59, 23, 0.1); }
+          .coming-soon-modal h2 { margin: 6px 0 8px; font-size: 21px; font-weight: 850; color: #202633; letter-spacing: -0.35px; }
+          .coming-soon-modal p { color: var(--muted); font-size: 12px; line-height: 1.55; margin-bottom: 18px; }
           .notify-form { display: flex; flex-direction: column; gap: 10px; }
-          .notify-form input { width: 100%; height: 48px; padding: 0 16px; border: 1px solid #dedbd4; border-radius: 10px; font-size: 12px; outline: 0; }
+          .notify-form input { width: 100%; height: 44px; padding: 0 14px; border: 1px solid #dedbd4; border-radius: 10px; font-size: 12px; outline: 0; }
           .notify-form input:focus { border-color: var(--brown); box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.12); }
-          .success-notify-box { display: flex; align-items: center; gap: 10px; padding: 14px; background: #e9f8f0; color: #139768; border-radius: 10px; font-size: 11px; font-weight: 650; text-align: left; line-height: 1.4; }
+          .success-notify-box { display: flex; align-items: center; gap: 10px; padding: 13px 14px; background: #e9f8f0; color: #139768; border-radius: 11px; font-size: 11.5px; font-weight: 650; text-align: left; line-height: 1.45; }
 
-          .placeholder-page { display: flex; align-items: flex-start; flex-direction: column; max-width: 650px; margin: 30px 0; padding: clamp(28px, 4vw, 48px); border: 1px solid var(--border); border-radius: 18px; background: white; box-shadow: var(--shadow); }
-          .placeholder-icon { display: grid; place-items: center; width: 60px; height: 60px; margin-bottom: 28px; border-radius: 16px; color: var(--brown); background: #f7eee3; }
-          .placeholder-page .section-kicker { margin-bottom: 10px; }
-          .placeholder-page h2 { margin: 0 0 12px; font-size: 28px; letter-spacing: -.7px; }
-          .placeholder-page p { max-width: 480px; margin: 0 0 24px; color: #858b95; font-size: 13px; line-height: 1.8; }
+          .placeholder-page { display: flex; align-items: flex-start; flex-direction: column; max-width: 640px; margin: 20px 0; padding: clamp(24px, 3.5vw, 38px); border: 1px solid var(--border); border-radius: 18px; background: white; box-shadow: var(--shadow); }
+          .placeholder-icon { display: grid; place-items: center; width: 54px; height: 54px; margin-bottom: 20px; border-radius: 15px; color: var(--brown); background: #f7eee3; }
+          .placeholder-page .section-kicker { margin-bottom: 8px; }
+          .placeholder-page h2 { margin: 0 0 10px; font-size: 24px; font-weight: 800; letter-spacing: -.5px; }
+          .placeholder-page p { max-width: 480px; margin: 0 0 22px; color: #858b95; font-size: 12.5px; line-height: 1.7; }
         `}</style>
 
         <div
@@ -3557,20 +3416,18 @@ export default function Dashboard() {
             hasAnyModalOrPaneOpen ? "pane-or-modal-open" : ""
           }`}
         >
-          <MiniIconNavRail
-            mobileOpen={mobileOpen && !hasAnyModalOrPaneOpen}
-            activePage={activePage}
-            setActivePage={navigateSafe}
-            closeMobile={() => setMobileOpen(false)}
-            onSelectLabel={triggerMobileFunctionLabel}
-          />
-
           <Sidebar
             activePage={activePage}
-            setActivePage={navigateSafe}
+            setActivePage={(page) => {
+              navigateSafe(page);
+              triggerMobileFunctionLabel(page);
+            }}
             onGoToCardGod={handleGoToCardGod}
-            mobileOpen={false}
-            closeMobile={() => setMobileOpen(false)}
+            mobileOpen={mobileOpen && !hasAnyModalOrPaneOpen}
+            closeMobile={() => {
+              setMobileOpen(false);
+              setMobileNavToastLabel("");
+            }}
             collapsed={sidebarCollapsed}
             setCollapsed={setSidebarCollapsed}
             onSignOut={handleSignOut}
@@ -3739,7 +3596,7 @@ export default function Dashboard() {
                 activePage !== "Help & Support" && (
                   <section className="placeholder-page">
                     <div className="placeholder-icon">
-                      <Sparkles size={28} />
+                      <Sparkles size={26} />
                     </div>
                     <span className="section-kicker">CARDNEXT WORKSPACE</span>
                     <h2>{activePage}</h2>
