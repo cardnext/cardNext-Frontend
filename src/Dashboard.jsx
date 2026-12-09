@@ -4,7 +4,7 @@ import {
   Plane, Smartphone, ReceiptText, Bitcoin, ArrowDownLeft,
   Wallet, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
   Bell, ChevronDown, Plus, Copy, X, LayoutDashboard, Settings, MoreVertical, Clock,
-  Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut, Lock, ShoppingBag, Coins
+  Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut, Lock, ShoppingBag, Coins, ShieldCheck
 } from "lucide-react";
 import Sidebar from "./SideBar";
 import WalletPage from "./Wallet";
@@ -19,6 +19,8 @@ import SettingsPage from "./Settings";
 import HelpAndSupportPage from "./Helpandsupport";
 import AuthPage from "./Auth";
 import CardGodPage from "./CardGod";
+import AdminLogin from "./AdminLogin";
+import AdminDashboard from "./AdminDashboard";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
 const API_BASE_URL = `${API_BASE}/api`;
@@ -30,6 +32,7 @@ const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const USER_STORAGE_KEY = "cardnext_user";
 const USER_AVATAR_STORAGE_KEY = "cardnext_user_avatar";
 const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
+const ADMIN_TOKEN_STORAGE_KEY = "cardnext_admin_token";
 const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
 const LAST_SIGNED_IN_STORAGE_KEY = "cardnext_last_signed_in_at";
 const RECENT_SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -65,7 +68,13 @@ const NAV_ITEMS = [
   { key: "Help & Support", label: "Help & Support", icon: HelpCircle },
 ];
 
-const VALID_PAGES = new Set([...NAV_ITEMS.map((item) => item.key), "Auth", "CardGod"]);
+const VALID_PAGES = new Set([
+  ...NAV_ITEMS.map((item) => item.key),
+  "Auth",
+  "CardGod",
+  "AdminLogin",
+  "AdminDashboard",
+]);
 
 const PAGE_ICONS = NAV_ITEMS.reduce((acc, item) => {
   acc[item.key] = item.icon;
@@ -88,6 +97,12 @@ function resolvePageFromSlug(slugValue = "") {
   }
   if (clean === SIGNUP_URL_SLUG.toLowerCase() || clean === "sign-up" || clean === "auth") {
     return "Auth";
+  }
+  if (clean === "admin" || clean === "adminlogin" || clean === "admin-login") {
+    return "AdminLogin";
+  }
+  if (clean === "admindashboard" || clean === "admin-dashboard" || clean === "admin-console") {
+    return "AdminDashboard";
   }
   if (clean === "dashboard") {
     return "Dashboard";
@@ -143,6 +158,22 @@ function readSessionToken() {
   } catch {
     return "";
   }
+}
+
+function readAdminToken() {
+  try {
+    const token = localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+    if (!token || token === "null" || token === "undefined") return "";
+    return String(token);
+  } catch {
+    return "";
+  }
+}
+
+function clearAdminToken() {
+  try {
+    localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+  } catch {}
 }
 
 function markSessionRegistered(userObj = null, token = "") {
@@ -268,6 +299,8 @@ function pageFromLocation() {
 function getPageSlug(page) {
   if (page === "CardGod") return `/${CARDGOD_URL_SLUG}`;
   if (page === "Auth") return `/${SIGNUP_URL_SLUG}`;
+  if (page === "AdminLogin") return "/admin";
+  if (page === "AdminDashboard") return "/admin-dashboard";
   if (page === "Dashboard") return "/";
   const slug = toSlug(page || "Dashboard");
   return `/${slug || "dashboard"}`;
@@ -510,6 +543,7 @@ function clearAllSessionAndCaches() {
     localStorage.removeItem("cardnext_user_name");
     localStorage.removeItem("cardnext_user_email");
     localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
     localStorage.removeItem(WALLET_CACHE_KEY);
     localStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
     localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
@@ -602,6 +636,7 @@ function Header({
   onAddMoney,
   currentUser,
   isSignedIn,
+  isVerifiedAdmin,
   walletBalance,
   setActivePage,
   mobileOpen,
@@ -650,7 +685,7 @@ function Header({
   const safeBalance = isSignedIn && Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : 0;
   const notifList = Array.isArray(notifications) ? notifications : [];
   const safeUnread = isSignedIn && Number.isFinite(Number(unreadCount)) ? Number(unreadCount) : 0;
-  const hasUnreadAlert = safeUnread > 0 || notifList.length > 0;
+  const hasUnreadAlert = isSignedIn && (safeUnread > 0 || notifList.length > 0);
 
   return (
     <header className="top-header" ref={headerRef}>
@@ -795,6 +830,18 @@ function Header({
                 <p>{isSignedIn ? (currentUser?.email || "user@cardnext.io") : "Sign in to save balances & execute orders"}</p>
                 {isSignedIn ? (
                   <>
+                    {isVerifiedAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          setActivePage("AdminDashboard");
+                        }}
+                      >
+                        <ShieldCheck size={13} />
+                        <span>Admin Console</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -946,6 +993,18 @@ function Header({
                 </div>
                 {isSignedIn ? (
                   <>
+                    {isVerifiedAdmin && (
+                      <button
+                        type="button"
+                        className="mobile-popover-settings-btn"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setActivePage("AdminDashboard");
+                        }}
+                      >
+                        <ShieldCheck size={14} /> Admin Console
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="mobile-popover-settings-btn"
@@ -1046,7 +1105,9 @@ function AddMoneyModal({
   const [copiedAcc, setCopiedAcc] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
 
-  const prevBalanceRef = useRef(Number(walletBalance || cachedBal.walletBalance || 0));
+  const prevBalanceRef = useRef(
+    Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : Number(cachedBal.walletBalance || 0)
+  );
   const accountNameRef = useRef(accountName);
   accountNameRef.current = accountName;
   const provisioningRef = useRef(false);
@@ -1394,6 +1455,10 @@ function CurrencyIcon({ currency, size = 22 }) {
     `https://flagcdn.com/w80/${code}.png`,
   ];
 
+  useEffect(() => {
+    setSourceIndex(0);
+  }, [code]);
+
   if (sourceIndex >= sources.length) {
     return (
       <div
@@ -1445,6 +1510,10 @@ function CoinsIcon({ symbol, size = 28 }) {
   const upperSym = (symbol || "").toUpperCase();
   const [imgError, setImgError] = useState(false);
   const iconUrl = `https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/svg/color/${sym}.svg`;
+
+  useEffect(() => {
+    setImgError(false);
+  }, [sym]);
 
   if (!sym || imgError) {
     let bg = "#eaf3ff",
@@ -1536,7 +1605,8 @@ function BalanceCard({
   const toGlobal = (amountInNGN) => {
     if (!activeCurrency || activeCurrency.currency === "NGN") return amountInNGN;
     const baseRate = Number(ALL_CURRENCIES[0]?.rateToUSD) || 1 / 1500;
-    const targetRate = Number(activeCurrency.rateToUSD) || 1;
+    const targetRate = Number(activeCurrency.rateToUSD);
+    if (!Number.isFinite(targetRate) || targetRate <= 0) return amountInNGN;
     const inUSD = amountInNGN * baseRate;
     const converted = inUSD / targetRate;
     return Number.isFinite(converted) ? converted : amountInNGN;
@@ -1835,6 +1905,7 @@ export default function Dashboard() {
 
   const [currentUser, setCurrentUser] = useState(initialUser);
   const [activePage, setActivePage] = useState(() => resolveInitialPage());
+  const [isVerifiedAdmin, setIsVerifiedAdmin] = useState(false);
   const [showAddMoney, setShowAddMoney] = useState(false);
   const [guestPromptAction, setGuestPromptAction] = useState(null);
   const [comingSoonFeature, setComingSoonFeature] = useState(null);
@@ -1849,6 +1920,7 @@ export default function Dashboard() {
   const toastBannerTimeoutRef = useRef(null);
   const seenNotifIdsRef = useRef(new Set());
   const notifInitializedRef = useRef(false);
+  const prevNotifUserIdRef = useRef(null);
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
   const activePageRef = useRef(activePage);
@@ -1882,6 +1954,40 @@ export default function Dashboard() {
 
   const loggedInUserId = isSignedIn && currentUser?.id ? Number(currentUser.id) : null;
   const userEmail = isSignedIn ? (currentUser?.email || "") : "";
+
+  useEffect(() => {
+    if (prevNotifUserIdRef.current !== loggedInUserId) {
+      prevNotifUserIdRef.current = loggedInUserId;
+      notifInitializedRef.current = false;
+      seenNotifIdsRef.current.clear();
+    }
+  }, [loggedInUserId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const adminToken = readAdminToken();
+    if (!adminToken) {
+      setIsVerifiedAdmin(false);
+      return;
+    }
+
+    fetch(`${API_BASE_URL}/admin/verify`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) {
+          setIsVerifiedAdmin(Boolean(data?.authorized && data?.isAdmin));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setIsVerifiedAdmin(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, activePage]);
 
   useEffect(() => {
     if (hasAnyModalOrPaneOpen) {
@@ -2266,6 +2372,7 @@ export default function Dashboard() {
     currentUserRef.current = null;
     notifInitializedRef.current = false;
     seenNotifIdsRef.current.clear();
+    setIsVerifiedAdmin(false);
     setCurrentUser(null);
     setWalletBalance(0);
     setCryptoBalance(0);
@@ -2430,6 +2537,10 @@ export default function Dashboard() {
           setNotifications([]);
           setUnreadNotificationsCount(0);
           setLiveAlertToast(null);
+        }
+      } else if (event.key === ADMIN_TOKEN_STORAGE_KEY) {
+        if (!event.newValue) {
+          setIsVerifiedAdmin(false);
         }
       } else if (event.key === ACTIVE_PAGE_STORAGE_KEY && event.newValue && VALID_PAGES.has(event.newValue)) {
         setActivePage(event.newValue);
@@ -2620,6 +2731,37 @@ export default function Dashboard() {
               setCryptoBalance(parseFloat(normalizedUser.cryptoBalance ?? normalizedUser.crypto_balance ?? 0) || 0);
             }
             revalidateAndEnterDashboard(userData);
+          }}
+        />
+      </DashboardErrorBoundary>
+    );
+  }
+
+  if (activePage === "AdminLogin") {
+    return (
+      <DashboardErrorBoundary onResetPage={(page) => setActivePage(page)}>
+        <AdminLogin
+          currentUser={currentUser}
+          onSuccess={() => {
+            setIsVerifiedAdmin(true);
+            navigateSafe("AdminDashboard");
+          }}
+          onBack={() => navigateSafe("Dashboard")}
+        />
+      </DashboardErrorBoundary>
+    );
+  }
+
+  if (activePage === "AdminDashboard") {
+    return (
+      <DashboardErrorBoundary onResetPage={(page) => setActivePage(page)}>
+        <AdminDashboard
+          currentUser={currentUser}
+          onBackToApp={() => navigateSafe("Dashboard")}
+          onLogout={() => {
+            clearAdminToken();
+            setIsVerifiedAdmin(false);
+            navigateSafe("Dashboard");
           }}
         />
       </DashboardErrorBoundary>
@@ -3441,6 +3583,7 @@ export default function Dashboard() {
               onAddMoney={handleAddMoneyClick}
               currentUser={currentUser}
               isSignedIn={isSignedIn}
+              isVerifiedAdmin={isVerifiedAdmin}
               walletBalance={walletBalance}
               setActivePage={navigateSafe}
               mobileOpen={mobileOpen && !hasAnyModalOrPaneOpen}

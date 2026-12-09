@@ -1,5 +1,5 @@
 // SideBar.jsx
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Settings,
   CircleHelp,
@@ -21,6 +21,11 @@ import {
   Wrench,
 } from "lucide-react";
 import cardNextLogo from "./assets/cardnext.png";
+
+const ADMIN_EMAILS = [
+  "support@cardnext.ng",
+  "cardnext.mts@gmail.com",
+];
 
 const USER_STORAGE_KEY = "cardnext_user";
 const USER_AVATAR_STORAGE_KEY = "cardnext_user_avatar";
@@ -49,8 +54,21 @@ const navigation = [
   { label: "Travel & Flights", icon: Plane },
 ];
 
+function normalizeEmail(value) {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+function isAdminEmail(value) {
+  const normalized = normalizeEmail(value);
+  return Boolean(normalized && ADMIN_EMAILS.includes(normalized));
+}
+
 function isGiftCardRoute(page) {
   return page === GIFT_CARD_BUY_PAGE || page === GIFT_CARD_SELL_PAGE;
+}
+
+function isAdminRoute(page) {
+  return page === "AdminLogin" || page === "AdminDashboard";
 }
 
 function normalizeAvatarUrl(value) {
@@ -122,13 +140,14 @@ function readSessionState(propUser = null) {
       initials: "GP",
       avatarUrl: "",
       tierLabel: "Preview Mode",
+      isSupportAccount: false,
     };
   }
 
-  let email = candidate.email || "";
+  let email = normalizeEmail(candidate.email || storedUser?.email || "");
   try {
     if (!email) {
-      email = localStorage.getItem("cardnext_user_email") || "";
+      email = normalizeEmail(localStorage.getItem("cardnext_user_email") || "");
     }
   } catch {
     // Ignore storage read errors
@@ -172,13 +191,16 @@ function readSessionState(propUser = null) {
       .substring(0, 2)
       .toUpperCase() || "CN";
 
+  const isSupportAccount = isAdminEmail(email);
+
   return {
     isSignedIn: true,
     fullName: resolvedName,
     email,
     initials,
     avatarUrl: resolvedAvatar,
-    tierLabel: "Premium Tier 3",
+    tierLabel: isSupportAccount ? "Support Admin" : "Premium Tier 3",
+    isSupportAccount,
   };
 }
 
@@ -193,6 +215,8 @@ export default function Sidebar({
   onSignOut,
   currentUser = null,
   onRequireAuth,
+  isVerifiedAdmin = false,
+  onNavigateAdmin,
 }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [giftCardsExpanded, setGiftCardsExpanded] = useState(() =>
@@ -210,6 +234,10 @@ export default function Sidebar({
   const giftSubmenuRef = useRef(null);
 
   const isCompactRail = Boolean(collapsed || (isMobileViewport && mobileOpen));
+  const isSupportAccount = Boolean(
+    sessionInfo.isSignedIn && sessionInfo.isSupportAccount
+  );
+  const targetAdminPage = isVerifiedAdmin ? "AdminDashboard" : "AdminLogin";
 
   const refreshSession = useCallback(() => {
     setAvatarLoadFailed(false);
@@ -288,45 +316,95 @@ export default function Sidebar({
     };
   }, [profileMenuOpen, collapsedGiftMenuOpen]);
 
-  const handleNavigate = (page) => {
-    setProfileMenuOpen(false);
-    setCollapsedGiftMenuOpen(false);
+  const handleNavigate = useCallback(
+    (page) => {
+      setProfileMenuOpen(false);
+      setCollapsedGiftMenuOpen(false);
 
-    if (page === "CardGod") {
+      if (isAdminRoute(page) && !isSupportAccount) {
+        if (typeof closeMobile === "function") {
+          closeMobile();
+        }
+        return;
+      }
+
+      if (page === "CardGod") {
+        if (typeof closeMobile === "function") {
+          closeMobile();
+        }
+        if (typeof onGoToCardGod === "function") {
+          onGoToCardGod();
+          return;
+        }
+        if (typeof setActivePage === "function") {
+          setActivePage("CardGod");
+        }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("cardnext:navigate-cardgod", {
+              detail: { from: activePage, target: "CardGod" },
+            })
+          );
+        }
+        return;
+      }
+
+      if (typeof setActivePage === "function") {
+        setActivePage(page);
+      }
       if (typeof closeMobile === "function") {
         closeMobile();
       }
-      if (typeof onGoToCardGod === "function") {
-        onGoToCardGod();
-        return;
-      }
-      if (typeof setActivePage === "function") {
-        setActivePage("CardGod");
-      }
-      if (typeof window !== "undefined") {
+      if (page === "Dashboard" && typeof window !== "undefined") {
         window.dispatchEvent(
-          new CustomEvent("cardnext:navigate-cardgod", {
-            detail: { from: activePage, target: "CardGod" },
+          new CustomEvent("cardnext:navigate-dashboard", {
+            detail: { from: activePage, target: "Dashboard" },
           })
         );
+      }
+    },
+    [activePage, closeMobile, isSupportAccount, onGoToCardGod, setActivePage]
+  );
+
+  const handleAdminNavClick = useCallback(() => {
+    setProfileMenuOpen(false);
+    setCollapsedGiftMenuOpen(false);
+
+    if (!isSupportAccount) {
+      if (typeof closeMobile === "function") {
+        closeMobile();
       }
       return;
     }
 
-    if (typeof setActivePage === "function") {
-      setActivePage(page);
-    }
     if (typeof closeMobile === "function") {
       closeMobile();
     }
-    if (page === "Dashboard" && typeof window !== "undefined") {
+
+    if (typeof onNavigateAdmin === "function") {
+      onNavigateAdmin(targetAdminPage);
+      return;
+    }
+
+    if (typeof setActivePage === "function") {
+      setActivePage(targetAdminPage);
+    }
+
+    if (typeof window !== "undefined") {
       window.dispatchEvent(
-        new CustomEvent("cardnext:navigate-dashboard", {
-          detail: { from: activePage, target: "Dashboard" },
+        new CustomEvent("cardnext:navigate-admin", {
+          detail: { from: activePage, page: targetAdminPage },
         })
       );
     }
-  };
+  }, [
+    activePage,
+    closeMobile,
+    isSupportAccount,
+    onNavigateAdmin,
+    setActivePage,
+    targetAdminPage,
+  ]);
 
   const handleGiftCardParentClick = () => {
     setProfileMenuOpen(false);
@@ -382,6 +460,11 @@ export default function Sidebar({
 
   const showProfileImage = Boolean(
     sessionInfo.isSignedIn && sessionInfo.avatarUrl && !avatarLoadFailed
+  );
+
+  const isAdminActive = useMemo(
+    () => isSupportAccount && isAdminRoute(activePage),
+    [activePage, isSupportAccount]
   );
 
   return (
@@ -550,6 +633,23 @@ export default function Sidebar({
               </button>
             );
           })}
+
+          {isSupportAccount && (
+            <button
+              type="button"
+              className={`nav-item admin-nav-item ${
+                isAdminActive ? "active" : ""
+              }`}
+              onClick={handleAdminNavClick}
+              aria-current={isAdminActive ? "page" : undefined}
+              title={isCompactRail ? "Admin" : undefined}
+              aria-label={isCompactRail ? "Admin" : undefined}
+            >
+              <ShieldCheck size={17} strokeWidth={1.9} />
+              {!isCompactRail && <span>Admin</span>}
+              {isAdminActive && <span className="active-indicator" />}
+            </button>
+          )}
         </nav>
 
         <div className="sidebar-bottom">
@@ -655,7 +755,9 @@ export default function Sidebar({
                     <strong>{sessionInfo.fullName}</strong>
                     <span className="premium-label">
                       {sessionInfo.isSignedIn
-                        ? "Premium Member"
+                        ? isSupportAccount
+                          ? "Support Admin"
+                          : "Premium Member"
                         : "Guest Preview"}
                     </span>
                   </div>
@@ -977,6 +1079,15 @@ export default function Sidebar({
         }
         .nav-item.active > svg {
           color: #f3c77c;
+        }
+        .nav-item.admin-nav-item:not(.active) {
+          color: #713b17;
+          background: rgba(113, 59, 23, 0.08);
+          font-weight: 700;
+        }
+        .nav-item.admin-nav-item:not(.active):hover {
+          background: rgba(113, 59, 23, 0.14);
+          color: #4b240d;
         }
         .active-indicator {
           width: 3.5px;
