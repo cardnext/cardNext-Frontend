@@ -36,6 +36,13 @@ const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
 const GIFT_CARD_BUY_PAGE = "Gift Cards";
 const GIFT_CARD_SELL_PAGE = "Sell Gift Cards";
 
+const BOTTOM_NAV_ITEMS = [
+  { key: "Dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { key: "Wallet & Cards", label: "Wallet", icon: WalletCards },
+  { key: "Global eSIMs", label: "eSIMs", icon: Smartphone },
+  { key: "Gift Cards", label: "Gift Cards", icon: Gift, isGiftCard: true },
+];
+
 const navigation = [
   { label: "Dashboard", icon: LayoutDashboard },
   { label: "Wallet & Cards", icon: WalletCards },
@@ -223,6 +230,7 @@ export default function Sidebar({
     isGiftCardRoute(activePage)
   );
   const [collapsedGiftMenuOpen, setCollapsedGiftMenuOpen] = useState(false);
+  const [bottomGiftPickerOpen, setBottomGiftPickerOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 900 : false
   );
@@ -232,6 +240,7 @@ export default function Sidebar({
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const popoverRef = useRef(null);
   const giftSubmenuRef = useRef(null);
+  const bottomNavRef = useRef(null);
 
   const isCompactRail = Boolean(collapsed || (isMobileViewport && mobileOpen));
   const isSupportAccount = Boolean(
@@ -281,6 +290,10 @@ export default function Sidebar({
   }, [mobileOpen]);
 
   useEffect(() => {
+    setBottomGiftPickerOpen(false);
+  }, [activePage]);
+
+  useEffect(() => {
     const handleStorageChange = () => {
       refreshSession();
     };
@@ -307,19 +320,23 @@ export default function Sidebar({
       ) {
         setCollapsedGiftMenuOpen(false);
       }
+      if (bottomNavRef.current && !bottomNavRef.current.contains(event.target)) {
+        setBottomGiftPickerOpen(false);
+      }
     };
-    if (profileMenuOpen || collapsedGiftMenuOpen) {
+    if (profileMenuOpen || collapsedGiftMenuOpen || bottomGiftPickerOpen) {
       document.addEventListener("mousedown", handleClickOutside);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [profileMenuOpen, collapsedGiftMenuOpen]);
+  }, [profileMenuOpen, collapsedGiftMenuOpen, bottomGiftPickerOpen]);
 
   const handleNavigate = useCallback(
     (page) => {
       setProfileMenuOpen(false);
       setCollapsedGiftMenuOpen(false);
+      setBottomGiftPickerOpen(false);
 
       if (isAdminRoute(page) && !isSupportAccount) {
         if (typeof closeMobile === "function") {
@@ -369,6 +386,7 @@ export default function Sidebar({
   const handleAdminNavClick = useCallback(() => {
     setProfileMenuOpen(false);
     setCollapsedGiftMenuOpen(false);
+    setBottomGiftPickerOpen(false);
 
     if (!isSupportAccount) {
       if (typeof closeMobile === "function") {
@@ -420,10 +438,24 @@ export default function Sidebar({
     });
   };
 
+  const handleBottomTabClick = (item) => {
+    if (item.isGiftCard) {
+      if (isGiftCardRoute(activePage)) {
+        setBottomGiftPickerOpen((prev) => !prev);
+      } else {
+        handleNavigate(GIFT_CARD_BUY_PAGE);
+      }
+      return;
+    }
+    setBottomGiftPickerOpen(false);
+    handleNavigate(item.key);
+  };
+
   const handleAuthAction = (e) => {
     e.preventDefault();
     e.stopPropagation();
     setProfileMenuOpen(false);
+    setBottomGiftPickerOpen(false);
     if (typeof closeMobile === "function") {
       closeMobile();
     }
@@ -443,6 +475,7 @@ export default function Sidebar({
     e.preventDefault();
     e.stopPropagation();
     setProfileMenuOpen(false);
+    setBottomGiftPickerOpen(false);
     if (typeof closeMobile === "function") {
       closeMobile();
     }
@@ -768,6 +801,63 @@ export default function Sidebar({
           </div>
         </div>
       </aside>
+
+      <nav
+        ref={bottomNavRef}
+        className="mobile-bottom-nav"
+        aria-label="Quick bottom navigation"
+      >
+        {bottomGiftPickerOpen && (
+          <div className="bottom-gc-sheet" role="menu" aria-label="Gift card actions">
+            <button
+              type="button"
+              role="menuitem"
+              className={`bottom-gc-option ${
+                activePage === GIFT_CARD_BUY_PAGE ? "active" : ""
+              }`}
+              onClick={() => handleNavigate(GIFT_CARD_BUY_PAGE)}
+            >
+              Buy Gift Cards
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={`bottom-gc-option ${
+                activePage === GIFT_CARD_SELL_PAGE ? "active" : ""
+              }`}
+              onClick={() => handleNavigate(GIFT_CARD_SELL_PAGE)}
+            >
+              Sell Gift Cards
+            </button>
+          </div>
+        )}
+
+        <div className="mobile-bottom-nav-inner">
+          {BOTTOM_NAV_ITEMS.map(({ key, label, icon: Icon, isGiftCard }) => {
+            const isActive = isGiftCard
+              ? isGiftCardRoute(activePage)
+              : activePage === key;
+
+            return (
+              <button
+                key={key}
+                type="button"
+                className={`mobile-bottom-tab ${isActive ? "active" : ""}`}
+                onClick={() =>
+                  handleBottomTabClick({ key, label, isGiftCard })
+                }
+                aria-current={isActive ? "page" : undefined}
+                aria-expanded={isGiftCard ? bottomGiftPickerOpen : undefined}
+              >
+                <span className="mobile-bottom-icon-wrap">
+                  <Icon size={17} strokeWidth={isActive ? 2.3 : 1.9} />
+                </span>
+                <span className="mobile-bottom-label">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <style>{`
         .sidebar {
@@ -1279,13 +1369,17 @@ export default function Sidebar({
           display: none;
         }
 
+        .mobile-bottom-nav {
+          display: none;
+        }
+
         @media (max-width: 900px) {
           .sidebar {
             transform: translateX(-120%);
             top: 6px;
-            bottom: 6px;
+            bottom: 72px;
             left: 6px;
-            height: calc(100vh - 12px);
+            height: calc(100vh - 78px);
             width: 50px !important;
             min-width: 50px !important;
             padding: 10px 4px !important;
@@ -1413,6 +1507,100 @@ export default function Sidebar({
 
           .collapse-toggle-embedded {
             display: none;
+          }
+
+          .mobile-bottom-nav {
+            display: block;
+            position: fixed;
+            left: 8px;
+            right: 8px;
+            bottom: 8px;
+            z-index: 220;
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+          }
+
+          .mobile-bottom-nav-inner {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 4px;
+            padding: 5px;
+            border-radius: 16px;
+            background: rgba(255, 253, 250, 0.96);
+            border: 1px solid #e4dcd0;
+            box-shadow: 0 12px 28px rgba(37, 22, 12, 0.14);
+            backdrop-filter: blur(12px);
+          }
+
+          .mobile-bottom-tab {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            min-height: 46px;
+            padding: 4px 2px;
+            border-radius: 12px;
+            background: transparent;
+            color: #6c6358;
+            transition: background 0.16s ease, color 0.16s ease, transform 0.14s ease;
+          }
+
+          .mobile-bottom-tab:active {
+            transform: scale(0.97);
+          }
+
+          .mobile-bottom-tab.active {
+            background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%);
+            color: #ffffff;
+            box-shadow: 0 4px 12px rgba(61, 31, 16, 0.22);
+          }
+
+          .mobile-bottom-icon-wrap {
+            display: grid;
+            place-items: center;
+            height: 20px;
+          }
+
+          .mobile-bottom-tab.active .mobile-bottom-icon-wrap svg {
+            color: #f3c77c;
+          }
+
+          .mobile-bottom-label {
+            font-size: 9.5px;
+            font-weight: 750;
+            letter-spacing: -0.1px;
+            line-height: 1.1;
+            white-space: nowrap;
+          }
+
+          .bottom-gc-sheet {
+            position: absolute;
+            right: 4px;
+            bottom: calc(100% + 8px);
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            min-width: 148px;
+            padding: 6px;
+            border-radius: 13px;
+            background: #ffffff;
+            border: 1px solid #e4dcd0;
+            box-shadow: 0 14px 30px rgba(37, 22, 12, 0.18);
+          }
+
+          .bottom-gc-option {
+            padding: 9px 12px;
+            border-radius: 9px;
+            background: #faf8f4;
+            color: #3d1f10;
+            font-size: 11px;
+            font-weight: 750;
+            text-align: left;
+          }
+
+          .bottom-gc-option.active {
+            background: #713b17;
+            color: #ffffff;
           }
         }
       `}</style>

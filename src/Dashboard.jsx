@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Plane, Smartphone, ReceiptText, Bitcoin, ArrowDownLeft,
   Wallet, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
-  Bell, ChevronDown, Plus, Copy, X, LayoutDashboard, Settings, MoreVertical, Clock,
+  Bell, ChevronDown, Plus, Copy, X, LayoutDashboard, Settings, Clock,
   Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut, Lock, ShoppingBag, Coins, ShieldCheck
 } from "lucide-react";
 import Sidebar from "./SideBar";
@@ -80,6 +80,38 @@ const PAGE_ICONS = NAV_ITEMS.reduce((acc, item) => {
   acc[item.key] = item.icon;
   return acc;
 }, {});
+
+function CardNextBrandLogo({ size = 34 }) {
+  return (
+    <span
+      className="cn-brand-mark"
+      style={{ width: `${size}px`, height: `${size}px` }}
+      aria-hidden="true"
+    >
+      <svg
+        width={Math.round(size * 0.58)}
+        height={Math.round(size * 0.58)}
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          d="M17.5 7.2A7 7 0 1 0 17.5 16.8"
+          stroke="#f3c77c"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <path
+          d="M10.5 15V9L15.5 15V9"
+          stroke="#ffffff"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
 
 function toSlug(value = "") {
   return String(value)
@@ -438,7 +470,7 @@ class DashboardErrorBoundary extends React.Component {
             >
               CARDNEXT RECOVERY
             </div>
-            <h2 style={{ margin: "7px 0 8px", fontSize: "20px", fontWeight: 800, color: "#202633" }}>
+            <h2 style={{ margin: "7px 0 8px", fontSize: "20px", fontWeight: 800, color: "#713b17" }}>
               Something interrupted this view
             </h2>
             <p style={{ margin: "0 0 18px", fontSize: "12px", color: "#6b7280", lineHeight: 1.55 }}>
@@ -686,6 +718,7 @@ function Header({
   const notifList = Array.isArray(notifications) ? notifications : [];
   const safeUnread = isSignedIn && Number.isFinite(Number(unreadCount)) ? Number(unreadCount) : 0;
   const hasUnreadAlert = isSignedIn && (safeUnread > 0 || notifList.length > 0);
+  const isDashboardHome = activePage === "Dashboard";
 
   return (
     <header className="top-header" ref={headerRef}>
@@ -700,22 +733,40 @@ function Header({
             title={mobileOpen ? "Hide navigation bar" : "Show navigation bar"}
           >
             {mobileOpen ? (
-              <ArrowLeft size={17} strokeWidth={2.15} className="naked-glow-arrow" />
+              <ArrowLeft size={16} strokeWidth={2.15} className="naked-glow-arrow" />
             ) : (
-              <ArrowRight size={17} strokeWidth={2.15} className="naked-glow-arrow" />
+              <ArrowRight size={16} strokeWidth={2.15} className="naked-glow-arrow" />
             )}
           </button>
 
-          <div className="header-title-block">
+          {isDashboardHome ? (
+            <div className="mobile-brand-header mobile-only">
+              <CardNextBrandLogo size={32} />
+              <div className="mobile-brand-copy">
+                <strong>CardNext.ng</strong>
+                <span>Pay • Buy • More</span>
+              </div>
+            </div>
+          ) : (
+            <div className="header-title-block mobile-only">
+              <span className="sleek-page-icon" aria-label={activePage} title={activePage}>
+                <PageBadgeIcon size={18} strokeWidth={2.05} />
+              </span>
+              <span className="mobile-page-title-text">{activePage}</span>
+            </div>
+          )}
+
+          <div className="header-title-block desktop-only">
             <span className="sleek-page-icon" aria-label={activePage} title={activePage}>
               <PageBadgeIcon size={19} strokeWidth={2.05} />
             </span>
-            {mobileNavToastLabel && (
-              <span className="mobile-nav-label-pill mobile-only" role="status">
-                {mobileNavToastLabel}
-              </span>
-            )}
           </div>
+
+          {mobileNavToastLabel && (
+            <span className="mobile-nav-label-pill mobile-only" role="status">
+              {mobileNavToastLabel}
+            </span>
+          )}
         </div>
 
         <div className="header-right-cluster">
@@ -881,20 +932,21 @@ function Header({
           <div className="mobile-actions-dropdown-wrap mobile-only">
             <button
               type="button"
-              className={`mobile-actions-trigger ${mobileMenuOpen ? "active" : ""} ${hasUnreadAlert ? "is-ringing" : ""}`}
+              className={`mobile-bell-trigger ${mobileMenuOpen ? "active" : ""} ${hasUnreadAlert ? "is-ringing" : ""}`}
               onClick={() => {
                 setMobileMenuOpen((v) => {
                   const next = !v;
-                  if (next) setMobileNotifDropdownExpanded(false);
+                  if (next) setMobileNotifDropdownExpanded(true);
                   return next;
                 });
               }}
-              aria-label="Open mobile header menu"
+              aria-label="Notifications and quick menu"
               aria-expanded={mobileMenuOpen}
             >
-              <MoreVertical size={17} />
+              <Bell size={16} className={hasUnreadAlert ? "bell-ring-icon" : ""} />
               {hasUnreadAlert && <span className="mobile-menu-alert-dot" />}
             </button>
+
             {mobileMenuOpen && (
               <div className="mobile-actions-popover">
                 <div
@@ -1308,7 +1360,7 @@ function AddMoneyModal({
           <button
             type="button"
             className="modal-submit"
-            style={{ background: "#202633" }}
+            style={{ background: "#713b17" }}
             onClick={handleCopyAccount}
             disabled={!accountNumber}
           >
@@ -1427,7 +1479,7 @@ function TransactionDetailModal({ transaction, close }) {
           </div>
           <div className="tx-receipt-row">
             <span>Reference</span>
-            <span style={{ fontSize: "11px", fontFamily: "monospace", color: "#202633" }}>
+            <span style={{ fontSize: "11px", fontFamily: "monospace", color: "#3d1f10" }}>
               {transaction.reference || transaction.id || "N/A"}
             </span>
           </div>
@@ -1635,62 +1687,11 @@ function BalanceCard({
       <div className="balance-card-top">
         <div className="vault-title-stack">
           <span className="vault-pill-tag">
-            <i className="vault-pulse-dot" /> NET LIQUIDITY · {activeCurrency.currency || "NGN"}
-            {!isSignedIn ? " · PREVIEW" : ""}
+            <i className="vault-pulse-dot" /> Wallet Balance
           </span>
         </div>
 
-        <div className="balance-currency-switcher-wrap" ref={dropdownRef}>
-          <button
-            type="button"
-            className="balance-currency-trigger"
-            aria-expanded={currencyDropdownOpen}
-            onClick={() => setCurrencyDropdownOpen((v) => !v)}
-            aria-label="Select display currency"
-          >
-            <CurrencyIcon currency={activeCurrency} size={16} />
-            <span>{activeCurrency.currency}</span>
-            <ChevronDown size={12} />
-          </button>
-
-          {currencyDropdownOpen && (
-            <div className="balance-currency-popover" role="listbox" aria-label="Available currencies">
-              <span className="popover-title">Display Currency</span>
-              <div className="popover-list no-scrollbar">
-                {ALL_CURRENCIES.map((c) => (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={activeCurrency.currency === c.currency}
-                    key={c.currency}
-                    className={`popover-item ${activeCurrency.currency === c.currency ? "active" : ""}`}
-                    onClick={() => {
-                      setGlobalCurrency(c);
-                      setCurrencyDropdownOpen(false);
-                    }}
-                  >
-                    <CurrencyIcon currency={c} size={18} />
-                    <div className="popover-item-text">
-                      <strong>{c.currency}</strong>
-                      <small>{c.name}</small>
-                    </div>
-                    <span className="popover-symbol">{c.symbol}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="vault-hero-row">
-        <div className="vault-hero-amount-wrap">
-          <span className="vault-hero-eyebrow">TOTAL PORTFOLIO VALUE</span>
-          <h2 className="tabular-nums textured-balance-num">
-            {balanceVisible ? fmt(combinedNGN) : `${activeCurrency.symbol || "₦"} ••••••••`}
-          </h2>
-        </div>
-        <div className="lean-meta-cluster">
+        <div className="vault-top-actions">
           <button
             type="button"
             className="balance-eye-btn"
@@ -1699,6 +1700,65 @@ function BalanceCard({
           >
             {balanceVisible ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
+
+          <div className="balance-currency-switcher-wrap" ref={dropdownRef}>
+            <button
+              type="button"
+              className="balance-currency-trigger"
+              aria-expanded={currencyDropdownOpen}
+              onClick={() => setCurrencyDropdownOpen((v) => !v)}
+              aria-label="Select display currency"
+            >
+              <CurrencyIcon currency={activeCurrency} size={16} />
+              <span>{activeCurrency.currency}</span>
+              <ChevronDown size={12} />
+            </button>
+
+            {currencyDropdownOpen && (
+              <div className="balance-currency-popover" role="listbox" aria-label="Available currencies">
+                <span className="popover-title">Display Currency</span>
+                <div className="popover-list no-scrollbar">
+                  {ALL_CURRENCIES.map((c) => (
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={activeCurrency.currency === c.currency}
+                      key={c.currency}
+                      className={`popover-item ${activeCurrency.currency === c.currency ? "active" : ""}`}
+                      onClick={() => {
+                        setGlobalCurrency(c);
+                        setCurrencyDropdownOpen(false);
+                      }}
+                    >
+                      <CurrencyIcon currency={c} size={18} />
+                      <div className="popover-item-text">
+                        <strong>{c.currency}</strong>
+                        <small>{c.name}</small>
+                      </div>
+                      <span className="popover-symbol">{c.symbol}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="vault-hero-row">
+        <div className="vault-hero-amount-wrap">
+          <h2 className="tabular-nums textured-balance-num">
+            {balanceVisible ? fmt(safeWallet) : `${activeCurrency.symbol || "₦"} ••••••••`}
+          </h2>
+          <div className="vault-portfolio-subline">
+            <span className="vault-hero-eyebrow">Total Portfolio Value</span>
+            <strong className="vault-portfolio-inline-val tabular-nums">
+              {balanceVisible ? fmt(combinedNGN) : `${activeCurrency.symbol || "₦"} ••••••`}
+            </strong>
+          </div>
+        </div>
+
+        <div className="lean-meta-cluster">
           <span className="balance-change">
             <TrendingUp size={12} /> +8.4%
           </span>
@@ -1709,7 +1769,7 @@ function BalanceCard({
         <div className="vault-ledger-cell" onClick={() => setActivePage("Wallet & Cards")}>
           <div className="vault-cell-top">
             <span className="vault-cell-icon cash">
-              <Wallet size={12} />
+              <Wallet size={13} />
             </span>
             <span className="vault-cell-label">Wallet Balance</span>
             <span className="vault-cell-pct tabular-nums">{walletSharePct.toFixed(0)}%</span>
@@ -1721,7 +1781,7 @@ function BalanceCard({
         <div className="vault-crypto-cell" onClick={() => setActivePage("Crypto & RWA")}>
           <div className="vault-cell-top">
             <span className="vault-cell-icon crypto">
-              <Bitcoin size={12} />
+              <Bitcoin size={13} />
             </span>
             <span className="vault-cell-label">Crypto Vault</span>
             <span className="vault-cell-pct gold tabular-nums">{cryptoSharePct.toFixed(0)}%</span>
@@ -1745,26 +1805,35 @@ function BalanceCard({
 
 function QuickAccess({ setActivePage }) {
   const actions = [
-    { title: "Gift cards", icon: Gift, color: "blue", page: "Gift Cards" },
-    { title: "Sell gift cards", icon: Gift, color: "orange", page: "Sell Gift Cards" },
-    { title: "Buy eSIM", icon: Smartphone, color: "green", page: "Global eSIMs" },
-    { title: "Pay bills", icon: ReceiptText, color: "purple", page: "Bills & Utilities" },
+    { title: "Gift Cards", icon: Gift, color: "orange", page: "Gift Cards" },
+    { title: "Sell Gift Cards", icon: CreditCardIconFallback, color: "green", page: "Sell Gift Cards" },
+    { title: "Buy eSIM", icon: Smartphone, color: "blue", page: "Global eSIMs" },
+    { title: "Pay Bills", icon: ReceiptText, color: "purple", page: "Bills & Utilities" },
   ];
+
   return (
     <section className="quick-section">
-      <div className="section-heading">
+      <div className="section-heading quick-section-heading">
         <div>
-          <h3>Quick access</h3>
+          <h3>Quick Access</h3>
           <p>Jump straight into a service</p>
         </div>
+        <button
+          type="button"
+          className="text-button quick-see-all-btn"
+          onClick={() => setActivePage("Tools")}
+        >
+          <span>See All</span>
+          <ArrowRight size={13} />
+        </button>
       </div>
       <div className="quick-grid">
         {actions.map(({ title, icon: Icon, color, page }) => (
           <button type="button" className="quick-card" key={title} onClick={() => setActivePage(page)}>
             <span className={`quick-icon ${color}`}>
-              <Icon size={20} />
+              <Icon size={19} />
             </span>
-            <span>{title}</span>
+            <span className="quick-card-label">{title}</span>
             <ArrowRight className="quick-arrow" size={14} />
           </button>
         ))}
@@ -1773,7 +1842,11 @@ function QuickAccess({ setActivePage }) {
   );
 }
 
-function RecentTransactions({ transactions, isSignedIn }) {
+function CreditCardIconFallback({ size = 19 }) {
+  return <ShoppingBag size={size} />;
+}
+
+function RecentTransactions({ transactions, isSignedIn, onRequireAuth, onOpenAll }) {
   const [selectedTx, setSelectedTx] = useState(null);
   const [isOpen, setIsOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -1806,16 +1879,18 @@ function RecentTransactions({ transactions, isSignedIn }) {
         >
           <div className="tx-heading-left">
             <div className="tx-heading-title-row">
-              <h3>Recent transactions</h3>
-              <span className="tx-count-pill tabular-nums">{txArray.length}</span>
+              <h3>Recent Transactions</h3>
             </div>
-            <p>Click to toggle recent wallet transactions</p>
+            <p>Your latest activities</p>
           </div>
 
-          <span className="tx-dropdown-chip">
-            <span>{isOpen ? "Hide" : "Show"}</span>
-            <ChevronDown size={15} className={`tx-chevron-icon ${isOpen ? "is-rotated" : ""}`} />
-          </span>
+          <div className="tx-heading-right">
+            <span className="tx-count-pill tabular-nums">{txArray.length}</span>
+            <span className="tx-dropdown-chip">
+              <span>{isOpen ? "Hide" : "View"}</span>
+              <ChevronDown size={14} className={`tx-chevron-icon ${isOpen ? "is-rotated" : ""}`} />
+            </span>
+          </div>
         </div>
 
         <div className={`tx-collapse ${isOpen ? "is-open" : ""}`}>
@@ -1877,7 +1952,12 @@ function RecentTransactions({ transactions, isSignedIn }) {
               })}
               {visibleTransactions.length === 0 && (
                 <div className="empty-state">
-                  {isSignedIn ? "No recent transactions available." : "Sign in to view your recent transactions."}
+                  <div className="empty-state-icon">
+                    <ReceiptText size={20} />
+                  </div>
+                  <span>
+                    {isSignedIn ? "No recent transactions yet" : "No recent transactions yet"}
+                  </span>
                 </div>
               )}
             </div>
@@ -1891,11 +1971,60 @@ function RecentTransactions({ transactions, isSignedIn }) {
                 {showAll ? "Show fewer transactions" : `Show all transactions (${txArray.length})`}
               </button>
             )}
+
+            {!isSignedIn && typeof onRequireAuth === "function" && (
+              <button
+                type="button"
+                className="balance-button mobile-full-history-btn tx-expand-all-btn"
+                onClick={onRequireAuth}
+              >
+                Sign in to sync activity
+              </button>
+            )}
+
+            {isSignedIn && txArray.length === 0 && typeof onOpenAll === "function" && (
+              <button
+                type="button"
+                className="balance-button mobile-full-history-btn tx-expand-all-btn"
+                onClick={onOpenAll}
+              >
+                Open Wallet Ledger
+              </button>
+            )}
           </div>
         </div>
       </section>
       {selectedTx && <TransactionDetailModal transaction={selectedTx} close={() => setSelectedTx(null)} />}
     </>
+  );
+}
+
+function MobileAccountBanner({ isSignedIn, currentUser, onRequireAuth, onOpenSettings }) {
+  const userName = isSignedIn
+    ? (currentUser?.name || currentUser?.fullName || "Account")
+    : "New sign-in";
+
+  return (
+    <button
+      type="button"
+      className="mobile-signin-banner mobile-only"
+      onClick={isSignedIn ? onOpenSettings : onRequireAuth}
+    >
+      <span className="mobile-signin-left">
+        <span className="mobile-signin-avatar">
+          <Lock size={15} />
+        </span>
+        <span className="mobile-signin-copy">
+          <strong>{isSignedIn ? userName : "New sign-in"}</strong>
+          <span>
+            {isSignedIn
+              ? (currentUser?.email || "Manage your account securely")
+              : "Access your account securely"}
+          </span>
+        </span>
+      </span>
+      <ArrowRight size={17} className="mobile-signin-arrow" />
+    </button>
   );
 }
 
@@ -2791,6 +2920,15 @@ export default function Dashboard() {
           button:disabled { opacity: .45; cursor: not-allowed; }
           .tabular-nums { font-variant-numeric: tabular-nums lining-nums; }
 
+          .cn-brand-mark {
+            display: inline-grid;
+            place-items: center;
+            border-radius: 10px;
+            background: linear-gradient(145deg, #2b150b 0%, #5c2e12 58%, #8c522b 100%);
+            box-shadow: 0 4px 12px rgba(61, 31, 16, 0.22);
+            flex-shrink: 0;
+          }
+
           @keyframes cardNextBrownGlow {
             0%, 100% {
               text-shadow:
@@ -2831,13 +2969,14 @@ export default function Dashboard() {
             color: var(--brown);
           }
           .icon-button.is-ringing,
-          .mobile-actions-trigger.is-ringing {
+          .mobile-actions-trigger.is-ringing,
+          .mobile-bell-trigger.is-ringing {
             border-color: #d7b284;
           }
           .mobile-menu-alert-dot {
             position: absolute;
-            top: 5px;
-            right: 5px;
+            top: 6px;
+            right: 7px;
             width: 6px;
             height: 6px;
             border-radius: 50%;
@@ -2921,7 +3060,7 @@ export default function Dashboard() {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 24px;
+            width: 22px;
             height: 24px;
             padding: 0;
             background: transparent !important;
@@ -2943,17 +3082,70 @@ export default function Dashboard() {
             animation: arrowPulseGlow 2.4s ease-in-out infinite;
           }
 
+          .mobile-brand-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+          }
+          .mobile-brand-copy {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            min-width: 0;
+          }
+          .mobile-brand-copy strong {
+            font-size: 13px;
+            font-weight: 850;
+            color: var(--brown-dark);
+            letter-spacing: -0.25px;
+            line-height: 1.1;
+          }
+          .mobile-brand-copy span {
+            font-size: 9.5px;
+            font-weight: 600;
+            color: #8c8276;
+            line-height: 1.15;
+          }
+          .mobile-page-title-text {
+            font-size: 12.5px;
+            font-weight: 800;
+            color: var(--brown);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+
+          .mobile-bell-trigger {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: #ffffff;
+            border: 1px solid #e7e2da;
+            color: #3d2c1e;
+            box-shadow: 0 3px 10px rgba(37, 30, 22, 0.05);
+            flex-shrink: 0;
+          }
+          .mobile-bell-trigger.active {
+            background: #f6efe6;
+            border-color: #c9b097;
+          }
+
           .mobile-nav-label-pill {
             display: inline-flex;
             align-items: center;
-            padding: 3px 9px;
+            padding: 3px 8px;
             border-radius: 999px;
             background: #2b150b;
             color: #f3c77c;
             border: 1px solid rgba(243, 199, 124, 0.35);
-            font-size: 9.5px;
+            font-size: 9px;
             font-weight: 800;
-            letter-spacing: 0.4px;
+            letter-spacing: 0.3px;
             white-space: nowrap;
             box-shadow: 0 6px 16px rgba(37, 20, 10, 0.16);
             animation: paneFadeIn 0.16s ease-out;
@@ -2990,6 +3182,66 @@ export default function Dashboard() {
             box-shadow: 0 3px 10px rgba(61, 31, 16, 0.2);
           }
 
+          .mobile-signin-banner {
+            width: 100%;
+            padding: 13px 15px;
+            border-radius: 15px;
+            background: linear-gradient(120deg, #3a1c0c 0%, #582c13 55%, #8b5626 100%);
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            box-shadow: 0 10px 24px rgba(58, 28, 12, 0.18);
+            text-align: left;
+            transition: transform 0.16s ease, box-shadow 0.16s ease;
+          }
+          .mobile-signin-banner:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 12px 28px rgba(58, 28, 12, 0.24);
+          }
+          .mobile-signin-left {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            min-width: 0;
+          }
+          .mobile-signin-avatar {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.14);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            color: #ffffff;
+            display: grid;
+            place-items: center;
+            flex-shrink: 0;
+          }
+          .mobile-signin-copy {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+          }
+          .mobile-signin-copy strong {
+            font-size: 13px;
+            font-weight: 800;
+            color: #ffffff;
+            line-height: 1.2;
+          }
+          .mobile-signin-copy span {
+            font-size: 10.5px;
+            color: rgba(255, 245, 232, 0.84);
+            line-height: 1.25;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .mobile-signin-arrow {
+            color: #ffffff;
+            flex-shrink: 0;
+          }
+
           .sleek-page-icon {
             display: inline-flex;
             align-items: center;
@@ -3014,13 +3266,13 @@ export default function Dashboard() {
               margin-left: 0 !important;
               width: 100% !important;
               max-width: 100% !important;
-              padding: 8px 8px 18px !important;
+              padding: 10px 12px 24px !important;
             }
             .app.drawer-open:not(.pane-or-modal-open) .main-content {
               margin-left: 64px !important;
               width: calc(100% - 64px) !important;
               max-width: calc(100% - 64px) !important;
-              padding: 8px 10px 18px 4px !important;
+              padding: 10px 10px 24px 4px !important;
             }
             .modal-overlay,
             [role="dialog"],
@@ -3036,73 +3288,113 @@ export default function Dashboard() {
             .desktop-only { display: none !important; }
             .textured-balance-num, .naked-glow-arrow, .bell-ring-icon { animation: none !important; }
             .modal-overlay { backdrop-filter: none !important; }
-            .live-alert-toast { right: 12px; bottom: 12px; }
+            .live-alert-toast { right: 12px; bottom: 18px; }
 
-            .top-header { margin-bottom: 8px !important; padding-bottom: 7px !important; }
-            .header-inner-wrap { gap: 4px !important; }
-            .header-left-cluster { gap: 5px !important; }
+            .top-header { margin-bottom: 10px !important; padding-bottom: 4px !important; border-bottom: 0 !important; }
+            .header-inner-wrap { gap: 6px !important; }
+            .header-left-cluster { gap: 6px !important; }
             .sleek-page-icon { width: 19px !important; height: 19px !important; }
 
-            .dashboard-grid { gap: 8px !important; }
-            .dashboard-balance-row, .dashboard-sub-grid { gap: 8px !important; }
-            .left-column, .right-column { gap: 8px !important; }
+            .dashboard-grid { gap: 11px !important; }
+            .dashboard-balance-row, .dashboard-sub-grid { gap: 11px !important; }
+            .left-column, .right-column { gap: 11px !important; }
 
-            .luxury-vault-card { padding: 13px !important; border-radius: 13px !important; }
-            .vault-pill-tag { padding: 2.5px 7px !important; font-size: 7px !important; letter-spacing: 0.9px !important; gap: 4px !important; }
-            .vault-pulse-dot { width: 4px !important; height: 4px !important; }
-            .balance-currency-trigger { padding: 3px 6px !important; border-radius: 7px !important; font-size: 9px !important; gap: 3px !important; }
+            .luxury-vault-card {
+              padding: 15px 15px 14px !important;
+              border-radius: 18px !important;
+              background: linear-gradient(125deg, #fffdf9 0%, #fbf5ec 42%, #f1dec6 82%, #d89b62 100%) !important;
+              border: 1px solid #ead8c3 !important;
+              box-shadow: 0 10px 26px rgba(61, 31, 16, 0.06) !important;
+            }
+            .vault-pill-tag {
+              padding: 4px 10px !important;
+              font-size: 10px !important;
+              letter-spacing: 0px !important;
+              gap: 5px !important;
+              background: rgba(255, 255, 255, 0.82) !important;
+              border: 1px solid #e6d7c5 !important;
+              color: #3a2618 !important;
+              font-weight: 700 !important;
+            }
+            .vault-pulse-dot { width: 6px !important; height: 6px !important; background: #16a34a !important; }
+            .balance-currency-trigger { padding: 4px 8px !important; border-radius: 8px !important; font-size: 10px !important; gap: 4px !important; background: rgba(255,255,255,0.85) !important; }
             .balance-currency-popover { right: -2px !important; top: calc(100% + 6px) !important; width: min(195px, calc(100vw - 24px)) !important; padding: 8px !important; }
-            .vault-hero-row { margin-top: 8px !important; gap: 6px !important; padding-bottom: 9px !important; }
-            .vault-hero-eyebrow { font-size: 7.5px !important; letter-spacing: 1px !important; }
-            .textured-balance-num { font-size: clamp(27px, 8vw, 35px) !important; font-weight: 900 !important; letter-spacing: -0.9px !important; line-height: 1.02 !important; }
-            .balance-eye-btn { width: 24px !important; height: 24px !important; border-radius: 6px !important; }
-            .balance-change { padding: 3px 6px !important; font-size: 9px !important; border-radius: 6px !important; }
+            .vault-hero-row {
+              margin-top: 8px !important;
+              gap: 8px !important;
+              padding-bottom: 10px !important;
+              border-bottom: 1px solid rgba(113, 59, 23, 0.12) !important;
+              align-items: center !important;
+            }
+            .vault-hero-eyebrow { font-size: 10px !important; letter-spacing: 0px !important; font-weight: 600 !important; color: #786e63 !important; text-transform: none !important; }
+            .vault-portfolio-subline { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+            .vault-portfolio-inline-val { font-size: 13px; font-weight: 800; color: #3d1f10; }
+            .textured-balance-num { font-size: clamp(28px, 8.2vw, 34px) !important; font-weight: 900 !important; letter-spacing: -0.9px !important; line-height: 1.06 !important; color: #713b17 !important; }
+            .balance-eye-btn { width: 28px !important; height: 28px !important; border-radius: 50% !important; background: rgba(255, 255, 255, 0.72) !important; border: 1px solid rgba(113, 59, 23, 0.14) !important; color: #4a3525 !important; }
+            .balance-change { padding: 4px 8px !important; font-size: 10.5px !important; border-radius: 8px !important; background: rgba(233, 248, 240, 0.9) !important; }
 
-            .vault-ledger-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px !important; margin-top: 10px !important; }
-            .vault-ledger-cell, .vault-crypto-cell { padding: 8px 9px !important; border-radius: 9px !important; }
-            .vault-cell-top { gap: 3px !important; margin-bottom: 3px !important; }
-            .vault-cell-icon { width: 15px !important; height: 15px !important; border-radius: 5px !important; }
-            .vault-cell-label { font-size: 8px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-            .vault-cell-pct { font-size: 7.5px !important; }
-            .vault-cell-value { font-size: clamp(15px, 4.5vw, 18px) !important; font-weight: 800 !important; letter-spacing: -0.35px !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-            .vault-cell-sub { font-size: 7px !important; margin-top: 2px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-            .vault-mini-assets { gap: 2px !important; margin-top: 4px !important; }
-            .vault-asset-chip { padding: 1px 3.5px !important; font-size: 6.5px !important; gap: 2px !important; }
+            .vault-ledger-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px !important; margin-top: 11px !important; }
+            .vault-ledger-cell, .vault-crypto-cell {
+              padding: 10px 11px !important;
+              border-radius: 13px !important;
+              background: rgba(255, 255, 255, 0.9) !important;
+              border: 1px solid rgba(231, 223, 209, 0.9) !important;
+            }
+            .vault-cell-top { gap: 5px !important; margin-bottom: 4px !important; }
+            .vault-cell-icon { width: 24px !important; height: 24px !important; border-radius: 8px !important; }
+            .vault-cell-label { font-size: 9.5px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #78716c !important; }
+            .vault-cell-pct { display: none !important; }
+            .vault-cell-value { font-size: clamp(14px, 4.3vw, 17px) !important; font-weight: 850 !important; letter-spacing: -0.35px !important; color: #3d1f10 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .vault-cell-sub { display: none !important; }
+            .vault-mini-assets { display: none !important; }
 
-            .quick-section .section-heading { margin-bottom: 5px !important; }
+            .quick-section .section-heading { margin-bottom: 8px !important; align-items: center !important; }
+            .quick-section .section-heading h3 { font-size: 14px !important; font-weight: 800 !important; color: #713b17 !important; }
             .quick-section .section-heading p { display: none !important; }
-            .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 5px !important; }
-            .quick-card { min-height: 48px !important; padding: 6px !important; border-radius: 9px !important; gap: 5px !important; flex-direction: row !important; justify-content: flex-start !important; }
-            .quick-icon { width: 25px !important; height: 25px !important; border-radius: 7px !important; flex-shrink: 0; }
-            .quick-card > span:nth-child(2) { font-size: 9px !important; font-weight: 650 !important; line-height: 1.1 !important; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .quick-see-all-btn { font-size: 11px !important; font-weight: 700 !important; color: #713b17 !important; gap: 3px !important; }
+            .quick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 7px !important; }
+            .quick-card {
+              min-height: 76px !important;
+              padding: 9px 5px !important;
+              border-radius: 13px !important;
+              gap: 6px !important;
+              flex-direction: column !important;
+              justify-content: center !important;
+              background: #ffffff !important;
+              border: 1px solid #ece8e1 !important;
+            }
+            .quick-icon { width: 34px !important; height: 34px !important; border-radius: 10px !important; flex-shrink: 0; }
+            .quick-card-label { font-size: 9.5px !important; font-weight: 650 !important; line-height: 1.15 !important; text-align: center !important; color: #3d1f10 !important; white-space: normal !important; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
             .quick-arrow { display: none !important; }
 
-            .card { padding: 10px !important; border-radius: 11px !important; }
-            .transactions-card { padding: 10px 12px !important; border-radius: 12px !important; }
-            .section-heading { margin-bottom: 7px !important; gap: 4px !important; flex-wrap: wrap; }
-            .section-heading h3 { font-size: 11.5px !important; gap: 5px !important; }
-            .section-heading p { font-size: 9px !important; margin-top: 1px !important; }
-            .section-kicker { font-size: 7px !important; margin-bottom: 1.5px !important; }
-            .text-button { font-size: 9.5px !important; gap: 3px !important; }
-            .tx-count-pill { font-size: 8px !important; padding: 1.5px 6px !important; }
-            .tx-dropdown-chip { padding: 4px 8px !important; font-size: 9px !important; border-radius: 7px !important; gap: 3px !important; }
+            .card { padding: 12px !important; border-radius: 15px !important; }
+            .transactions-card { padding: 12px 13px !important; border-radius: 16px !important; background: linear-gradient(180deg, #fbf4ea 0%, #ffffff 34%) !important; }
+            .section-heading { margin-bottom: 6px !important; gap: 6px !important; }
+            .section-heading h3 { font-size: 13.5px !important; font-weight: 800 !important; gap: 5px !important; color: #713b17 !important; }
+            .section-heading p { font-size: 10px !important; margin-top: 1px !important; color: #8c857b !important; }
+            .section-kicker { font-size: 7.5px !important; margin-bottom: 1.5px !important; }
+            .text-button { font-size: 10.5px !important; gap: 3px !important; }
+            .tx-heading-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+            .tx-count-pill { font-size: 10px !important; padding: 2px 7px !important; border-radius: 7px !important; background: #f2e4d3 !important; border-color: transparent !important; color: #4a2e19 !important; }
+            .tx-dropdown-chip { padding: 4px 8px !important; font-size: 9.5px !important; border-radius: 7px !important; gap: 3px !important; }
 
-            .transaction { min-height: 40px !important; gap: 6px !important; padding: 4px 6px !important; }
-            .transaction-icon { width: 26px !important; height: 26px !important; border-radius: 7px !important; }
-            .transaction-info strong { font-size: 10px !important; }
-            .transaction-info span { font-size: 8px !important; }
-            .transaction-amount { font-size: 9.5px !important; }
-            .transaction-more { width: 16px !important; height: 16px !important; }
-            .mobile-full-history-btn { min-height: 30px !important; font-size: 9px !important; margin-top: 7px !important; padding: 0 8px !important; }
-            .empty-state { padding: 14px 6px !important; font-size: 10px !important; }
+            .transaction { min-height: 42px !important; gap: 8px !important; padding: 5px 6px !important; }
+            .transaction-icon { width: 28px !important; height: 28px !important; border-radius: 8px !important; }
+            .transaction-info strong { font-size: 10.5px !important; color: #3d1f10 !important; }
+            .transaction-info span { font-size: 8.5px !important; }
+            .transaction-amount { font-size: 10px !important; }
+            .transaction-more { width: 18px !important; height: 18px !important; }
+            .mobile-full-history-btn { min-height: 32px !important; font-size: 10px !important; margin-top: 8px !important; padding: 0 10px !important; }
+            .empty-state { padding: 20px 8px !important; font-size: 11px !important; color: #9a948c !important; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+            .empty-state-icon { color: #b6b0a7; }
 
             .modal { padding: 20px 18px !important; border-radius: 16px !important; max-height: 88vh !important; }
             .modal-header { margin-bottom: 16px !important; }
-            .modal-header h2 { font-size: 19px !important; }
+            .modal-header h2 { font-size: 19px !important; color: #713b17 !important; }
             .coming-soon-modal { padding: 28px 20px 22px !important; }
-            .coming-soon-modal h2 { font-size: 20px !important; }
+            .coming-soon-modal h2 { font-size: 20px !important; color: #713b17 !important; }
 
-            .app-footer { margin-top: 12px !important; padding-top: 8px !important; flex-direction: column; align-items: center; text-align: center; gap: 2px !important; font-size: 8.5px !important; }
+            .app-footer { display: none !important; }
           }
 
           @media (max-width: 360px) {
@@ -3110,16 +3402,17 @@ export default function Dashboard() {
               margin-left: 60px !important;
               width: calc(100% - 60px) !important;
               max-width: calc(100% - 60px) !important;
-              padding: 7px 8px 16px 4px !important;
+              padding: 8px 8px 24px 4px !important;
             }
             .textured-balance-num { font-size: 26px !important; }
-            .vault-ledger-grid { grid-template-columns: 1fr !important; }
-            .quick-grid { grid-template-columns: 1fr !important; }
+            .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
           }
 
           @media (min-width: 901px) {
             .mobile-only { display: none !important; }
             .mobile-nav-arrow-btn { display: none !important; }
+            .vault-portfolio-subline { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+            .vault-portfolio-inline-val { font-size: 13px; font-weight: 800; color: #3d1f10; }
           }
 
           .top-header {
@@ -3144,16 +3437,14 @@ export default function Dashboard() {
           .header-wallet-badge:hover { border-color: #c9b097; }
 
           .mobile-actions-dropdown-wrap { position: relative; z-index: 280; }
-          .mobile-actions-trigger { position: relative; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: #fff; border: 1px solid var(--border); border-radius: 8px; color: var(--brown); box-shadow: var(--shadow); cursor: pointer; flex-shrink: 0; }
-          .mobile-actions-trigger.active { background: #f9f5f0; border-color: #c9b097; }
-          .mobile-actions-popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 320; width: min(230px, calc(100vw - 72px)); padding: 12px; background: #fff; border: 1px solid var(--border); border-radius: 13px; box-shadow: 0 18px 48px rgba(26, 27, 28, 0.2); animation: paneFadeIn 0.15s ease-out; }
+          .mobile-actions-popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 320; width: min(235px, calc(100vw - 32px)); padding: 12px; background: #fff; border: 1px solid var(--border); border-radius: 13px; box-shadow: 0 18px 48px rgba(26, 27, 28, 0.2); animation: paneFadeIn 0.15s ease-out; }
           .mobile-popover-wallet-info { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; background: #f9f5f0; border-radius: 9px; margin-bottom: 8px; cursor: pointer; }
           .mobile-popover-label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
           .mobile-popover-wallet-info strong { color: var(--brown); font-size: 13px; font-weight: 800; }
-          .mobile-popover-action-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 8px; background: transparent; border-radius: 8px; color: #333842; font-size: 11px; font-weight: 700; text-align: left; cursor: pointer; }
+          .mobile-popover-action-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 8px; background: transparent; border-radius: 8px; color: #3d1f10; font-size: 11px; font-weight: 700; text-align: left; cursor: pointer; }
           .mobile-popover-action-item:hover { background: #f4f1ec; color: var(--brown); }
           .mobile-popover-notif-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; margin-top: 2px; }
-          .mobile-popover-notif-title { display: inline-flex; align-items: center; gap: 6px; color: #333842; font-size: 10.5px; font-weight: 700; }
+          .mobile-popover-notif-title { display: inline-flex; align-items: center; gap: 6px; color: #3d1f10; font-size: 10.5px; font-weight: 700; }
           .mobile-popover-mark-all { padding: 2px 6px; border-radius: 6px; background: #f4f1ec; color: var(--brown); font-size: 9.5px; font-weight: 750; cursor: pointer; }
           .mobile-popover-mark-all:hover { background: #eae4da; }
           .mobile-notif-dropdown-box { margin-top: 4px; }
@@ -3176,12 +3467,12 @@ export default function Dashboard() {
           .mobile-notif-dropdown-toggle:hover { background: #ede7dc; }
           .mobile-notif-preview-list { display: flex; flex-direction: column; gap: 5px; margin-top: 5px; max-height: 130px; overflow-y: auto; }
           .mobile-notif-mini { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: #faf8f4; border: 1px solid #ece6dc; cursor: pointer; }
-          .mobile-notif-mini strong { font-size: 10px; color: #20242b; }
+          .mobile-notif-mini strong { font-size: 10px; color: #3d1f10; }
           .mobile-notif-mini span { font-size: 9px; color: var(--muted); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
           .mobile-popover-divider { height: 1px; background: #f0ede6; margin: 6px 0; }
           .mobile-popover-user-row { display: flex; align-items: center; gap: 8px; padding: 4px; }
           .mobile-user-details { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-          .mobile-user-details strong { color: #20242b; font-size: 11.5px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .mobile-user-details strong { color: #3d1f10; font-size: 11.5px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .mobile-user-details span { color: var(--muted); font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .mobile-popover-settings-btn { display: flex; align-items: center; gap: 7px; width: 100%; height: 34px; margin-top: 6px; padding: 0 8px; background: #f4f1ec; border-radius: 8px; color: var(--brown); font-size: 10.5px; font-weight: 700; cursor: pointer; }
           .mobile-popover-signout-btn { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; height: 34px; margin-top: 6px; padding: 0 8px; background: #fff3f2; border: 1px solid #f7d4d1; border-radius: 8px; color: #c53030; font-size: 10.5px; font-weight: 750; cursor: pointer; }
@@ -3195,13 +3486,13 @@ export default function Dashboard() {
           .icon-button:hover, .icon-button.active { background: #f4f0e9; color: var(--brown); }
           .notification-dot { position: absolute; top: 10px; right: 10px; width: 6px; height: 6px; border: 2px solid white; border-radius: 50%; background: #df5c57; }
 
-          .account-pill-button { display: flex; align-items: center; gap: 8px; height: 40px; color: #333842; background: #fff; border: 1px solid var(--border); padding: 0 12px 0 4px; border-radius: 24px; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: var(--shadow); }
+          .account-pill-button { display: flex; align-items: center; gap: 8px; height: 40px; color: #3d1f10; background: #fff; border: 1px solid var(--border); padding: 0 12px 0 4px; border-radius: 24px; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: var(--shadow); }
           .account-pill-button:hover { border-color: #d0c5b8; }
           .avatar-button { width: 32px; height: 32px; border: 2px solid white; box-shadow: 0 0 0 1px var(--border); display: grid; place-items: center; border-radius: 50%; color: #fff; background: linear-gradient(145deg, #b48a68, #6d4935); font-size: 10.5px; font-weight: 800; flex-shrink: 0; overflow: hidden; }
           .avatar-button.has-photo { padding: 0; background: #fff; }
 
           .header-popover { position: absolute; top: calc(100% + 10px); right: 0; z-index: 300; width: 224px; padding: 16px; border: 1px solid #dfd7cb; border-radius: 14px; background: #ffffff; box-shadow: 0 20px 52px rgba(24, 18, 12, 0.2); animation: paneFadeIn 0.15s ease-out; }
-          .header-popover strong { display: block; font-size: 12.5px; color: #20242b; }
+          .header-popover strong { display: block; font-size: 12.5px; color: #3d1f10; font-weight: 800; }
           .header-popover p { margin: 4px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; word-break: break-word; }
           .header-popover button { margin-top: 10px; width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; background: #f4f1ec; color: var(--brown); font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background 0.15s ease; }
           .header-popover button:hover { background: #eae4da; }
@@ -3218,11 +3509,11 @@ export default function Dashboard() {
           .notif-chevron { transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); flex-shrink: 0; }
           .notif-chevron.is-rotated { transform: rotate(180deg); }
           .notif-list { display: flex; flex-direction: column; gap: 6px; max-height: 250px; overflow-y: auto; }
-          .header-popover button.notif-item-btn { margin-top: 0; height: auto; padding: 9px 10px; border-radius: 10px; background: #faf8f4; border: 1px solid #ece6dc; color: #20242b; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 3px; }
+          .header-popover button.notif-item-btn { margin-top: 0; height: auto; padding: 9px 10px; border-radius: 10px; background: #faf8f4; border: 1px solid #ece6dc; color: #3d1f10; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 3px; }
           .header-popover button.notif-item-btn.is-unread { background: #fcf7ef; border-color: #e4d2b8; }
           .header-popover button.notif-item-btn:hover { background: #f4ede2; }
           .notif-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-          .notif-item-title { font-size: 11px; font-weight: 800; color: #20242b; }
+          .notif-item-title { font-size: 11px; font-weight: 800; color: #3d1f10; }
           .notif-item-time { font-size: 9.5px; font-weight: 600; color: var(--muted); flex-shrink: 0; }
           .notif-item-msg { font-size: 10.5px; font-weight: 500; color: #5b626d; line-height: 1.38; text-align: left; }
 
@@ -3232,16 +3523,16 @@ export default function Dashboard() {
           .dashboard-balance-row { position: relative; z-index: 20; }
           .dashboard-sub-grid { position: relative; z-index: 10; }
           @media (max-width: 900px) {
-            .dashboard-grid { gap: 8px; }
-            .dashboard-balance-row, .dashboard-sub-grid { gap: 8px; }
+            .dashboard-grid { gap: 11px; }
+            .dashboard-balance-row, .dashboard-sub-grid { gap: 11px; }
           }
 
           .card { min-width: 0; max-width: 100%; padding: 24px 26px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); width: 100%; }
 
           .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
-          .section-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #242933; font-size: 15.5px; font-weight: 750; letter-spacing: -.25px; }
+          .section-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #713b17; font-size: 15.5px; font-weight: 800; letter-spacing: -.25px; }
           .section-heading p { margin: 4px 0 0; color: #969ba2; font-size: 11.5px; line-height: 1.5; }
-          .section-kicker { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 6px; color: #b07a4c; font-size: 9.5px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; }
+          .section-kicker { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 6px; color: #8c522b; font-size: 9.5px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; }
           .text-button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 0; color: var(--brown); background: transparent; white-space: nowrap; font-size: 11.5px; font-weight: 700; cursor: pointer; }
           .text-button:hover { color: #a2612d; }
 
@@ -3250,7 +3541,7 @@ export default function Dashboard() {
             overflow: visible;
             padding: 24px 26px;
             border-radius: 16px;
-            color: var(--text);
+            color: var(--brown-dark);
             background: var(--card);
             border: 1px solid var(--border);
             box-shadow: var(--shadow);
@@ -3263,6 +3554,7 @@ export default function Dashboard() {
           }
 
           .vault-title-stack { display: flex; flex-direction: column; gap: 4px; }
+          .vault-top-actions { display: flex; align-items: center; gap: 7px; }
           .vault-pill-tag {
             display: inline-flex; align-items: center; gap: 6px; width: fit-content;
             padding: 4px 10px; border-radius: 999px; background: #f6efe6;
@@ -3276,7 +3568,7 @@ export default function Dashboard() {
           .balance-currency-trigger {
             display: flex; align-items: center; gap: 6px; padding: 6px 11px;
             border: 1px solid var(--border); border-radius: 10px;
-            color: #333842; background: #faf9f6; font-size: 11px; font-weight: 700; cursor: pointer;
+            color: #3d1f10; background: #faf9f6; font-size: 11px; font-weight: 700; cursor: pointer;
             transition: background 0.15s ease, border-color 0.15s ease;
           }
           .balance-currency-trigger:hover { background: #f3efe8; border-color: #d6c8b6; }
@@ -3287,10 +3579,10 @@ export default function Dashboard() {
           }
           .popover-title { display: block; color: var(--muted); font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 8px; padding-left: 6px; }
           .popover-list { display: flex; flex-direction: column; gap: 3px; max-height: 250px; overflow-y: auto; }
-          .popover-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; background: transparent; border-radius: 8px; text-align: left; cursor: pointer; color: #333842; }
+          .popover-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; background: transparent; border-radius: 8px; text-align: left; cursor: pointer; color: #3d1f10; }
           .popover-item:hover, .popover-item.active { background: #f6efe6; color: var(--brown); }
           .popover-item-text { display: flex; flex-direction: column; gap: 1px; flex: 1; }
-          .popover-item-text strong { font-size: 12px; font-weight: 750; }
+          .popover-item-text strong { font-size: 12px; font-weight: 750; color: #3d1f10; }
           .popover-item-text small { font-size: 9.5px; color: var(--muted); }
           .popover-symbol { color: var(--brown); font-size: 12px; font-weight: 800; }
 
@@ -3358,7 +3650,7 @@ export default function Dashboard() {
             font-family: var(--font-ledger);
             font-size: 21px;
             font-weight: 800;
-            color: #1c1917;
+            color: #3d1f10;
             letter-spacing: -0.45px;
             line-height: 1.08;
           }
@@ -3368,7 +3660,7 @@ export default function Dashboard() {
           .vault-asset-chip {
             display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
             border-radius: 6px; background: #ffffff; border: 1px solid #e6dfd3;
-            font-size: 9px; font-weight: 700; color: #333842;
+            font-size: 9px; font-weight: 700; color: #3d1f10;
           }
 
           .balance-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 18px; border: 1px solid var(--border); border-radius: 10px; color: var(--brown); background: #faf9f6; font-size: 12px; font-weight: 600; transition: background .18s; cursor: pointer; }
@@ -3377,12 +3669,12 @@ export default function Dashboard() {
           .quick-section { min-width: 0; width: 100%; max-width: 100%; }
           .quick-section .section-heading { margin-bottom: 14px; }
           .quick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; width: 100%; }
-          .quick-card { position: relative; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 11px; min-width: 0; min-height: 122px; padding: 16px 12px; border: 1px solid var(--border); border-radius: 14px; color: #333842; background: white; box-shadow: var(--shadow); transition: transform .18s, box-shadow .18s, border-color .18s; width: 100%; cursor: pointer; }
+          .quick-card { position: relative; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 11px; min-width: 0; min-height: 122px; padding: 16px 12px; border: 1px solid var(--border); border-radius: 14px; color: #3d1f10; background: white; box-shadow: var(--shadow); transition: transform .18s, box-shadow .18s, border-color .18s; width: 100%; cursor: pointer; }
           .quick-card:hover { transform: translateY(-2px); border-color: #d7c1a8; box-shadow: 0 10px 22px #2d21140c; }
-          .quick-card > span:nth-child(2) { font-size: 12px; font-weight: 650; text-align: center; }
+          .quick-card-label { font-size: 12px; font-weight: 700; text-align: center; color: #3d1f10; }
           .quick-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; }
-          .quick-icon.blue { color: #4288d6; background: #eaf3ff; }
-          .quick-icon.green { color: #169b6b; background: #e7f7ef; }
+          .quick-icon.blue { color: #3b82f6; background: #e8f1ff; }
+          .quick-icon.green { color: #169b6b; background: #e6f7ef; }
           .quick-icon.orange { color: #c57c23; background: #fff1dc; }
           .quick-icon.purple { color: #8160c7; background: #f0eaff; }
           .quick-arrow { position: absolute; top: 10px; right: 10px; color: #b9b6b0; opacity: 0; transition: opacity .18s; }
@@ -3414,6 +3706,7 @@ export default function Dashboard() {
           }
           .tx-heading-left { min-width: 0; }
           .tx-heading-title-row { display: flex; align-items: center; gap: 8px; }
+          .tx-heading-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
           .tx-count-pill {
             padding: 2px 8px;
             border-radius: 999px;
@@ -3499,12 +3792,12 @@ export default function Dashboard() {
           .transaction-icon.debit { color: #d7655e; background: #fff0ed; }
           .transaction-icon.credit { color: #149b6b; background: #e9f8f0; }
           .transaction-info { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
-          .transaction-info strong { overflow: hidden; color: #343842; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+          .transaction-info strong { overflow: hidden; color: #3d1f10; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
           .transaction-info span { color: #989ca2; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
           .transaction-info i { padding: 0 2px; font-style: normal; }
           .transaction-amount { flex: 0 0 auto; font-size: 12px; font-weight: 750; white-space: nowrap; }
           .transaction-amount.credit { color: var(--green); }
-          .transaction-amount.debit { color: #333842; }
+          .transaction-amount.debit { color: #3d1f10; }
           .transaction-more { display: grid; place-items: center; flex: 0 0 auto; width: 28px; height: 28px; color: #a4a6a7; background: transparent; border-radius: 7px; cursor: pointer; transition: background 0.14s ease, color 0.14s ease; }
           .transaction-more:hover { background: #efeae2; color: var(--brown); }
           .empty-state { padding: 20px 10px; color: var(--muted); font-size: 11.5px; text-align: center; }
@@ -3517,19 +3810,19 @@ export default function Dashboard() {
           .modal-overlay.closing { opacity: 0; transition: opacity 0.2s ease; }
           .modal { position: relative; width: min(100%, 430px); max-height: min(88vh, 660px); overflow-y: auto; padding: 24px 26px; border: 1px solid #ebe6dd; border-radius: 18px; background: #fff; box-shadow: 0 24px 72px rgba(20, 14, 8, 0.22); }
           .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
-          .modal-kicker { color: #a47750; font-size: 9.5px; font-weight: 800; letter-spacing: 1.1px; display: block; }
-          .modal-header h2 { margin: 5px 0 4px; color: #202633; font-size: 20px; font-weight: 850; letter-spacing: -.4px; }
+          .modal-kicker { color: #8c522b; font-size: 9.5px; font-weight: 800; letter-spacing: 1.1px; display: block; }
+          .modal-header h2 { margin: 5px 0 4px; color: #713b17; font-size: 20px; font-weight: 850; letter-spacing: -.4px; }
           .modal-header p { margin: 0; color: #858b95; font-size: 11.5px; line-height: 1.5; }
           .modal-close { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 auto; border-radius: 10px; color: #666b72; background: #f5f3ef; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
-          .modal-close:hover { background: #eae5dc; color: #202633; }
+          .modal-close:hover { background: #eae5dc; color: #3d1f10; }
           .modal-submit { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 18px; border-radius: 11px; color: white; background: var(--brown); font-size: 12px; font-weight: 700; transition: .18s; cursor: pointer; }
           .modal-submit:hover:not(:disabled) { background: #582d11; }
 
           .fund-modal-body { display: flex; flex-direction: column; gap: 14px; text-align: center; }
           .fund-modal-helper { font-size: 11.5px; color: #5b626d; line-height: 1.5; margin: 0; }
           .fund-account-box { padding: 16px; background: #fdfbf7; border-radius: 14px; border: 1px solid #eae5de; }
-          .fund-account-kicker { font-size: 9.5px; color: #b45309; font-weight: 800; letter-spacing: 1px; display: block; margin-bottom: 6px; }
-          .fund-account-number { font-size: 21px; font-family: monospace; color: #111827; letter-spacing: 0.5px; }
+          .fund-account-kicker { font-size: 9.5px; color: #8c522b; font-weight: 800; letter-spacing: 1px; display: block; margin-bottom: 6px; }
+          .fund-account-number { font-size: 21px; font-family: monospace; color: #3d1f10; font-weight: 800; letter-spacing: 0.5px; }
           .fund-account-meta { font-size: 11.5px; color: #6b7280; display: block; margin-top: 6px; }
 
           .tx-receipt-card { background: #f9f6f0; border: 1px solid #ece6dc; padding: 15px 16px; border-radius: 13px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 10px; }
@@ -3539,7 +3832,7 @@ export default function Dashboard() {
           .coming-soon-modal { text-align: center; padding: 34px 26px 26px; }
           .coming-soon-modal .modal-close { position: absolute; top: 16px; right: 16px; }
           .coming-soon-icon-badge { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto 16px; background: #f7eee3; color: var(--brown); border-radius: 16px; box-shadow: 0 8px 20px rgba(113, 59, 23, 0.1); }
-          .coming-soon-modal h2 { margin: 6px 0 8px; font-size: 21px; font-weight: 850; color: #202633; letter-spacing: -0.35px; }
+          .coming-soon-modal h2 { margin: 6px 0 8px; font-size: 21px; font-weight: 850; color: #713b17; letter-spacing: -0.35px; }
           .coming-soon-modal p { color: var(--muted); font-size: 12px; line-height: 1.55; margin-bottom: 18px; }
           .notify-form { display: flex; flex-direction: column; gap: 10px; }
           .notify-form input { width: 100%; height: 44px; padding: 0 14px; border: 1px solid #dedbd4; border-radius: 10px; font-size: 12px; outline: 0; }
@@ -3549,7 +3842,7 @@ export default function Dashboard() {
           .placeholder-page { display: flex; align-items: flex-start; flex-direction: column; max-width: 640px; margin: 20px 0; padding: clamp(24px, 3.5vw, 38px); border: 1px solid var(--border); border-radius: 18px; background: white; box-shadow: var(--shadow); }
           .placeholder-icon { display: grid; place-items: center; width: 54px; height: 54px; margin-bottom: 20px; border-radius: 15px; color: var(--brown); background: #f7eee3; }
           .placeholder-page .section-kicker { margin-bottom: 8px; }
-          .placeholder-page h2 { margin: 0 0 10px; font-size: 24px; font-weight: 800; letter-spacing: -.5px; }
+          .placeholder-page h2 { margin: 0 0 10px; font-size: 24px; font-weight: 800; letter-spacing: -.5px; color: #713b17; }
           .placeholder-page p { max-width: 480px; margin: 0 0 22px; color: #858b95; font-size: 12.5px; line-height: 1.7; }
         `}</style>
 
@@ -3627,7 +3920,18 @@ export default function Dashboard() {
                   </div>
                   <div className="dashboard-sub-grid">
                     <QuickAccess setActivePage={navigateSafe} />
-                    <RecentTransactions transactions={transactions} isSignedIn={isSignedIn} />
+                    <RecentTransactions
+                      transactions={transactions}
+                      isSignedIn={isSignedIn}
+                      onRequireAuth={handleGoToAuth}
+                      onOpenAll={() => navigateSafe("Wallet & Cards")}
+                    />
+                    <MobileAccountBanner
+                      isSignedIn={isSignedIn}
+                      currentUser={currentUser}
+                      onRequireAuth={handleGoToAuth}
+                      onOpenSettings={() => navigateSafe("Settings")}
+                    />
                   </div>
                 </div>
               )}
