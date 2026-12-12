@@ -1,10 +1,14 @@
+// AdminDashboard.jsx
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   LayoutDashboard,
   Plane,
   Smartphone,
   Wallet,
+  CreditCard,
   Gift,
+  Receipt,
+  Coins,
   Package,
   Mail,
   RefreshCw,
@@ -23,12 +27,14 @@ import {
   AlertTriangle,
   Play,
   Sparkles,
-  Upload,
-  Check,
-  XCircle,
-  ShieldCheck,
+  Plus,
+  Minus,
+  RotateCcw,
   ChevronDown,
   ChevronRight,
+  ShieldCheck,
+  Globe,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 const API_BASE_URL =
@@ -39,6 +45,229 @@ const API_BASE_URL =
 const ADMIN_TOKEN_KEYS = ['cardnext_admin_token', 'ztech_token'];
 const ADMIN_NAME_KEYS = ['cardnext_admin_name', 'ztech_admin'];
 const USER_ID_KEYS = ['cardnext_user_id', 'userId', 'ztech_user_id'];
+const CATALOG_CACHE_PREFIX = 'cardnext_giftcards_catalog_v2_';
+const SELL_CONFIG_STORAGE_KEY = 'cardnext_giftcard_sell_config_v1';
+const SELL_CONFIG_UPDATED_EVENT = 'cardnext:giftcard-sell-config-updated';
+
+const ADMIN_VIEW_STORAGE_KEY = 'cardnext_admin_dashboard_view_v1';
+const VALID_ADMIN_TABS = new Set([
+  'overview',
+  'products',
+  'giftcard-sell-config',
+  'messages',
+]);
+
+const DEFAULT_SELL_BRANDS = [
+  { id: 'apple', name: 'Apple / iTunes', multiplier: 1.04, etaMins: 5, badge: 'Top Demand' },
+  { id: 'amazon', name: 'Amazon', multiplier: 1.02, etaMins: 7, badge: 'Fast Payout' },
+  { id: 'steam', name: 'Steam Wallet', multiplier: 1.0, etaMins: 8, badge: 'Gaming' },
+  { id: 'google-play', name: 'Google Play', multiplier: 0.98, etaMins: 10, badge: 'Instant' },
+  { id: 'xbox', name: 'Xbox / PlayStation', multiplier: 0.99, etaMins: 10, badge: 'Console' },
+  { id: 'vanilla', name: 'Vanilla / Visa Debit', multiplier: 0.96, etaMins: 15, badge: 'Verified' },
+];
+
+const DEFAULT_SELL_COUNTRIES = [
+  { code: 'US', name: 'United States', flag: '🇺🇸', symbol: '$', baseRate: 1480, defaultCurrency: 'USD', enabled: true },
+  { code: 'NG', name: 'Nigeria', flag: '🇳🇬', symbol: '₦', baseRate: 1, defaultCurrency: 'NGN', enabled: true },
+  { code: 'GB', name: 'United Kingdom', flag: '🇬🇧', symbol: '£', baseRate: 1865, defaultCurrency: 'GBP', enabled: true },
+  { code: 'CA', name: 'Canada', flag: '🇨🇦', symbol: 'C$', baseRate: 1075, defaultCurrency: 'CAD', enabled: true },
+  { code: 'DE', name: 'Germany', flag: '🇩🇪', symbol: '€', baseRate: 1595, defaultCurrency: 'EUR', enabled: true },
+  { code: 'FR', name: 'France', flag: '🇫🇷', symbol: '€', baseRate: 1595, defaultCurrency: 'EUR', enabled: true },
+];
+
+const DEFAULT_SELL_CURRENCIES = {
+  NGN: { symbol: '₦', rate: 1500, label: 'NGN (₦)', name: 'Nigerian Naira' },
+  USD: { symbol: '$', rate: 1, label: 'USD ($)', name: 'US Dollar' },
+  EUR: { symbol: '€', rate: 0.92, label: 'EUR (€)', name: 'Euro' },
+  GBP: { symbol: '£', rate: 0.79, label: 'GBP (£)', name: 'British Pound' },
+  CAD: { symbol: 'C$', rate: 1.38, label: 'CAD (C$)', name: 'Canadian Dollar' },
+};
+
+const DEFAULT_SELL_CARD_TYPES = [
+  { id: 'ecode', name: 'E-Code / Digital', factor: 1.0 },
+  { id: 'physical', name: 'Physical Card + Receipt', factor: 1.03 },
+  { id: 'cash-receipt', name: 'Cash Receipt Only', factor: 0.97 },
+];
+
+const DEFAULT_SELL_METHODS = [
+  { id: 'wallet', label: 'cardNEXT Wallet (Instant)', eta: 'Instant' },
+  { id: 'bank', label: 'Bank Transfer (NGN)', eta: 'Under 5 mins' },
+  { id: 'crypto', label: 'USDT / Crypto Payout', eta: 'Under 10 mins' },
+];
+
+const DEFAULT_SELL_TIERS = [
+  { min: 25, max: 99, bonus: 0, label: 'Starter ($25–$99)' },
+  { min: 100, max: 299, bonus: 0.015, label: 'Standard (+1.5%)' },
+  { min: 300, max: 10000, bonus: 0.03, label: 'High Value (+3.0%)' },
+];
+
+function normalizeGiftCardSellConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+
+  const brands =
+    Array.isArray(src.brands) && src.brands.length > 0
+      ? src.brands
+          .filter((b) => b && (b.id || b.name))
+          .map((b, idx) => {
+            const mult = Number(b.multiplier);
+            const eta = Number(b.etaMins);
+            return {
+              id: String(b.id || `brand_${idx + 1}`).trim(),
+              name: String(b.name || b.id || 'Gift Card').trim(),
+              multiplier: Number.isFinite(mult) && mult > 0 ? mult : 1,
+              etaMins: Number.isFinite(eta) && eta > 0 ? eta : 10,
+              badge: String(b.badge || 'Active').trim(),
+            };
+          })
+      : DEFAULT_SELL_BRANDS.map((b) => ({ ...b }));
+
+  const countries =
+    Array.isArray(src.countries) && src.countries.length > 0
+      ? src.countries
+          .filter((c) => c && c.code && c.name)
+          .map((c) => {
+            const rate = Number(c.baseRate);
+            return {
+              code: String(c.code).trim().toUpperCase(),
+              name: String(c.name).trim(),
+              flag: String(c.flag || '🌍').trim(),
+              symbol: String(c.symbol || '$').trim(),
+              baseRate: Number.isFinite(rate) && rate > 0 ? rate : 1480,
+              defaultCurrency: String(c.defaultCurrency || 'USD').trim().toUpperCase(),
+              enabled: c.enabled !== false,
+            };
+          })
+      : DEFAULT_SELL_COUNTRIES.map((c) => ({ ...c }));
+
+  const rawCurrencies =
+    src.currencies && typeof src.currencies === 'object' ? src.currencies : {};
+  const currencies = { ...DEFAULT_SELL_CURRENCIES };
+  Object.entries(rawCurrencies).forEach(([code, meta]) => {
+    if (!code || !meta || typeof meta !== 'object') return;
+    const normCode = String(code).trim().toUpperCase();
+    const symbol = String(meta.symbol || normCode).trim();
+    const rate = Number(meta.rate);
+    currencies[normCode] = {
+      symbol,
+      rate: Number.isFinite(rate) && rate > 0 ? rate : 1,
+      label: String(meta.label || `${normCode} (${symbol})`).trim(),
+      name: String(meta.name || normCode).trim(),
+    };
+  });
+
+  const customProducts = Array.isArray(src.customProducts)
+    ? src.customProducts
+        .filter((item) => item && (item.name || item.brand))
+        .map((item, idx) => {
+          const minVal = Math.max(1, Number(item.min ?? 10) || 10);
+          const rawMax = Number(item.max ?? 500);
+          const maxVal = Math.max(minVal, Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 500);
+          const fixedDenominations = Array.isArray(item.fixedDenominations)
+            ? item.fixedDenominations
+                .map(Number)
+                .filter((n) => Number.isFinite(n) && n > 0)
+            : [];
+          return {
+            id: String(item.id || `custom_gc_${idx + 1}`),
+            name: String(item.name || item.brand || 'Gift Card').trim(),
+            brand: String(item.brand || item.name || 'Global').trim(),
+            category: String(item.category || 'Admin Configured').trim(),
+            countryCode: String(item.countryCode || 'US').trim().toUpperCase(),
+            logo: String(item.logo || '🎁').trim(),
+            currency: String(item.currency || 'USD').trim().toUpperCase(),
+            min: minVal,
+            max: maxVal,
+            fixedDenominations,
+            desc: String(
+              item.desc ||
+                `Digital gift card for ${String(item.name || item.brand || 'brand').trim()}.`
+            ).trim(),
+            isCustom: true,
+          };
+        })
+    : [];
+
+  const hiddenProductIds = Array.isArray(src.hiddenProductIds)
+    ? Array.from(new Set(src.hiddenProductIds.map((id) => String(id).trim()).filter(Boolean)))
+    : [];
+
+  const cardTypes =
+    Array.isArray(src.cardTypes) && src.cardTypes.length > 0
+      ? src.cardTypes
+          .filter((t) => t && (t.id || t.name))
+          .map((t, idx) => ({
+            id: String(t.id || `type_${idx + 1}`).trim(),
+            name: String(t.name || t.id || 'Card Type').trim(),
+            factor: Number.isFinite(Number(t.factor)) && Number(t.factor) > 0 ? Number(t.factor) : 1,
+          }))
+      : DEFAULT_SELL_CARD_TYPES.map((t) => ({ ...t }));
+
+  const enabledMethods =
+    Array.isArray(src.enabledMethods) && src.enabledMethods.length > 0
+      ? src.enabledMethods
+          .filter((m) => m && (m.id || m.label))
+          .map((m, idx) => ({
+            id: String(m.id || `method_${idx + 1}`).trim(),
+            label: String(m.label || m.id || 'Payout').trim(),
+            eta: String(m.eta || 'Instant').trim(),
+          }))
+      : DEFAULT_SELL_METHODS.map((m) => ({ ...m }));
+
+  const tiers =
+    Array.isArray(src.tiers) && src.tiers.length > 0
+      ? src.tiers.map((tier, idx) => ({
+          min: Math.max(0, Number(tier.min ?? 0) || 0),
+          max: Math.max(0, Number(tier.max ?? 10000) || 10000),
+          bonus: Number.isFinite(Number(tier.bonus)) ? Number(tier.bonus) : 0,
+          label: String(tier.label || `Tier ${idx + 1}`).trim(),
+        }))
+      : DEFAULT_SELL_TIERS.map((t) => ({ ...t }));
+
+  const feePercent = Number(src.feePercent ?? 0);
+
+  return {
+    brands,
+    countries,
+    currencies,
+    customProducts,
+    hiddenProductIds,
+    cardTypes,
+    enabledMethods,
+    tiers,
+    feePercent: Number.isFinite(feePercent) ? feePercent : 0,
+    allowCustomAmount: src.allowCustomAmount !== false,
+    promoBadge: String(src.promoBadge || 'Instant Settlement').trim(),
+    deliverySubtitle: String(
+      src.deliverySubtitle || 'Direct payout after card verification'
+    ).trim(),
+    shieldText: String(
+      src.shieldText || '256-bit encrypted · Instant settlement'
+    ).trim(),
+  };
+}
+
+function readGiftCardSellConfig() {
+  try {
+    const raw = localStorage.getItem(SELL_CONFIG_STORAGE_KEY);
+    if (!raw) return normalizeGiftCardSellConfig({});
+    return normalizeGiftCardSellConfig(JSON.parse(raw));
+  } catch {
+    return normalizeGiftCardSellConfig({});
+  }
+}
+
+function saveGiftCardSellConfig(nextConfig) {
+  const normalized = normalizeGiftCardSellConfig(nextConfig);
+  try {
+    localStorage.setItem(SELL_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(SELL_CONFIG_UPDATED_EVENT, { detail: normalized })
+    );
+  }
+  return normalized;
+}
 
 function readAdminToken() {
   try {
@@ -76,6 +305,7 @@ function clearAdminSession() {
   try {
     ADMIN_TOKEN_KEYS.forEach((k) => localStorage.removeItem(k));
     ADMIN_NAME_KEYS.forEach((k) => localStorage.removeItem(k));
+    localStorage.removeItem(ADMIN_VIEW_STORAGE_KEY);
   } catch {}
 }
 
@@ -89,6 +319,79 @@ function navigateApp(path) {
   }
 }
 
+function readPersistedAdminView() {
+  let stored = null;
+  try {
+    const raw = localStorage.getItem(ADMIN_VIEW_STORAGE_KEY);
+    if (raw) stored = JSON.parse(raw);
+  } catch {}
+
+  let urlTab = '';
+  let urlProduct = '';
+  if (typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      urlTab = String(params.get('adminTab') || params.get('tab') || '').trim();
+      urlProduct = String(params.get('product') || '').trim();
+
+      if (!urlTab && window.location.hash) {
+        const hashClean = window.location.hash.replace(/^#/, '');
+        const hashParams = new URLSearchParams(hashClean);
+        urlTab = String(hashParams.get('adminTab') || hashParams.get('tab') || '').trim();
+        if (!urlProduct) urlProduct = String(hashParams.get('product') || '').trim();
+      }
+    } catch {}
+  }
+
+  const candidateTab = VALID_ADMIN_TABS.has(urlTab)
+    ? urlTab
+    : VALID_ADMIN_TABS.has(stored?.activeTab)
+    ? stored.activeTab
+    : 'overview';
+
+  const candidateProduct =
+    urlProduct ||
+    (typeof stored?.selectedProductView === 'string' && stored.selectedProductView.trim()
+      ? stored.selectedProductView.trim()
+      : 'all');
+
+  return {
+    activeTab: candidateTab,
+    selectedProductView: candidateProduct,
+  };
+}
+
+function persistAdminView(activeTab, selectedProductView) {
+  const safeTab = VALID_ADMIN_TABS.has(activeTab) ? activeTab : 'overview';
+  const safeProduct = selectedProductView || 'all';
+  try {
+    localStorage.setItem(
+      ADMIN_VIEW_STORAGE_KEY,
+      JSON.stringify({ activeTab: safeTab, selectedProductView: safeProduct })
+    );
+  } catch {}
+
+  if (typeof window !== 'undefined') {
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname === '/' || url.pathname === '') {
+        url.pathname = '/admin';
+      }
+      url.searchParams.set('tab', safeTab);
+      if (safeTab === 'products' && safeProduct && safeProduct !== 'all') {
+        url.searchParams.set('product', safeProduct);
+      } else {
+        url.searchParams.delete('product');
+      }
+      window.history.replaceState(
+        { ...(window.history.state || {}), adminTab: safeTab, selectedProductView: safeProduct },
+        '',
+        url.toString()
+      );
+    } catch {}
+  }
+}
+
 function formatClockTime(dateInput = Date.now()) {
   return new Date(dateInput).toLocaleTimeString([], {
     hour: '2-digit',
@@ -97,33 +400,22 @@ function formatClockTime(dateInput = Date.now()) {
   });
 }
 
-function normalizeManualOrder(row) {
-  if (!row || typeof row !== 'object') return null;
-  const rawStatus = String(row.status || 'pending_review').toLowerCase();
-  const normalizedStatus = ['pending_review', 'approved', 'rejected'].includes(rawStatus)
-    ? rawStatus
-    : 'pending_review';
+function parseNumberList(input) {
+  return String(input || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+}
 
-  return {
-    id: String(row.id || `GC-MAN-${Date.now()}`),
-    clientName: row.clientName ?? row.client_name ?? 'Client',
-    clientEmail: row.clientEmail ?? row.client_email ?? 'client@cardnext.ng',
-    cardBrand: row.cardBrand ?? row.card_brand ?? 'Gift Card',
-    faceValue: row.faceValue ?? row.face_value ?? '$100',
-    payoutAmount: row.payoutAmount ?? row.payout_amount ?? 'Pending Admin Rate',
-    cardCodeMasked: row.cardCodeMasked ?? row.card_code_masked ?? 'MANUAL-ENTRY',
-    proofName: row.proofName ?? row.proof_name ?? 'No file uploaded',
-    proofUrl: row.proofUrl ?? row.proof_url ?? '',
-    notes:
-      row.notes ??
-      'Submitted for manual gift card sale & product verification.',
-    status: normalizedStatus,
-    submittedAt:
-      row.submittedAt ??
-      row.submitted_at ??
-      row.created_at ??
-      new Date().toISOString(),
-  };
+function readCachedCatalogProducts(countryCode) {
+  try {
+    const raw = localStorage.getItem(`${CATALOG_CACHE_PREFIX}${countryCode}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed?.items) ? parsed.items : [];
+  } catch {
+    return [];
+  }
 }
 
 function buildProductDefinitions() {
@@ -131,6 +423,12 @@ function buildProductDefinitions() {
   const walletBalanceRoute = storedUserId
     ? `/api/wallet/balance/${encodeURIComponent(storedUserId)}`
     : null;
+  const ziiropayCardsRoute = storedUserId
+    ? `/api/wallet/ziiropay/cards/${encodeURIComponent(storedUserId)}`
+    : null;
+  const billsHistoryRoute = storedUserId
+    ? `/api/bills/history/${encodeURIComponent(storedUserId)}`
+    : '/api/bills/history/1';
 
   return [
     {
@@ -167,18 +465,47 @@ function buildProductDefinitions() {
       accentGradient: 'linear-gradient(135deg, #8c522b 0%, #b5733e 100%)',
     },
     {
+      id: 'cards',
+      keyName: 'Cards',
+      subtitle: 'ZiiroPay Virtual USD Cards, Funding & Freeze',
+      routePath: ziiropayCardsRoute || '/api/wallet/fx-rate',
+      candidateRoutes: [
+        ...(ziiropayCardsRoute ? [ziiropayCardsRoute] : []),
+        '/api/wallet/fx-rate',
+      ],
+      icon: CreditCard,
+      accentGradient: 'linear-gradient(135deg, #4b2410 0%, #9b5a2c 100%)',
+    },
+    {
       id: 'giftcard',
       keyName: 'Gift Cards',
-      subtitle: 'Manual Gift Card Sales & Verification',
-      routePath: '/api/gift-cards',
+      subtitle: 'Gift Card Sell Catalog, Rates & Orders',
+      routePath: '/api/gift-cards/buy/products?country_code=US',
       candidateRoutes: [
+        '/api/gift-cards/buy/products?country_code=US',
         '/api/gift-cards',
-        '/api/gift-cards/manual-orders',
         '/api/giftcards',
-        '/api/gift-card/orders',
       ],
       icon: Gift,
       accentGradient: 'linear-gradient(135deg, #542a12 0%, #8c522b 100%)',
+    },
+    {
+      id: 'bills',
+      keyName: 'Bills & Utilities',
+      subtitle: 'Airtime, Data, Electricity, TV & Bills',
+      routePath: billsHistoryRoute,
+      candidateRoutes: Array.from(new Set([billsHistoryRoute, '/api/bills/history/1'])),
+      icon: Receipt,
+      accentGradient: 'linear-gradient(135deg, #633315 0%, #9b5a2c 100%)',
+    },
+    {
+      id: 'crypto',
+      keyName: 'Crypto',
+      subtitle: 'Crypto Assets, Rates & Deposit Webhooks',
+      routePath: '/api/crypto/health',
+      candidateRoutes: ['/api/crypto/health', '/api/crypto/assets'],
+      icon: Coins,
+      accentGradient: 'linear-gradient(135deg, #3a1d0f 0%, #8c522b 100%)',
     },
   ];
 }
@@ -188,7 +515,7 @@ const PRODUCT_DEFINITIONS = buildProductDefinitions();
 function createInitialProductState() {
   return PRODUCT_DEFINITIONS.map((def) => ({
     ...def,
-    status: 'idle', // 'loading' | 'connected' | 'unconfigured' | 'error' | 'idle'
+    status: 'idle',
     percent: 0,
     matchedRoute: def.routePath,
     latencyMs: null,
@@ -199,62 +526,65 @@ function createInitialProductState() {
   }));
 }
 
-const INITIAL_MANUAL_ORDERS = [
-  {
-    id: 'GC-MAN-1041',
-    clientName: 'Tunde Adeyemi',
-    clientEmail: 'tunde.adeyemi@example.com',
-    cardBrand: 'Apple Gift Card (US)',
-    faceValue: '$100',
-    payoutAmount: '₦158,000',
-    cardCodeMasked: 'XXXX-XXXX-8842',
-    proofName: 'apple_receipt_1041.png',
-    proofUrl: '',
-    notes: 'Physical card bought at retail store; receipt & card back uploaded.',
-    status: 'pending_review', // 'pending_review' | 'approved' | 'rejected'
-    submittedAt: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
-  },
-  {
-    id: 'GC-MAN-1040',
-    clientName: 'Chidinma Okafor',
-    clientEmail: 'chidinma.o@example.com',
-    cardBrand: 'Steam Wallet Code',
-    faceValue: '$50',
-    payoutAmount: '₦78,500',
-    cardCodeMasked: 'XXXX-XXXX-3190',
-    proofName: 'steam_code_proof.jpg',
-    proofUrl: '',
-    notes: 'E-code screenshot attached for manual rate verification.',
-    status: 'approved',
-    submittedAt: new Date(Date.now() - 1000 * 60 * 95).toISOString(),
-  },
-];
-
 export default function AdminDashboard({ onLogout, onNavigateStore }) {
+  const initialView = useMemo(() => readPersistedAdminView(), []);
   const [contacts, setContacts] = useState([]);
-  // Tabs: 'overview' | 'products' | 'giftcard-manual' | 'messages'
-  const [activeTab, setActiveTab] = useState('overview');
-  const [selectedProductView, setSelectedProductView] = useState('all');
+  // Tabs: 'overview' | 'products' | 'giftcard-sell-config' | 'messages'
+  const [activeTab, setActiveTab] = useState(initialView.activeTab);
+  const [selectedProductView, setSelectedProductView] = useState(
+    initialView.selectedProductView
+  );
   const [productMenuExpanded, setProductMenuExpanded] = useState(true);
   const [loadingInbox, setLoadingInbox] = useState(true);
 
-  // Separate Product API States: Travel, eSIM, Wallet, Gift Cards
+  useEffect(() => {
+    persistAdminView(activeTab, selectedProductView);
+  }, [activeTab, selectedProductView]);
+
+  // Product API States
   const [products, setProducts] = useState(createInitialProductState);
   const [lastFullScan, setLastFullScan] = useState(null);
+  const probeTimersRef = useRef(new Map());
 
-  // Client Product Verification & Manual Gift Card Sale Queue (Admin-managed)
-  const [manualOrders, setManualOrders] = useState(INITIAL_MANUAL_ORDERS);
-  const [loadingManualOrders, setLoadingManualOrders] = useState(false);
-  const [clientName, setClientName] = useState('');
-  const [clientEmail, setClientEmail] = useState('');
-  const [cardBrand, setCardBrand] = useState('Apple Gift Card');
-  const [faceValue, setFaceValue] = useState('$100');
-  const [payoutAmount, setPayoutAmount] = useState('');
-  const [cardCode, setCardCode] = useState('');
-  const [clientNotes, setClientNotes] = useState('');
-  const [verificationProof, setVerificationProof] = useState(null);
-  const [orderFeedback, setOrderFeedback] = useState('');
-  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  // Gift Card Sell Page User-Mirrored Step-by-Step Dropdown Editor State
+  const [sellConfig, setSellConfig] = useState(() => readGiftCardSellConfig());
+  const [configFeedback, setConfigFeedback] = useState('');
+  const [openStepDrawer, setOpenStepDrawer] = useState('step1');
+  const [previewAmount, setPreviewAmount] = useState(100);
+  const [previewCountry, setPreviewCountry] = useState('US');
+  const [previewCurrency, setPreviewCurrency] = useState('NGN');
+  const [previewFormat, setPreviewFormat] = useState('E-Code');
+  const [previewMethod, setPreviewMethod] = useState('Instant Wallet');
+  const [selectedEditableCardId, setSelectedEditableCardId] = useState('');
+  const [catalogProducts, setCatalogProducts] = useState(() =>
+    readCachedCatalogProducts('US')
+  );
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [showAddCardInline, setShowAddCardInline] = useState(false);
+  const [showAddCountryInline, setShowAddCountryInline] = useState(false);
+
+  // Quick-add forms inside Gift Card Sell Step Dropdowns
+  const [newCountryCode, setNewCountryCode] = useState('');
+  const [newCountryName, setNewCountryName] = useState('');
+  const [newCountryFlag, setNewCountryFlag] = useState('🌍');
+  const [newCountryCurr, setNewCountryCurr] = useState('USD');
+  const [newCountryBaseRate, setNewCountryBaseRate] = useState('1480');
+
+  const [newCardName, setNewCardName] = useState('');
+  const [newCardBrand, setNewCardBrand] = useState('');
+  const [newCardCategory, setNewCardCategory] = useState('Gift Cards');
+  const [newCardCountry, setNewCardCountry] = useState('US');
+  const [newCardCurr, setNewCardCurr] = useState('USD');
+  const [newCardMin, setNewCardMin] = useState('10');
+  const [newCardMax, setNewCardMax] = useState('500');
+  const [newCardFixedList, setNewCardFixedList] = useState('25, 50, 100');
+  const [newCardEmoji, setNewCardEmoji] = useState('🎁');
+  const [newCardDesc, setNewCardDesc] = useState('');
+
+  const [newCurrCode, setNewCurrCode] = useState('');
+  const [newCurrSymbol, setNewCurrSymbol] = useState('');
+  const [newCurrRate, setNewCurrRate] = useState('1');
+  const [newCurrName, setNewCurrName] = useState('');
 
   // Mobile sidebar drawer state
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -278,6 +608,22 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
   // In-app confirmation pane
   const [confirmDialog, setConfirmDialog] = useState(null);
   const confirmResolverRef = useRef(null);
+
+  const clearProbeTimer = useCallback((productId) => {
+    const existing = probeTimersRef.current.get(productId);
+    if (existing) {
+      clearInterval(existing);
+      probeTimersRef.current.delete(productId);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timersMap = probeTimersRef.current;
+    return () => {
+      timersMap.forEach((timerId) => clearInterval(timerId));
+      timersMap.clear();
+    };
+  }, []);
 
   const requestConfirmation = (title, message, confirmLabel = 'Confirm deletion') =>
     new Promise((resolve) => {
@@ -305,11 +651,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
     navigateApp('/admin/login');
   }, [onLogout]);
 
-  // Accurately probe candidate routes for a product; only mark 100% when a live 2xx route responds cleanly
   const verifyProductApi = useCallback(
     async (productId) => {
       const targetDef = PRODUCT_DEFINITIONS.find((p) => p.id === productId);
       if (!targetDef) return;
+
+      clearProbeTimer(productId);
 
       setProducts((prev) =>
         prev.map((item) =>
@@ -332,6 +679,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           })
         );
       }, 110);
+      probeTimersRef.current.set(productId, progressTimer);
 
       const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
       const nowIso = new Date().toISOString();
@@ -372,7 +720,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 parsed && (parsed.success === false || parsed.ok === false || parsed.error);
 
               if (!explicitFailure) {
-                clearInterval(progressTimer);
+                clearProbeTimer(productId);
                 setProducts((prev) =>
                   prev.map((item) =>
                     item.id === productId
@@ -414,7 +762,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           }
         }
 
-        clearInterval(progressTimer);
+        clearProbeTimer(productId);
 
         if (saw401Or403) {
           setProducts((prev) =>
@@ -454,43 +802,16 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           );
         }
       } finally {
-        clearInterval(progressTimer);
+        clearProbeTimer(productId);
         setLastFullScan(nowIso);
       }
     },
-    [token]
+    [clearProbeTimer, token]
   );
 
   const verifyAllProducts = useCallback(async () => {
     await Promise.all(PRODUCT_DEFINITIONS.map((p) => verifyProductApi(p.id)));
   }, [verifyProductApi]);
-
-  const fetchManualGiftCardOrders = useCallback(async () => {
-    setLoadingManualOrders(true);
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/gift-cards/manual-orders`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) return;
-      const data = await res.json().catch(() => null);
-      const rawList = Array.isArray(data)
-        ? data
-        : Array.isArray(data?.orders)
-        ? data.orders
-        : null;
-
-      if (rawList) {
-        const normalized = rawList
-          .map(normalizeManualOrder)
-          .filter(Boolean);
-        setManualOrders(normalized.length > 0 ? normalized : INITIAL_MANUAL_ORDERS);
-      }
-    } catch {
-      // Keep current manual orders if offline or backend route is unreachable
-    } finally {
-      setLoadingManualOrders(false);
-    }
-  }, [token]);
 
   const fetchContacts = useCallback(async () => {
     try {
@@ -516,117 +837,314 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
   useEffect(() => {
     fetchContacts();
-    fetchManualGiftCardOrders();
     verifyAllProducts();
-  }, [fetchContacts, fetchManualGiftCardOrders, verifyAllProducts]);
+  }, [fetchContacts, verifyAllProducts]);
 
-  // Handle client product verification & manual gift card sale submission
-  const handleProofFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setVerificationProof({
-        name: file.name,
-        sizeKb: Math.max(1, Math.round(file.size / 1024)),
-        url: typeof reader.result === 'string' ? reader.result : '',
-      });
+  // Load remote sell config override if present
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE_URL}/api/gift-cards/sell-config`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const remote = data.config || data.data || data;
+        if (remote && typeof remote === 'object' && Object.keys(remote).length > 0) {
+          const merged = normalizeGiftCardSellConfig({
+            ...readGiftCardSellConfig(),
+            ...remote,
+          });
+          setSellConfig(merged);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
     };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
+  }, []);
 
-  const handleSubmitManualGiftCardOrder = async (e) => {
-    e.preventDefault();
-    if (!clientName.trim() || !cardBrand.trim() || !faceValue.trim()) {
-      setOrderFeedback('Please enter client name, gift card brand, and face value.');
-      return;
-    }
+  // Load catalog products for the preview country
+  useEffect(() => {
+    if (!previewCountry) return;
+    const cached = readCachedCatalogProducts(previewCountry);
+    if (cached.length > 0) setCatalogProducts(cached);
 
-    setIsSubmittingOrder(true);
-    setOrderFeedback('');
-
-    const cleanCode = cardCode.trim();
-    const maskedCode = cleanCode
-      ? `XXXX-XXXX-${cleanCode.slice(-4).toUpperCase()}`
-      : 'MANUAL-ENTRY';
-
-    const newOrder = {
-      id: `GC-MAN-${Math.floor(1050 + Math.random() * 8900)}`,
-      clientName: clientName.trim(),
-      clientEmail: clientEmail.trim() || 'client@cardnext.ng',
-      cardBrand: cardBrand.trim(),
-      faceValue: faceValue.trim(),
-      payoutAmount: payoutAmount.trim() || 'Pending Admin Rate',
-      cardCodeMasked: maskedCode,
-      proofName: verificationProof?.name || 'No file uploaded',
-      proofUrl: verificationProof?.url || '',
-      notes:
-        clientNotes.trim() ||
-        'Submitted for manual gift card sale & product verification.',
-      status: 'pending_review',
-      submittedAt: new Date().toISOString(),
+    let active = true;
+    fetch(
+      `${API_BASE_URL}/api/gift-cards/buy/products?country_code=${encodeURIComponent(
+        previewCountry
+      )}`
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const list = Array.isArray(data) ? data : data?.data || data?.products || [];
+        if (Array.isArray(list) && list.length > 0) {
+          setCatalogProducts(
+            list.map((item, idx) => ({
+              id: String(item.product_id || `${item.product_name || 'gc'}-${idx}`),
+              name: item.product_name || item.brand_name || 'Gift Card',
+              brand: item.brand_name || 'Global',
+              category: item.category_name || 'Entertainment',
+              countryCode: previewCountry,
+              logo: item.logo_urls?.[0] || '🎁',
+              currency: item.currency_code || 'USD',
+              min: Number(item.min_recipient_denomination ?? 10),
+              max: Number(item.max_recipient_denomination ?? 500),
+              fixedDenominations: Array.isArray(item.fixed_recipient_denominations)
+                ? item.fixed_recipient_denominations
+                    .map(Number)
+                    .filter((n) => Number.isFinite(n) && n > 0)
+                : [],
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
     };
+  }, [previewCountry]);
 
-    let syncedWithBackend = false;
+  // Gift Card Sell page configurator handlers
+  const persistSellConfig = async (nextRaw, messageText = '') => {
+    const saved = saveGiftCardSellConfig(nextRaw);
+    setSellConfig(saved);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/gift-cards/manual-orders`, {
-        method: 'POST',
+      await fetch(`${API_BASE_URL}/api/gift-cards/sell-config`, {
+        method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ ...newOrder, cardCode: cleanCode || undefined }),
+        body: JSON.stringify({ config: saved }),
       });
-      syncedWithBackend = res.ok;
     } catch {
-      syncedWithBackend = false;
+      // LocalStorage & custom event propagate immediately
     }
+    if (messageText) setConfigFeedback(messageText);
+  };
 
-    setManualOrders((prev) => [newOrder, ...prev]);
-    setClientName('');
-    setClientEmail('');
-    setFaceValue('$100');
-    setPayoutAmount('');
-    setCardCode('');
-    setClientNotes('');
-    setVerificationProof(null);
-    setIsSubmittingOrder(false);
-    setOrderFeedback(
-      syncedWithBackend
-        ? `Submitted & synced ${newOrder.id} (${newOrder.cardBrand} · ${newOrder.faceValue}) for manual admin review.`
-        : `Queued ${newOrder.id} (${newOrder.cardBrand} · ${newOrder.faceValue}) locally for manual admin review (backend route not reachable).`
+  const toggleStepDrawer = (stepKey) => {
+    setOpenStepDrawer((prev) => (prev === stepKey ? null : stepKey));
+  };
+
+  const handleAddCountryOption = (e) => {
+    e.preventDefault();
+    const code = newCountryCode.trim().toUpperCase();
+    const name = newCountryName.trim();
+    if (!code || !name) {
+      setConfigFeedback('Enter both a country code and name to add an option.');
+      return;
+    }
+    const currMeta = (sellConfig.currencies || {})[(newCountryCurr || 'USD').toUpperCase()];
+    const nextCountries = [
+      ...(sellConfig.countries || []).filter((c) => c.code !== code),
+      {
+        code,
+        name,
+        flag: newCountryFlag.trim() || '🌍',
+        symbol: currMeta?.symbol || '$',
+        baseRate: Math.max(0.01, Number(newCountryBaseRate) || 1480),
+        defaultCurrency: (newCountryCurr || 'USD').toUpperCase(),
+        enabled: true,
+      },
+    ];
+    setNewCountryCode('');
+    setNewCountryName('');
+    setPreviewCountry(code);
+    setShowAddCountryInline(false);
+    persistSellConfig(
+      { ...sellConfig, countries: nextCountries },
+      `Added ${name} (${code}) to Step 02 Country dropdown.`
     );
   };
 
-  const handleUpdateManualOrderStatus = async (orderId, nextStatus) => {
-    let syncedWithBackend = false;
-    try {
-      const res = await fetch(
-        `${API_BASE_URL}/api/gift-cards/manual-orders/${encodeURIComponent(orderId)}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ status: nextStatus }),
-        }
-      );
-      syncedWithBackend = res.ok;
-    } catch {
-      syncedWithBackend = false;
-    }
-
-    setManualOrders((prev) =>
-      prev.map((ord) => (ord.id === orderId ? { ...ord, status: nextStatus } : ord))
-    );
-    setOrderFeedback(
-      `Order ${orderId} marked as ${
-        nextStatus === 'approved' ? 'APPROVED (Manual Sale Completed)' : 'REJECTED'
-      }${syncedWithBackend ? ' and synced with server.' : ' (local queue updated).'}`
+  const handleRemoveCountryOption = (code) => {
+    const filtered = (sellConfig.countries || []).filter((c) => c.code !== code);
+    persistSellConfig(
+      { ...sellConfig, countries: filtered },
+      `Removed country ${code} from Step 02 dropdown.`
     );
   };
+
+  const handleAddGiftCardOption = (e) => {
+    e.preventDefault();
+    if (!newCardName.trim()) {
+      setConfigFeedback('Enter a gift card name to add to Step 01 dropdown.');
+      return;
+    }
+    const fixedNums = parseNumberList(newCardFixedList);
+    const cardId = `custom_gc_${Date.now()}`;
+
+    const cardObj = {
+      id: cardId,
+      name: newCardName.trim(),
+      brand: (newCardBrand || newCardName).trim(),
+      category: newCardCategory.trim() || 'Admin Configured',
+      countryCode: (newCardCountry || previewCountry || 'US').toUpperCase(),
+      logo: newCardEmoji.trim() || '🎁',
+      currency: (newCardCurr || 'USD').toUpperCase(),
+      min: Math.max(1, Number(newCardMin) || 10),
+      max: Math.max(1, Number(newCardMax) || 500),
+      fixedDenominations: fixedNums,
+      desc:
+        newCardDesc.trim() ||
+        `Digital gift card for ${newCardName.trim()} configured via Admin.`,
+      isCustom: true,
+    };
+
+    const brandObj = {
+      id: cardId,
+      name: cardObj.name,
+      multiplier: 1.0,
+      etaMins: 8,
+      badge: cardObj.category,
+    };
+
+    setNewCardName('');
+    setNewCardBrand('');
+    setNewCardDesc('');
+    setSelectedEditableCardId(cardObj.id);
+    setShowAddCardInline(false);
+    persistSellConfig(
+      {
+        ...sellConfig,
+        customProducts: [cardObj, ...(sellConfig.customProducts || [])],
+        brands: [brandObj, ...(sellConfig.brands || [])],
+      },
+      `Added "${cardObj.name}" to Step 01 Gift Card dropdown.`
+    );
+  };
+
+  const handleUpdateCustomCard = (cardId, patch) => {
+    const nextCards = (sellConfig.customProducts || []).map((cp) =>
+      cp.id === cardId ? { ...cp, ...patch } : cp
+    );
+    const nextBrands = (sellConfig.brands || []).map((b) =>
+      b.id === cardId
+        ? {
+            ...b,
+            name: patch.name !== undefined ? patch.name : b.name,
+            badge: patch.category !== undefined ? patch.category : b.badge,
+          }
+        : b
+    );
+    persistSellConfig({ ...sellConfig, customProducts: nextCards, brands: nextBrands });
+  };
+
+  const handleRemoveCustomCard = (cardId, cardName) => {
+    const nextCards = (sellConfig.customProducts || []).filter((cp) => cp.id !== cardId);
+    const nextBrands = (sellConfig.brands || []).filter((b) => b.id !== cardId);
+    if (selectedEditableCardId === cardId) setSelectedEditableCardId('');
+    persistSellConfig(
+      { ...sellConfig, customProducts: nextCards, brands: nextBrands },
+      `Removed "${cardName}" from Step 01 Gift Card dropdown.`
+    );
+  };
+
+  const handleToggleHideProduct = (productId) => {
+    const idStr = String(productId);
+    const hidden = new Set((sellConfig.hiddenProductIds || []).map(String));
+    if (hidden.has(idStr)) {
+      hidden.delete(idStr);
+    } else {
+      hidden.add(idStr);
+    }
+    persistSellConfig(
+      { ...sellConfig, hiddenProductIds: Array.from(hidden) },
+      'Updated Step 01 gift card dropdown visibility.'
+    );
+  };
+
+  const handleAddCurrency = (e) => {
+    e.preventDefault();
+    const code = newCurrCode.trim().toUpperCase();
+    if (!code) {
+      setConfigFeedback('Enter a currency code (e.g. CAD, GHS).');
+      return;
+    }
+    const symbol = newCurrSymbol.trim() || code;
+    const rate = Math.max(0.0001, Number(newCurrRate) || 1);
+    const label = `${code} (${symbol})`;
+    const name = newCurrName.trim() || code;
+
+    setNewCurrCode('');
+    setNewCurrSymbol('');
+    setNewCurrRate('1');
+    setNewCurrName('');
+    setPreviewCurrency(code);
+    persistSellConfig(
+      {
+        ...sellConfig,
+        currencies: {
+          ...(sellConfig.currencies || {}),
+          [code]: { symbol, rate, label, name },
+        },
+      },
+      `Saved ${label} exchange rate.`
+    );
+  };
+
+  const activeCustomCard = useMemo(() => {
+    const list = sellConfig.customProducts || [];
+    if (!list.length) return null;
+    return list.find((c) => c.id === selectedEditableCardId) || list[0];
+  }, [sellConfig.customProducts, selectedEditableCardId]);
+
+  const activeCountryObj = useMemo(() => {
+    const list = sellConfig.countries || [];
+    return (
+      list.find((c) => c.code === previewCountry) ||
+      list[0] || {
+        code: 'US',
+        name: 'United States',
+        flag: '🇺🇸',
+        symbol: '$',
+        baseRate: 1480,
+        defaultCurrency: 'USD',
+      }
+    );
+  }, [sellConfig.countries, previewCountry]);
+
+  const activeCurrencyObj = useMemo(() => {
+    const map = sellConfig.currencies || {};
+    return (
+      map[previewCurrency] ||
+      map.NGN || { symbol: '₦', rate: 1500, label: 'NGN (₦)', name: 'Nigerian Naira' }
+    );
+  }, [sellConfig.currencies, previewCurrency]);
+
+  const previewPayoutAmount = useMemo(() => {
+    const rate = Number(activeCurrencyObj.rate || 1500);
+    const feeMultiplier = 1 + Number(sellConfig.feePercent || 0) / 100;
+    const amt = Math.max(0, Number(previewAmount) || 0);
+    return amt * rate * feeMultiplier;
+  }, [activeCurrencyObj, sellConfig.feePercent, previewAmount]);
+
+  const filteredCatalogForCountry = useMemo(() => {
+    const customForCountry = (sellConfig.customProducts || []).filter(
+      (c) => !previewCountry || c.countryCode === previewCountry
+    );
+    const combined = [...customForCountry, ...catalogProducts];
+    const q = catalogSearch.trim().toLowerCase();
+    if (!q) return combined;
+    return combined.filter(
+      (item) =>
+        String(item.name || '').toLowerCase().includes(q) ||
+        String(item.brand || '').toLowerCase().includes(q)
+    );
+  }, [sellConfig.customProducts, catalogProducts, previewCountry, catalogSearch]);
+
+  const activeQuickDenominations = useMemo(() => {
+    if (
+      activeCustomCard &&
+      Array.isArray(activeCustomCard.fixedDenominations) &&
+      activeCustomCard.fixedDenominations.length > 0
+    ) {
+      return activeCustomCard.fixedDenominations;
+    }
+    return [25, 50, 100, 200];
+  }, [activeCustomCard]);
 
   const extractSessionId = (contactMsg) => {
     if (!contactMsg) return null;
@@ -855,11 +1373,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
     [products]
   );
 
-  const pendingManualCount = useMemo(
-    () => manualOrders.filter((o) => o.status === 'pending_review').length,
-    [manualOrders]
-  );
-
   const visibleProducts = useMemo(() => {
     if (selectedProductView === 'all') return products;
     return products.filter((p) => p.id === selectedProductView);
@@ -985,18 +1498,23 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
   const pageHeading =
     activeTab === 'overview'
       ? 'Product API Overview'
-      : activeTab === 'giftcard-manual'
-      ? 'Product · Manual Gift Card & Verification'
+      : activeTab === 'giftcard-sell-config'
+      ? 'Gift Card Sell · Step-by-Step Studio'
       : activeTab === 'products'
-      ? 'Travel · eSIM · Wallet · Gift Cards'
+      ? 'Travel · eSIM · Wallet · Cards · Gift Cards · Bills · Crypto'
       : 'Inbox';
 
   const pageSubtitle =
     activeTab === 'messages'
       ? 'Conversations grouped by visitor or session. New messages refresh automatically.'
-      : activeTab === 'giftcard-manual'
-      ? 'Upload client product verification proof and process manual gift card sales as admin.'
+      : activeTab === 'giftcard-sell-config'
+      ? 'Mirrors the user Gift Card Sell step-by-step dropdown flow — click any step to expand and edit options live.'
       : 'Separate product views with accurate live API connection checks and loading telemetry.';
+
+  const hiddenProductSet = useMemo(
+    () => new Set((sellConfig.hiddenProductIds || []).map(String)),
+    [sellConfig.hiddenProductIds]
+  );
 
   return (
     <div className="cn-admin-shell">
@@ -1480,22 +1998,30 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           background: #ffe4e2;
         }
 
-        .cn-success-btn {
-          height: 32px;
-          padding: 0 11px;
-          border-radius: 9px;
-          background: #e9f8f0;
-          border: 1px solid #bcead3;
-          color: #139768;
-          font-size: 11px;
-          font-weight: 800;
+        .cn-minus-btn {
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
+          background: #fdf6ec;
+          border: 1px solid #e7d4b3;
+          color: var(--cn-brown);
           display: inline-flex;
           align-items: center;
-          gap: 5px;
+          justify-content: center;
+          flex-shrink: 0;
+          transition: all 0.15s ease;
         }
 
-        .cn-success-btn:hover {
-          background: #d4f2e2;
+        .cn-minus-btn:hover {
+          background: #f7e6c4;
+          border-color: var(--cn-brown-mid);
+          color: var(--cn-brown-dark);
+        }
+
+        .cn-minus-btn.is-danger:hover {
+          background: #ffe4e2;
+          border-color: #f3b5b0;
+          color: #c53030;
         }
 
         /* Banner & Product Grid */
@@ -1640,40 +2166,175 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           border: 1px solid #e2ddd4;
         }
 
-        /* Manual Gift Card & Verification Layout */
-        .cn-manual-grid {
-          display: grid;
-          grid-template-columns: repeat(1, minmax(0, 1fr));
-          gap: 18px;
+        /* Exact User-Mirrored Single-Column Step-by-Step Dropdown Flow */
+        .cn-wizard-stage {
+          max-width: 580px;
+          width: 100%;
+          margin: 6px auto 24px;
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
         }
 
-        @media (min-width: 960px) {
-          .cn-manual-grid {
-            grid-template-columns: 420px minmax(0, 1fr);
-            align-items: start;
-          }
+        .cn-wizard-pillbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
         }
 
-        .cn-panel {
+        .cn-wizard-currency-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 8px 13px;
+          border-radius: 12px;
           background: #ffffff;
-          border: 1px solid var(--cn-border);
+          border: 1px solid #e6ddd0;
+          box-shadow: 0 4px 14px rgba(37, 30, 22, 0.04);
+          font-size: 12px;
+          font-weight: 800;
+          color: #202633;
+        }
+
+        .cn-wizard-rate-pill {
+          flex: 1;
+          padding: 9px 16px;
+          border-radius: 12px;
+          background: linear-gradient(135deg, #5a2c12 0%, #3d1f10 100%);
+          color: #f3c77c;
+          font-size: 12px;
+          font-weight: 800;
+          text-align: right;
+          box-shadow: 0 6px 18px rgba(61, 31, 16, 0.16);
+          border: 1px solid rgba(243, 199, 124, 0.25);
+        }
+
+        .cn-step-box {
+          background: #ffffff;
+          border: 1px solid #e7dfd1;
           border-radius: 18px;
-          padding: 20px;
-          box-shadow: var(--cn-shadow);
+          padding: 16px 18px;
+          box-shadow: 0 6px 20px rgba(61, 31, 16, 0.04);
+          transition: border-color 0.16s ease, box-shadow 0.16s ease;
+        }
+
+        .cn-step-box.is-open {
+          border-color: #c8a87e;
+          box-shadow: 0 12px 28px rgba(61, 31, 16, 0.08);
+        }
+
+        .cn-step-label-center {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          font-size: 11px;
+          font-weight: 800;
+          color: #5b626d;
+          margin-bottom: 10px;
+          text-align: center;
+        }
+
+        .cn-dropdown-trigger {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 11px 14px;
+          border-radius: 12px;
+          background: #fcfbf9;
+          border: 1px solid #e4dccf;
+          color: #202633;
+          text-align: left;
+          transition: all 0.15s ease;
+        }
+
+        .cn-dropdown-trigger:hover {
+          border-color: var(--cn-brown-mid);
+          background: #faf6ef;
+        }
+
+        .cn-dropdown-badge {
+          width: 26px;
+          height: 26px;
+          border-radius: 7px;
+          background: #3d1f10;
+          color: #f3c77c;
+          font-size: 12px;
+          font-weight: 900;
+          display: grid;
+          place-items: center;
+          flex-shrink: 0;
+        }
+
+        .cn-step-drawer {
+          margin-top: 12px;
+          padding-top: 12px;
+          border-top: 1px dashed #e6ddd0;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .cn-choice-chip {
+          flex: 1;
+          min-width: 64px;
+          padding: 8px 10px;
+          border-radius: 10px;
+          background: #f9f7f3;
+          border: 1px solid #e5ddd0;
+          color: #3f4654;
+          font-size: 11.5px;
+          font-weight: 750;
+          text-align: center;
+          transition: all 0.14s ease;
+        }
+
+        .cn-choice-chip.is-selected {
+          background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%);
+          color: #ffffff;
+          border-color: #3d1f10;
+          box-shadow: 0 4px 12px rgba(61, 31, 16, 0.16);
+        }
+
+        .cn-payout-bar {
+          background: linear-gradient(135deg, #5c2d12 0%, #3d1f10 100%);
+          color: #ffffff;
+          border-radius: 13px;
+          padding: 13px 16px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          border: 1px solid rgba(243, 199, 124, 0.3);
         }
 
         .cn-field-label {
           display: block;
-          font-size: 11px;
+          font-size: 10.5px;
           font-weight: 800;
-          color: #3d1f10;
-          margin-bottom: 5px;
+          color: #5b626d;
+          margin-bottom: 4px;
         }
 
         .cn-field-input {
           width: 100%;
-          padding: 9px 12px;
-          font-size: 12.5px;
+          padding: 8px 11px;
+          font-size: 12px;
+        }
+
+        .cn-option-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 8px 11px;
+          border-radius: 11px;
+          background: #faf8f4;
+          border: 1px solid #ece4d6;
+          font-size: 12px;
         }
 
         /* Inbox & Chat Modal */
@@ -2515,12 +3176,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
               </span>
             </button>
 
-            {/* Product Sidebar Section with Gift Card Manual Workflow */}
             <button
               type="button"
               onClick={() => setProductMenuExpanded((prev) => !prev)}
               className={`cn-nav-btn ${
-                activeTab === 'giftcard-manual' ? 'is-active' : ''
+                activeTab === 'giftcard-sell-config' ? 'is-active' : ''
               }`}
             >
               <span className="cn-nav-left">
@@ -2528,11 +3188,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 <span>Product</span>
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                {pendingManualCount > 0 && (
-                  <span className="cn-nav-pill tabular-nums">
-                    {pendingManualCount}
-                  </span>
-                )}
+                <span className="cn-nav-pill tabular-nums">
+                  {(sellConfig.customProducts || []).length}
+                </span>
                 {productMenuExpanded ? (
                   <ChevronDown size={14} />
                 ) : (
@@ -2545,23 +3203,22 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
               <div className="cn-subnav-box">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('giftcard-manual')}
+                  onClick={() => setActiveTab('giftcard-sell-config')}
                   className={`cn-subnav-btn ${
-                    activeTab === 'giftcard-manual' ? 'is-active' : ''
+                    activeTab === 'giftcard-sell-config' ? 'is-active' : ''
                   }`}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                     <Gift size={13} />
-                    <span>Gift Card</span>
+                    <span>Gift Card Sell</span>
                   </span>
                   <span className="cn-nav-pill tabular-nums">
-                    {manualOrders.length}
+                    {(sellConfig.customProducts || []).length}
                   </span>
                 </button>
               </div>
             )}
 
-            {/* Separate Product API Views */}
             {PRODUCT_DEFINITIONS.map((prod) => {
               const IconComp = prod.icon;
               const liveState = products.find((p) => p.id === prod.id);
@@ -2704,19 +3361,19 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab('giftcard-manual');
+                    setActiveTab('giftcard-sell-config');
                     setMobileSidebarOpen(false);
                   }}
                   className={`cn-nav-btn ${
-                    activeTab === 'giftcard-manual' ? 'is-active' : ''
+                    activeTab === 'giftcard-sell-config' ? 'is-active' : ''
                   }`}
                 >
                   <span className="cn-nav-left">
                     <Package size={16} />
-                    <span>Product · Gift Card</span>
+                    <span>Product · Gift Card Sell</span>
                   </span>
                   <span className="cn-nav-pill tabular-nums">
-                    {pendingManualCount}
+                    {(sellConfig.customProducts || []).length}
                   </span>
                 </button>
 
@@ -2821,16 +3478,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
             <div className="cn-header-actions">
               <button
                 type="button"
-                onClick={() => setActiveTab('giftcard-manual')}
+                onClick={() => setActiveTab('giftcard-sell-config')}
                 className="cn-icon-btn"
               >
                 <Gift size={14} />
-                <span>Gift Card</span>
-                {pendingManualCount > 0 && (
-                  <span className="cn-badge-dot tabular-nums">
-                    {pendingManualCount}
-                  </span>
-                )}
+                <span>Gift Card Sell</span>
               </button>
 
               <button
@@ -2852,20 +3504,17 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 type="button"
                 onClick={() => {
                   fetchContacts();
-                  fetchManualGiftCardOrders();
                   verifyAllProducts();
                 }}
-                disabled={anyLoading || loadingManualOrders}
+                disabled={anyLoading}
                 className="cn-icon-btn"
               >
                 <RefreshCw
                   size={14}
-                  className={anyLoading || loadingManualOrders ? 'cn-spin' : ''}
+                  className={anyLoading ? 'cn-spin' : ''}
                 />
                 <span>
-                  {anyLoading || loadingManualOrders
-                    ? 'Checking...'
-                    : 'Check All APIs'}
+                  {anyLoading ? 'Checking...' : 'Check All APIs'}
                 </span>
               </button>
 
@@ -2951,7 +3600,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   <span>
                     {anyLoading
                       ? 'Running Live Probes...'
-                      : 'Verify All 4 Products'}
+                      : `Verify All ${products.length} Products`}
                   </span>
                 </button>
               </section>
@@ -2970,7 +3619,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       : 'cn-secondary-btn'
                   }
                 >
-                  All 4 Products ({products.length})
+                  All {products.length} Products ({products.length})
                 </button>
 
                 {products.map((prod) => {
@@ -3214,483 +3863,1010 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
             </>
           )}
 
-          {/* Product -> Gift Card: Client Verification Upload & Manual Gift Card Sale (Admin) */}
-          {activeTab === 'giftcard-manual' && (
-            <div className="cn-manual-grid">
-              {/* Left: Client Product Verification Upload & Manual Gift Card Entry */}
-              <section className="cn-panel">
+          {/* Product -> Gift Card Sell Exact Single-Column Step-by-Step Dropdown Studio */}
+          {activeTab === 'giftcard-sell-config' && (
+            <div className="cn-wizard-stage">
+              {configFeedback && (
                 <div
                   style={{
+                    padding: '10px 14px',
+                    borderRadius: 12,
+                    background: '#fff8eb',
+                    border: '1px solid #e7d5b2',
+                    fontSize: 12,
+                    fontWeight: 750,
+                    color: '#713b17',
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'space-between',
                     gap: 10,
-                    marginBottom: 14,
                   }}
                 >
-                  <div
-                    className="cn-product-icon"
+                  <span>{configFeedback}</span>
+                  <button
+                    type="button"
+                    className="cn-minus-btn"
+                    title="Dismiss notice"
+                    aria-label="Dismiss notice"
+                    onClick={() => setConfigFeedback('')}
+                  >
+                    <Minus size={13} />
+                  </button>
+                </div>
+              )}
+
+              {/* Top Currency & Rate Bar */}
+              <div className="cn-wizard-pillbar">
+                <div className="cn-wizard-currency-pill">
+                  <select
+                    aria-label="Preview payout currency"
+                    value={previewCurrency}
+                    onChange={(e) => setPreviewCurrency(e.target.value)}
                     style={{
-                      background:
-                        'linear-gradient(135deg, #542a12 0%, #8c522b 100%)',
+                      border: 'none',
+                      padding: 0,
+                      fontWeight: 800,
+                      fontSize: 12,
+                      background: 'transparent',
+                      cursor: 'pointer',
                     }}
                   >
-                    <Upload size={18} />
-                  </div>
-                  <div>
-                    <h2 style={{ margin: 0, fontSize: 16, fontWeight: 850 }}>
-                      Product Verification & Manual Gift Card
-                    </h2>
-                    <p
-                      style={{
-                        margin: '2px 0 0',
-                        fontSize: 11.5,
-                        color: '#858b95',
-                      }}
-                    >
-                      Upload verification proof for a client and queue a manual
-                      gift card sale for admin completion.
-                    </p>
-                  </div>
+                    {Object.entries(sellConfig.currencies || {}).map(([code, meta]) => (
+                      <option key={code} value={code}>
+                        {meta?.label || `${code} (${meta?.symbol || code})`}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {orderFeedback && (
-                  <div
-                    style={{
-                      marginBottom: 14,
-                      padding: '10px 12px',
-                      borderRadius: 11,
-                      background: '#faf5eb',
-                      border: '1px solid #e7d5b2',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      color: '#713b17',
-                    }}
-                  >
-                    {orderFeedback}
-                  </div>
-                )}
+                <div className="cn-wizard-rate-pill tabular-nums">
+                  1 USD = {activeCurrencyObj.symbol}
+                  {Number(activeCurrencyObj.rate || 1500).toLocaleString()}
+                </div>
 
-                <form
-                  onSubmit={handleSubmitManualGiftCardOrder}
-                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                <button
+                  type="button"
+                  title="Reset Gift Card Sell page to defaults"
+                  aria-label="Reset Gift Card Sell page to defaults"
+                  onClick={() =>
+                    persistSellConfig(
+                      normalizeGiftCardSellConfig({}),
+                      'Reset Gift Card Sell page configuration to defaults.'
+                    )
+                  }
+                  className="cn-secondary-btn"
+                  style={{ height: 36, padding: '0 10px' }}
                 >
-                  <div>
-                    <label
-                      className="cn-field-label"
-                      htmlFor="cn-gc-client-name"
-                    >
-                      Client Name
-                    </label>
-                    <input
-                      id="cn-gc-client-name"
-                      type="text"
-                      value={clientName}
-                      onChange={(e) => setClientName(e.target.value)}
-                      placeholder="e.g. Tunde Adeyemi"
-                      className="cn-field-input"
-                    />
-                  </div>
+                  <RotateCcw size={13} />
+                </button>
+              </div>
 
-                  <div>
-                    <label
-                      className="cn-field-label"
-                      htmlFor="cn-gc-client-email"
-                    >
-                      Client Email
-                    </label>
-                    <input
-                      id="cn-gc-client-email"
-                      type="email"
-                      value={clientEmail}
-                      onChange={(e) => setClientEmail(e.target.value)}
-                      placeholder="client@example.com"
-                      className="cn-field-input"
-                    />
-                  </div>
+              {/* STEP 01 · Select Gift Card */}
+              <section
+                className={`cn-step-box ${openStepDrawer === 'step1' ? 'is-open' : ''}`}
+              >
+                <div className="cn-step-label-center">
+                  <Gift size={13} style={{ color: '#713b17' }} />
+                  <span>Step 01 · Select Gift Card</span>
+                </div>
 
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                      gap: 10,
-                    }}
-                  >
-                    <div>
-                      <label
-                        className="cn-field-label"
-                        htmlFor="cn-gc-brand"
-                      >
-                        Gift Card Brand
-                      </label>
-                      <select
-                        id="cn-gc-brand"
-                        value={cardBrand}
-                        onChange={(e) => setCardBrand(e.target.value)}
-                        className="cn-field-input"
-                      >
-                        <option value="Apple Gift Card">Apple Gift Card</option>
-                        <option value="Amazon Gift Card">
-                          Amazon Gift Card
-                        </option>
-                        <option value="Steam Wallet Code">
-                          Steam Wallet Code
-                        </option>
-                        <option value="Google Play Card">
-                          Google Play Card
-                        </option>
-                        <option value="Xbox / PlayStation">
-                          Xbox / PlayStation
-                        </option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label
-                        className="cn-field-label"
-                        htmlFor="cn-gc-value"
-                      >
-                        Card Value
-                      </label>
-                      <input
-                        id="cn-gc-value"
-                        type="text"
-                        value={faceValue}
-                        onChange={(e) => setFaceValue(e.target.value)}
-                        placeholder="$100"
-                        className="cn-field-input"
-                      />
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                      gap: 10,
-                    }}
-                  >
-                    <div>
-                      <label className="cn-field-label" htmlFor="cn-gc-code">
-                        Gift Card Code / Serial
-                      </label>
-                      <input
-                        id="cn-gc-code"
-                        type="text"
-                        value={cardCode}
-                        onChange={(e) => setCardCode(e.target.value)}
-                        placeholder="Optional for manual check"
-                        className="cn-field-input"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        className="cn-field-label"
-                        htmlFor="cn-gc-payout"
-                      >
-                        Manual Payout / Rate
-                      </label>
-                      <input
-                        id="cn-gc-payout"
-                        type="text"
-                        value={payoutAmount}
-                        onChange={(e) => setPayoutAmount(e.target.value)}
-                        placeholder="e.g. ₦158,000"
-                        className="cn-field-input"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="cn-field-label">
-                      Upload Client Product Verification (Receipt / ID / Card
-                      Photo)
+                <button
+                  type="button"
+                  className="cn-dropdown-trigger"
+                  onClick={() => toggleStepDrawer('step1')}
+                  aria-expanded={openStepDrawer === 'step1'}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <span className="cn-dropdown-badge">
+                      {activeCustomCard?.logo || 'GC'}
                     </span>
-                    <label
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '10px 12px',
-                        borderRadius: 11,
-                        border: '1px dashed #c8b59b',
-                        background: '#fcfaf6',
-                        cursor: 'pointer',
-                        fontSize: 12,
-                        color: '#713b17',
-                        fontWeight: 700,
-                      }}
-                    >
-                      <span
+                    <div style={{ minWidth: 0 }}>
+                      <div
                         style={{
+                          fontSize: 13.5,
+                          fontWeight: 800,
+                          color: '#202633',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {verificationProof
-                          ? `${verificationProof.name} (${verificationProof.sizeKb} KB)`
-                          : 'Choose verification image or document...'}
-                      </span>
-                      <Upload size={15} style={{ flexShrink: 0 }} />
-                      <input
-                        type="file"
-                        accept="image/*,.pdf"
-                        onChange={handleProofFileChange}
-                        style={{ display: 'none' }}
-                      />
-                    </label>
+                        {activeCustomCard
+                          ? activeCustomCard.name
+                          : `Select Gift Card (${filteredCatalogForCountry.length} options)`}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#858b95' }}>
+                        {activeCustomCard
+                          ? `${activeCustomCard.brand} · ${activeCustomCard.currency} ${activeCustomCard.min}–${activeCustomCard.max}`
+                          : 'Click to add, edit, or hide dropdown gift cards'}
+                      </div>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="cn-field-label" htmlFor="cn-gc-notes">
-                      Verification / Manual Sale Notes
-                    </label>
-                    <textarea
-                      id="cn-gc-notes"
-                      rows={3}
-                      value={clientNotes}
-                      onChange={(e) => setClientNotes(e.target.value)}
-                      placeholder="Add instructions or verification details for admin..."
-                      className="cn-field-input"
-                      style={{ resize: 'vertical' }}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 750,
+                        color: '#8c522b',
+                      }}
+                    >
+                      {(sellConfig.customProducts || []).length} custom
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      style={{
+                        color: '#713b17',
+                        transform:
+                          openStepDrawer === 'step1' ? 'rotate(180deg)' : 'rotate(0deg)',
+                        transition: 'transform 0.16s ease',
+                      }}
                     />
                   </div>
+                </button>
 
-                  <button
-                    type="submit"
-                    disabled={isSubmittingOrder}
-                    className="cn-primary-btn"
-                    style={{
-                      width: '100%',
-                      justifyContent: 'center',
-                      height: 42,
-                    }}
-                  >
-                    <ShieldCheck size={15} />
-                    <span>
-                      {isSubmittingOrder
-                        ? 'Submitting...'
-                        : 'Submit Verification & Manual Gift Card Sale'}
-                    </span>
-                  </button>
-                </form>
+                {openStepDrawer === 'step1' && (
+                  <div className="cn-step-drawer">
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 11, fontWeight: 800, color: '#3d1f10' }}>
+                        Custom &amp; Active Dropdown Cards
+                      </span>
+                      <button
+                        type="button"
+                        className="cn-primary-btn"
+                        style={{ height: 30, padding: '0 11px', fontSize: 11 }}
+                        onClick={() => setShowAddCardInline((v) => !v)}
+                      >
+                        {showAddCardInline ? <Minus size={12} /> : <Plus size={12} />}
+                        <span>{showAddCardInline ? 'Close Form' : 'New Card'}</span>
+                      </button>
+                    </div>
+
+                    {showAddCardInline && (
+                      <form
+                        onSubmit={handleAddGiftCardOption}
+                        style={{
+                          padding: 12,
+                          borderRadius: 13,
+                          background: '#faf8f4',
+                          border: '1px solid #e6ddd0',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'grid', gridTemplateColumns: '56px 1fr 1fr', gap: 7 }}>
+                          <div>
+                            <label className="cn-field-label">Icon</label>
+                            <input
+                              type="text"
+                              className="cn-field-input"
+                              value={newCardEmoji}
+                              onChange={(e) => setNewCardEmoji(e.target.value)}
+                            />
+                          </div>
+                          <div>
+                            <label className="cn-field-label">Card Name</label>
+                            <input
+                              type="text"
+                              placeholder="Apple Gift Card US"
+                              className="cn-field-input"
+                              value={newCardName}
+                              onChange={(e) => setNewCardName(e.target.value)}
+                            />
+                          </div>
+                          <div>
+                            <label className="cn-field-label">Brand</label>
+                            <input
+                              type="text"
+                              placeholder="Apple"
+                              className="cn-field-input"
+                              value={newCardBrand}
+                              onChange={(e) => {
+                                setNewCardBrand(e.target.value);
+                                setNewCardCategory(e.target.value || 'Gift Cards');
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 84px', gap: 7 }}>
+                          <div>
+                            <label className="cn-field-label">Country</label>
+                            <select
+                              className="cn-field-input"
+                              value={newCardCountry}
+                              onChange={(e) => setNewCardCountry(e.target.value)}
+                            >
+                              {(sellConfig.countries || []).map((c) => (
+                                <option key={c.code} value={c.code}>
+                                  {c.flag} {c.name} ({c.code})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="cn-field-label">Currency</label>
+                            <select
+                              className="cn-field-input"
+                              value={newCardCurr}
+                              onChange={(e) => setNewCardCurr(e.target.value)}
+                            >
+                              <option value="USD">USD</option>
+                              <option value="NGN">NGN</option>
+                              <option value="EUR">EUR</option>
+                              <option value="GBP">GBP</option>
+                              <option value="CAD">CAD</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 7 }}>
+                          <div>
+                            <label className="cn-field-label">Min</label>
+                            <input
+                              type="number"
+                              className="cn-field-input"
+                              value={newCardMin}
+                              onChange={(e) => setNewCardMin(e.target.value)}
+                            />
+                          </div>
+                          <div>
+                            <label className="cn-field-label">Max</label>
+                            <input
+                              type="number"
+                              className="cn-field-input"
+                              value={newCardMax}
+                              onChange={(e) => setNewCardMax(e.target.value)}
+                            />
+                          </div>
+                          <div>
+                            <label className="cn-field-label">Quick Values</label>
+                            <input
+                              type="text"
+                              placeholder="25, 50, 100"
+                              className="cn-field-input"
+                              value={newCardFixedList}
+                              onChange={(e) => setNewCardFixedList(e.target.value)}
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="cn-field-label">Description</label>
+                          <input
+                            type="text"
+                            placeholder="Optional note shown under card details"
+                            className="cn-field-input"
+                            value={newCardDesc}
+                            onChange={(e) => setNewCardDesc(e.target.value)}
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          className="cn-primary-btn"
+                          style={{ height: 34, justifyContent: 'center' }}
+                        >
+                          <Plus size={13} />
+                          <span>Add to Step 01 Dropdown</span>
+                        </button>
+                      </form>
+                    )}
+
+                    {(sellConfig.customProducts || []).length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {sellConfig.customProducts.map((cp) => {
+                          const isSelected = activeCustomCard?.id === cp.id;
+                          return (
+                            <div
+                              key={cp.id}
+                              className="cn-option-row"
+                              style={{
+                                borderColor: isSelected ? '#8c522b' : '#ece4d6',
+                                background: isSelected ? '#f8f2e8' : '#faf8f4',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setSelectedEditableCardId(cp.id)}
+                                style={{
+                                  flex: 1,
+                                  textAlign: 'left',
+                                  background: 'transparent',
+                                  color: '#202633',
+                                  fontWeight: 750,
+                                  padding: 0,
+                                }}
+                              >
+                                {cp.logo} {cp.name}{' '}
+                                <span style={{ color: '#858b95', fontWeight: 600 }}>
+                                  ({cp.countryCode} · {cp.currency} {cp.min}–{cp.max})
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                className="cn-minus-btn is-danger"
+                                style={{ width: 26, height: 26 }}
+                                title={`Remove ${cp.name}`}
+                                aria-label={`Remove ${cp.name}`}
+                                onClick={() => handleRemoveCustomCard(cp.id, cp.name)}
+                              >
+                                <Minus size={12} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {activeCustomCard && (
+                      <div
+                        style={{
+                          padding: 11,
+                          borderRadius: 12,
+                          background: '#fcfbf9',
+                          border: '1px solid #e7dfd1',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: '#8c522b' }}>
+                          EDITING SELECTED CARD: {activeCustomCard.name}
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '52px 1fr 1fr', gap: 7 }}>
+                          <input
+                            type="text"
+                            aria-label="Card icon"
+                            className="cn-field-input"
+                            value={activeCustomCard.logo || '🎁'}
+                            onChange={(e) =>
+                              handleUpdateCustomCard(activeCustomCard.id, {
+                                logo: e.target.value,
+                              })
+                            }
+                          />
+                          <input
+                            type="text"
+                            aria-label="Card name"
+                            className="cn-field-input"
+                            value={activeCustomCard.name || ''}
+                            onChange={(e) =>
+                              handleUpdateCustomCard(activeCustomCard.id, {
+                                name: e.target.value,
+                              })
+                            }
+                          />
+                          <input
+                            type="text"
+                            aria-label="Quick values"
+                            placeholder="25, 50, 100"
+                            className="cn-field-input"
+                            value={(activeCustomCard.fixedDenominations || []).join(', ')}
+                            onChange={(e) =>
+                              handleUpdateCustomCard(activeCustomCard.id, {
+                                fixedDenominations: parseNumberList(e.target.value),
+                              })
+                            }
+                          />
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 2fr', gap: 7 }}>
+                          <input
+                            type="number"
+                            aria-label="Min value"
+                            className="cn-field-input"
+                            value={activeCustomCard.min ?? 10}
+                            onChange={(e) =>
+                              handleUpdateCustomCard(activeCustomCard.id, {
+                                min: Math.max(1, Number(e.target.value) || 10),
+                              })
+                            }
+                          />
+                          <input
+                            type="number"
+                            aria-label="Max value"
+                            className="cn-field-input"
+                            value={activeCustomCard.max ?? 500}
+                            onChange={(e) =>
+                              handleUpdateCustomCard(activeCustomCard.id, {
+                                max: Math.max(1, Number(e.target.value) || 500),
+                              })
+                            }
+                          />
+                          <input
+                            type="text"
+                            aria-label="Card description"
+                            placeholder="Description"
+                            className="cn-field-input"
+                            value={activeCustomCard.desc || ''}
+                            onChange={(e) =>
+                              handleUpdateCustomCard(activeCustomCard.id, {
+                                desc: e.target.value,
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div>
+                      <input
+                        type="text"
+                        className="cn-field-input"
+                        placeholder={`Filter ${previewCountry} catalog cards to show/hide...`}
+                        style={{ marginBottom: 6 }}
+                        value={catalogSearch}
+                        onChange={(e) => setCatalogSearch(e.target.value)}
+                      />
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 5,
+                          maxHeight: 150,
+                          overflowY: 'auto',
+                        }}
+                      >
+                        {filteredCatalogForCountry.slice(0, 18).map((item) => {
+                          const idStr = String(item.id);
+                          const isHidden = hiddenProductSet.has(idStr);
+                          return (
+                            <div key={idStr} className="cn-option-row" style={{ padding: '6px 10px' }}>
+                              <span
+                                style={{
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {item.name} ({item.currency})
+                              </span>
+                              <button
+                                type="button"
+                                className="cn-secondary-btn"
+                                style={{ height: 24, padding: '0 8px', fontSize: 10 }}
+                                onClick={() => handleToggleHideProduct(idStr)}
+                              >
+                                {isHidden ? 'Hidden' : 'Visible'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </section>
 
-              {/* Right: Admin Manual Gift Card Sales & Verification Queue */}
-              <section className="cn-panel">
+              {/* STEP 02 · Select Country */}
+              <section
+                className={`cn-step-box ${openStepDrawer === 'step2' ? 'is-open' : ''}`}
+              >
+                <div className="cn-step-label-center">
+                  <Globe size={13} style={{ color: '#713b17' }} />
+                  <span>Step 02 · Select Country</span>
+                </div>
+
+                <button
+                  type="button"
+                  className="cn-dropdown-trigger"
+                  onClick={() => toggleStepDrawer('step2')}
+                  aria-expanded={openStepDrawer === 'step2'}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span style={{ fontSize: 16 }}>{activeCountryObj.flag}</span>
+                    <span style={{ fontSize: 13.5, fontWeight: 800 }}>
+                      {activeCountryObj.name}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 11.5, fontWeight: 800, color: '#858b95' }}>
+                      {activeCountryObj.code}
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      style={{
+                        color: '#713b17',
+                        transform:
+                          openStepDrawer === 'step2' ? 'rotate(180deg)' : 'rotate(0deg)',
+                        transition: 'transform 0.16s ease',
+                      }}
+                    />
+                  </div>
+                </button>
+
+                {openStepDrawer === 'step2' && (
+                  <div className="cn-step-drawer">
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <span style={{ fontSize: 11, fontWeight: 800, color: '#3d1f10' }}>
+                        Available Countries ({(sellConfig.countries || []).length})
+                      </span>
+                      <button
+                        type="button"
+                        className="cn-primary-btn"
+                        style={{ height: 28, padding: '0 10px', fontSize: 11 }}
+                        onClick={() => setShowAddCountryInline((v) => !v)}
+                      >
+                        {showAddCountryInline ? <Minus size={12} /> : <Plus size={12} />}
+                        <span>{showAddCountryInline ? 'Close' : 'Add Country'}</span>
+                      </button>
+                    </div>
+
+                    {showAddCountryInline && (
+                      <form
+                        onSubmit={handleAddCountryOption}
+                        style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}
+                      >
+                        <input
+                          type="text"
+                          placeholder="Flag"
+                          style={{ width: 50, padding: '7px 8px', fontSize: 12 }}
+                          value={newCountryFlag}
+                          onChange={(e) => setNewCountryFlag(e.target.value)}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Code"
+                          style={{ width: 64, padding: '7px 8px', fontSize: 12 }}
+                          value={newCountryCode}
+                          onChange={(e) => setNewCountryCode(e.target.value)}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Country name"
+                          style={{ flex: 1, minWidth: 110, padding: '7px 9px', fontSize: 12 }}
+                          value={newCountryName}
+                          onChange={(e) => setNewCountryName(e.target.value)}
+                        />
+                        <select
+                          style={{ width: 74, padding: '7px 6px', fontSize: 12 }}
+                          value={newCountryCurr}
+                          onChange={(e) => setNewCountryCurr(e.target.value)}
+                        >
+                          <option value="USD">USD</option>
+                          <option value="NGN">NGN</option>
+                          <option value="EUR">EUR</option>
+                          <option value="GBP">GBP</option>
+                          <option value="CAD">CAD</option>
+                        </select>
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="Base rate"
+                          style={{ width: 84, padding: '7px 8px', fontSize: 12 }}
+                          value={newCountryBaseRate}
+                          onChange={(e) => setNewCountryBaseRate(e.target.value)}
+                        />
+                        <button type="submit" className="cn-primary-btn" style={{ height: 33 }}>
+                          <Plus size={13} /> Save
+                        </button>
+                      </form>
+                    )}
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        maxHeight: 200,
+                        overflowY: 'auto',
+                      }}
+                    >
+                      {(sellConfig.countries || []).map((c) => (
+                        <div key={c.code} className="cn-option-row">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewCountry(c.code)}
+                            style={{
+                              flex: 1,
+                              textAlign: 'left',
+                              background: 'transparent',
+                              color: '#202633',
+                              fontWeight: previewCountry === c.code ? 850 : 650,
+                              padding: 0,
+                            }}
+                          >
+                            {c.flag} {c.name}{' '}
+                            <span style={{ color: '#858b95' }}>
+                              ({c.code} · {c.defaultCurrency})
+                            </span>
+                          </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="cn-secondary-btn"
+                              style={{ height: 24, padding: '0 8px', fontSize: 10 }}
+                              onClick={() =>
+                                persistSellConfig({
+                                  ...sellConfig,
+                                  countries: sellConfig.countries.map((item) =>
+                                    item.code === c.code
+                                      ? { ...item, enabled: item.enabled === false }
+                                      : item
+                                  ),
+                                })
+                              }
+                            >
+                              {c.enabled === false ? 'Hidden' : 'Active'}
+                            </button>
+                            <button
+                              type="button"
+                              className="cn-minus-btn is-danger"
+                              style={{ width: 24, height: 24 }}
+                              title={`Remove ${c.name}`}
+                              aria-label={`Remove ${c.name}`}
+                              onClick={() => handleRemoveCountryOption(c.code)}
+                            >
+                              <Minus size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* STEP 03 · Card & Redemption Details */}
+              <section className="cn-step-box is-open">
                 <div
                   style={{
                     display: 'flex',
-                    flexWrap: 'wrap',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: 10,
-                    marginBottom: 16,
+                    marginBottom: 12,
                   }}
                 >
-                  <div>
-                    <h2 style={{ margin: 0, fontSize: 16, fontWeight: 850 }}>
-                      Admin Manual Gift Card Queue
-                    </h2>
-                    <p
-                      style={{
-                        margin: '2px 0 0',
-                        fontSize: 11.5,
-                        color: '#858b95',
-                      }}
-                    >
-                      Manual gift card sales are processed directly by admin after
-                      verifying uploaded client proof.
-                    </p>
+                  <div style={{ width: 28 }} />
+                  <div className="cn-step-label-center" style={{ marginBottom: 0 }}>
+                    <CreditCard size={13} style={{ color: '#713b17' }} />
+                    <span>Step 03 · Card &amp; Redemption Details</span>
                   </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <button
-                      type="button"
-                      onClick={fetchManualGiftCardOrders}
-                      disabled={loadingManualOrders}
-                      className="cn-secondary-btn"
-                      style={{ height: 28, padding: '0 9px', fontSize: 10.5 }}
-                    >
-                      <RefreshCw
-                        size={11}
-                        className={loadingManualOrders ? 'cn-spin' : ''}
-                      />
-                      <span>Sync</span>
-                    </button>
-                    <span className="cn-pill cn-pill-gold tabular-nums">
-                      {pendingManualCount} Pending
-                    </span>
-                    <span className="cn-pill cn-pill-green tabular-nums">
-                      {manualOrders.filter((o) => o.status === 'approved').length}{' '}
-                      Completed
-                    </span>
-                  </div>
+                  <button
+                    type="button"
+                    className="cn-minus-btn"
+                    title="Toggle rate, fee & copy settings"
+                    aria-label="Toggle rate, fee & copy settings"
+                    onClick={() => toggleStepDrawer('step3')}
+                  >
+                    <SlidersHorizontal size={13} />
+                  </button>
                 </div>
 
                 <div
-                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 10,
+                    marginBottom: 12,
+                  }}
                 >
-                  {manualOrders.map((ord) => {
-                    const statusBadge =
-                      ord.status === 'approved'
-                        ? { cls: 'cn-pill-green', label: 'APPROVED · MANUAL SALE DONE' }
-                        : ord.status === 'rejected'
-                        ? { cls: 'cn-pill-red', label: 'REJECTED' }
-                        : { cls: 'cn-pill-gold', label: 'PENDING ADMIN ACTION' };
+                  <div>
+                    <label className="cn-field-label">Format</label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {['E-Code', 'Physical Card'].map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() => setPreviewFormat(fmt)}
+                          className={`cn-choice-chip ${
+                            previewFormat === fmt ? 'is-selected' : ''
+                          }`}
+                        >
+                          {fmt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-                    return (
-                      <article
-                        key={ord.id}
-                        style={{
-                          padding: 16,
-                          borderRadius: 14,
-                          background: '#faf9f6',
-                          border: '1px solid #e9e2d5',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 10,
-                        }}
+                  <div>
+                    <label className="cn-field-label" htmlFor="step3-amount-input">
+                      Amount (USD)
+                    </label>
+                    <input
+                      id="step3-amount-input"
+                      type="number"
+                      min="1"
+                      className="cn-field-input tabular-nums"
+                      style={{ fontWeight: 800, height: 35 }}
+                      value={previewAmount}
+                      onChange={(e) =>
+                        setPreviewAmount(Math.max(0, Number(e.target.value) || 0))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 12 }}>
+                  <label className="cn-field-label">Quick Amount</label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {activeQuickDenominations.map((amt) => {
+                      const isPicked = Number(previewAmount) === Number(amt);
+                      return (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => setPreviewAmount(amt)}
+                          className={`cn-choice-chip tabular-nums ${
+                            isPicked ? 'is-selected' : ''
+                          }`}
+                        >
+                          <div>${amt}</div>
+                          <div style={{ fontSize: 9.5, opacity: 0.8 }}>
+                            {activeCurrencyObj.symbol}
+                            {(
+                              amt *
+                              Number(activeCurrencyObj.rate || 1500) *
+                              (1 + Number(sellConfig.feePercent || 0) / 100)
+                            ).toLocaleString()}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="cn-payout-bar" style={{ marginBottom: 12 }}>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 750, color: '#f3c77c' }}>
+                      Estimated Payout ({activeCurrencyObj.label})
+                    </div>
+                    <div style={{ fontSize: 10.5, opacity: 0.8, marginTop: 2 }}>
+                      {sellConfig.promoBadge || 'Instant Settlement'}
+                    </div>
+                  </div>
+                  <div
+                    className="tabular-nums"
+                    style={{ fontSize: 16, fontWeight: 900, color: '#ffffff' }}
+                  >
+                    {activeCurrencyObj.symbol}
+                    {previewPayoutAmount.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 12 }}>
+                  <label className="cn-field-label">Redemption Method</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {['Instant Wallet', 'Bank Transfer', 'Crypto Payout'].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPreviewMethod(m)}
+                        className={`cn-choice-chip ${
+                          previewMethod === m ? 'is-selected' : ''
+                        }`}
                       >
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 8,
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {openStepDrawer === 'step3' && (
+                  <div className="cn-step-drawer">
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1fr 1fr',
+                        gap: 8,
+                      }}
+                    >
+                      <div>
+                        <label className="cn-field-label" htmlFor="step3-ngn-rate">
+                          {previewCurrency} Rate (per 1 USD)
+                        </label>
+                        <input
+                          id="step3-ngn-rate"
+                          type="number"
+                          step="0.01"
+                          className="cn-field-input"
+                          value={activeCurrencyObj.rate ?? 1500}
+                          onChange={(e) => {
+                            const rate = Math.max(0.0001, Number(e.target.value) || 1);
+                            persistSellConfig({
+                              ...sellConfig,
+                              currencies: {
+                                ...sellConfig.currencies,
+                                [previewCurrency]: {
+                                  ...activeCurrencyObj,
+                                  rate,
+                                },
+                              },
+                            });
                           }}
-                        >
-                          <div>
-                            <strong style={{ fontSize: 13.5, fontWeight: 850 }}>
-                              {ord.cardBrand} · {ord.faceValue}
-                            </strong>
-                            <span
-                              style={{
-                                marginLeft: 8,
-                                fontSize: 11,
-                                fontFamily: 'monospace',
-                                color: '#713b17',
-                                fontWeight: 700,
-                              }}
-                            >
-                              {ord.id}
-                            </span>
-                          </div>
+                        />
+                      </div>
+                      <div>
+                        <label className="cn-field-label" htmlFor="step3-fee-pct">
+                          Markup / Fee (%)
+                        </label>
+                        <input
+                          id="step3-fee-pct"
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          className="cn-field-input"
+                          value={sellConfig.feePercent ?? 0}
+                          onChange={(e) =>
+                            persistSellConfig({
+                              ...sellConfig,
+                              feePercent: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
 
-                          <span className={`cn-pill ${statusBadge.cls}`}>
-                            {statusBadge.label}
-                          </span>
-                        </div>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1fr 1fr',
+                        gap: 8,
+                      }}
+                    >
+                      <div>
+                        <label className="cn-field-label" htmlFor="step3-badge-input">
+                          Settlement Badge
+                        </label>
+                        <input
+                          id="step3-badge-input"
+                          type="text"
+                          className="cn-field-input"
+                          value={sellConfig.promoBadge || ''}
+                          onChange={(e) =>
+                            persistSellConfig({
+                              ...sellConfig,
+                              promoBadge: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="cn-field-label" htmlFor="step3-sub-input">
+                          Delivery Note
+                        </label>
+                        <input
+                          id="step3-sub-input"
+                          type="text"
+                          className="cn-field-input"
+                          value={sellConfig.deliverySubtitle || ''}
+                          onChange={(e) =>
+                            persistSellConfig({
+                              ...sellConfig,
+                              deliverySubtitle: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
 
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            gap: 14,
-                            fontSize: 12,
-                            color: '#3f4654',
-                          }}
-                        >
-                          <span>
-                            <strong>Client:</strong> {ord.clientName} (
-                            {ord.clientEmail})
-                          </span>
-                          <span>
-                            <strong>Payout:</strong> {ord.payoutAmount}
-                          </span>
-                          <span>
-                            <strong>Code:</strong> <code>{ord.cardCodeMasked}</code>
-                          </span>
-                        </div>
+                    <div>
+                      <label className="cn-field-label" htmlFor="step3-shield-input">
+                        Footer Assurance Copy
+                      </label>
+                      <input
+                        id="step3-shield-input"
+                        type="text"
+                        className="cn-field-input"
+                        value={sellConfig.shieldText || ''}
+                        onChange={(e) =>
+                          persistSellConfig({
+                            ...sellConfig,
+                            shieldText: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
 
-                        <p
-                          style={{
-                            margin: 0,
-                            fontSize: 12,
-                            color: '#5b626d',
-                            lineHeight: 1.45,
-                          }}
-                        >
-                          {ord.notes}
-                        </p>
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 7,
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        color: '#3d1f10',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={sellConfig.allowCustomAmount !== false}
+                        onChange={(e) =>
+                          persistSellConfig({
+                            ...sellConfig,
+                            allowCustomAmount: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Allow custom face-value input on user page</span>
+                    </label>
 
-                        <div
-                          style={{
-                            paddingTop: 10,
-                            borderTop: '1px solid #ece5d8',
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 8,
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              fontSize: 11.5,
-                            }}
-                          >
-                            <span style={{ color: '#713b17', fontWeight: 700 }}>
-                              Proof: {ord.proofName}
-                            </span>
-                            {ord.proofUrl &&
-                              ord.proofUrl.startsWith('data:image') && (
-                                <button
-                                  type="button"
-                                  onClick={() => setLightboxImg(ord.proofUrl)}
-                                  className="cn-secondary-btn"
-                                  style={{
-                                    height: 28,
-                                    padding: '0 9px',
-                                    fontSize: 10.5,
-                                  }}
-                                >
-                                  Preview Proof
-                                </button>
-                              )}
-                          </div>
+                    <form
+                      onSubmit={handleAddCurrency}
+                      style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="CAD"
+                        style={{ width: 64, padding: '7px 8px', fontSize: 12 }}
+                        value={newCurrCode}
+                        onChange={(e) => setNewCurrCode(e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        placeholder="C$"
+                        style={{ width: 56, padding: '7px 8px', fontSize: 12 }}
+                        value={newCurrSymbol}
+                        onChange={(e) => setNewCurrSymbol(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Rate"
+                        style={{ width: 88, padding: '7px 8px', fontSize: 12 }}
+                        value={newCurrRate}
+                        onChange={(e) => setNewCurrRate(e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Currency name"
+                        style={{ flex: 1, minWidth: 100, padding: '7px 8px', fontSize: 12 }}
+                        value={newCurrName}
+                        onChange={(e) => setNewCurrName(e.target.value)}
+                      />
+                      <button type="submit" className="cn-secondary-btn" style={{ height: 33 }}>
+                        <Plus size={12} /> Rate
+                      </button>
+                    </form>
+                  </div>
+                )}
 
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 6,
-                            }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleUpdateManualOrderStatus(ord.id, 'approved')
-                              }
-                              disabled={ord.status === 'approved'}
-                              className="cn-success-btn"
-                            >
-                              <Check size={13} />
-                              <span>Approve Sale</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleUpdateManualOrderStatus(ord.id, 'rejected')
-                              }
-                              disabled={ord.status === 'rejected'}
-                              className="cn-danger-btn"
-                              style={{ height: 32 }}
-                            >
-                              <XCircle size={13} />
-                              <span>Reject</span>
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: '11px 14px',
+                    borderRadius: 12,
+                    background: 'linear-gradient(135deg, #713b17 0%, #3d1f10 100%)',
+                    color: '#ffffff',
+                    fontSize: 12.5,
+                    fontWeight: 800,
+                    textAlign: 'center',
+                  }}
+                >
+                  Live User View · {sellConfig.promoBadge || 'Sell Gift Card Now'}
+                </div>
+
+                <div
+                  style={{
+                    marginTop: 8,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 5,
+                    fontSize: 10.5,
+                    color: '#858b95',
+                  }}
+                >
+                  <ShieldCheck size={12} style={{ color: '#713b17' }} />
+                  <span>{sellConfig.shieldText || '256-bit encrypted · Instant settlement'}</span>
                 </div>
               </section>
             </div>

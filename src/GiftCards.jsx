@@ -16,28 +16,50 @@ import {
   Gift,
   X,
   History,
-  RefreshCw
+  RefreshCw,
+  SlidersHorizontal,
+  Plus,
+  Trash2,
+  RotateCcw,
+  Sparkles
 } from "lucide-react";
 
 const API_BASE =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE) ||
   "http://localhost:5000";
 
-const CURRENCIES = {
+const DEFAULT_CURRENCIES = {
   NGN: { symbol: "₦", rate: 1500, label: "NGN (₦)", name: "Nigerian Naira" },
   USD: { symbol: "$", rate: 1, label: "USD ($)", name: "US Dollar" },
   EUR: { symbol: "€", rate: 0.92, label: "EUR (€)", name: "Euro" },
   GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" }
 };
 
-const BUY_COUNTRIES = [
-  { code: "US", name: "United States", flag: "🇺🇸", defaultCurrency: "USD" },
-  { code: "NG", name: "Nigeria", flag: "🇳🇬", defaultCurrency: "NGN" },
-  { code: "GB", name: "United Kingdom", flag: "🇬🇧", defaultCurrency: "GBP" },
-  { code: "CA", name: "Canada", flag: "🇨🇦", defaultCurrency: "CAD" },
-  { code: "DE", name: "Germany", flag: "🇩🇪", defaultCurrency: "EUR" },
-  { code: "FR", name: "France", flag: "🇫🇷", defaultCurrency: "EUR" }
+const DEFAULT_BUY_COUNTRIES = [
+  { code: "US", name: "United States", flag: "🇺🇸", defaultCurrency: "USD", enabled: true },
+  { code: "NG", name: "Nigeria", flag: "🇳🇬", defaultCurrency: "NGN", enabled: true },
+  { code: "GB", name: "United Kingdom", flag: "🇬🇧", defaultCurrency: "GBP", enabled: true },
+  { code: "CA", name: "Canada", flag: "🇨🇦", defaultCurrency: "CAD", enabled: true },
+  { code: "DE", name: "Germany", flag: "🇩🇪", defaultCurrency: "EUR", enabled: true },
+  { code: "FR", name: "France", flag: "🇫🇷", defaultCurrency: "EUR", enabled: true }
 ];
+
+const DEFAULT_BUY_CONFIG = {
+  promoBadge: "Instant Digital Delivery",
+  deliverySubtitle: "Instant Code / PIN Delivery",
+  shieldText: "Instant code/PIN delivery & wallet sync",
+  feePercent: 0,
+  allowCustomAmount: true,
+  countries: DEFAULT_BUY_COUNTRIES,
+  currencies: DEFAULT_CURRENCIES,
+  customProducts: [],
+  hiddenProductIds: [],
+  denominationOverrides: {},
+  updatedAt: 0
+};
+
+const BUY_CONFIG_STORAGE_KEY = "cardnext_giftcard_buy_config_v1";
+const BUY_CONFIG_EVENT = "cardnext:giftcard-buy-config-updated";
 
 const CATALOG_CACHE_PREFIX = "cardnext_giftcards_catalog_v2_";
 const CATALOG_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -45,12 +67,146 @@ const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 const USER_SYNC_COOLDOWN_MS = 15000;
 
+async function safeParseJson(res) {
+  if (!res) return null;
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeGiftCardBuyConfig(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const mergedCurrencies = { ...DEFAULT_CURRENCIES };
+  if (src.currencies && typeof src.currencies === "object") {
+    Object.entries(src.currencies).forEach(([code, val]) => {
+      if (val && typeof val === "object") {
+        const rateNum = Number(val.rate);
+        mergedCurrencies[code] = {
+          symbol: val.symbol || DEFAULT_CURRENCIES[code]?.symbol || "$",
+          rate:
+            Number.isFinite(rateNum) && rateNum > 0
+              ? rateNum
+              : DEFAULT_CURRENCIES[code]?.rate || 1,
+          label: val.label || `${code} (${val.symbol || "$"})`,
+          name: val.name || DEFAULT_CURRENCIES[code]?.name || code
+        };
+      }
+    });
+  }
+
+  const rawCountries =
+    Array.isArray(src.countries) && src.countries.length > 0
+      ? src.countries
+      : DEFAULT_BUY_COUNTRIES;
+
+  const normalizedCountries = rawCountries
+    .map((c) => ({
+      code: String(c?.code || "").trim().toUpperCase(),
+      name: String(c?.name || "").trim(),
+      flag: String(c?.flag || "🌍").trim(),
+      defaultCurrency: String(c?.defaultCurrency || "USD").trim().toUpperCase(),
+      enabled: c?.enabled !== false
+    }))
+    .filter((c) => c.code && c.name);
+
+  const customProducts = Array.isArray(src.customProducts)
+    ? src.customProducts
+        .map((p, idx) => ({
+          id: String(p?.id || `custom_gc_${idx + 1}`),
+          name: String(p?.name || "").trim(),
+          brand: String(p?.brand || p?.name || "CardNEXT").trim(),
+          category: String(p?.category || "Featured").trim(),
+          countryCode: String(p?.countryCode || "US").trim().toUpperCase(),
+          logo: String(p?.logo || "🎁").trim(),
+          currency: String(p?.currency || "USD").trim().toUpperCase(),
+          min: Math.max(1, Number(p?.min ?? 10) || 10),
+          max: Math.max(1, Number(p?.max ?? 500) || 500),
+          fixedDenominations: Array.isArray(p?.fixedDenominations)
+            ? p.fixedDenominations
+                .map(Number)
+                .filter((n) => Number.isFinite(n) && n > 0)
+            : [],
+          desc:
+            String(p?.desc || "").trim() ||
+            `Instant digital gift card for ${p?.brand || p?.name || "selected brand"}.`,
+          isCustom: true
+        }))
+        .filter((p) => p.name)
+    : [];
+
+  const updatedAt =
+    typeof src.updatedAt === "number"
+      ? src.updatedAt
+      : Date.parse(src.updatedAt || "") || 0;
+
+  return {
+    promoBadge:
+      typeof src.promoBadge === "string" && src.promoBadge.trim()
+        ? src.promoBadge.trim()
+        : DEFAULT_BUY_CONFIG.promoBadge,
+    deliverySubtitle:
+      typeof src.deliverySubtitle === "string" && src.deliverySubtitle.trim()
+        ? src.deliverySubtitle.trim()
+        : DEFAULT_BUY_CONFIG.deliverySubtitle,
+    shieldText:
+      typeof src.shieldText === "string" && src.shieldText.trim()
+        ? src.shieldText.trim()
+        : DEFAULT_BUY_CONFIG.shieldText,
+    feePercent: Math.max(0, Number(src.feePercent ?? 0) || 0),
+    allowCustomAmount: src.allowCustomAmount !== false,
+    countries:
+      normalizedCountries.length > 0 ? normalizedCountries : DEFAULT_BUY_COUNTRIES,
+    currencies: mergedCurrencies,
+    customProducts,
+    hiddenProductIds: Array.isArray(src.hiddenProductIds)
+      ? src.hiddenProductIds.map(String)
+      : [],
+    denominationOverrides:
+      src.denominationOverrides && typeof src.denominationOverrides === "object"
+        ? src.denominationOverrides
+        : {},
+    updatedAt
+  };
+}
+
+export function readGiftCardBuyConfig() {
+  try {
+    const raw = localStorage.getItem(BUY_CONFIG_STORAGE_KEY);
+    if (!raw) return normalizeGiftCardBuyConfig(DEFAULT_BUY_CONFIG);
+    return normalizeGiftCardBuyConfig(JSON.parse(raw));
+  } catch {
+    return normalizeGiftCardBuyConfig(DEFAULT_BUY_CONFIG);
+  }
+}
+
+export function saveGiftCardBuyConfig(nextConfig) {
+  const normalized = normalizeGiftCardBuyConfig({
+    ...nextConfig,
+    updatedAt: Date.now()
+  });
+  try {
+    localStorage.setItem(BUY_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {}
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(BUY_CONFIG_EVENT, { detail: normalized })
+    );
+  }
+  return normalized;
+}
+
 const readCatalogCache = (countryCode = "US") => {
   try {
     const raw = localStorage.getItem(`${CATALOG_CACHE_PREFIX}${countryCode}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.items) || typeof parsed.cachedAt !== "number") {
+    if (
+      !parsed ||
+      !Array.isArray(parsed.items) ||
+      typeof parsed.cachedAt !== "number"
+    ) {
       return null;
     }
     return {
@@ -121,31 +277,41 @@ function parseMetadataObj(rawMeta) {
 function isGiftCardBuyTx(tx) {
   if (!tx || typeof tx !== "object") return false;
   const meta = parseMetadataObj(tx.metadata);
-  const typeStr = String(tx.type || tx.transaction_type || meta.serviceType || "")
+  if (meta.tradeType === "sell" || meta.sellOrder === true) return false;
+  if (meta.serviceType === "gift_card_sell") return false;
+
+  const typeStr = String(
+    tx.type || tx.transaction_type || meta.serviceType || ""
+  )
     .trim()
     .toLowerCase();
   const descStr = String(tx.description || meta.description || "").toLowerCase();
 
-  if (typeStr.includes("sell")) return false;
+  if (typeStr.includes("sell") || descStr.includes("sell")) return false;
   if (
     typeStr === "gift_card_purchase" ||
     typeStr === "giftcard_purchase" ||
     typeStr === "gift_card_buy" ||
     typeStr === "giftcard_buy" ||
     typeStr === "gift_card" ||
+    meta.tradeType === "buy" ||
     meta.serviceType === "gift_card" ||
     meta.productName ||
     meta.product_id
   ) {
     return true;
   }
-  return descStr.includes("gift card") && !descStr.includes("sell");
+  return descStr.includes("gift card");
 }
 
 function normalizeGiftCardBuyTx(tx, idx = 0) {
   const meta = parseMetadataObj(tx.metadata);
   const rawDate =
-    tx.created_at || tx.createdAt || tx.dateTime || tx.date || new Date().toISOString();
+    tx.created_at ||
+    tx.createdAt ||
+    tx.dateTime ||
+    tx.date ||
+    new Date().toISOString();
   const parsedDate = new Date(rawDate);
   const hasValidDate = !Number.isNaN(parsedDate.getTime());
 
@@ -153,6 +319,7 @@ function normalizeGiftCardBuyTx(tx, idx = 0) {
     meta.priceNgn ??
       meta.price_ngn ??
       meta.amount_ngn ??
+      tx.price_ngn ??
       tx.priceNGN ??
       tx.amountNGN ??
       tx.amount ??
@@ -160,7 +327,12 @@ function normalizeGiftCardBuyTx(tx, idx = 0) {
   );
 
   const faceAmount = Number(
-    meta.faceAmount ?? meta.face_amount ?? meta.denomination ?? tx.faceAmount ?? 0
+    meta.faceAmount ??
+      meta.face_amount ??
+      meta.denomination ??
+      tx.faceAmount ??
+      tx.amount ??
+      0
   );
 
   const currency = String(
@@ -170,8 +342,8 @@ function normalizeGiftCardBuyTx(tx, idx = 0) {
   const productName =
     meta.productName ||
     meta.product_name ||
-    tx.productName ||
     tx.product_name ||
+    tx.productName ||
     tx.description ||
     "Digital Gift Card";
 
@@ -179,8 +351,8 @@ function normalizeGiftCardBuyTx(tx, idx = 0) {
     meta.giftCode ||
     meta.gift_code ||
     meta.code ||
-    tx.giftCode ||
     tx.gift_code ||
+    tx.giftCode ||
     tx.code ||
     "Pending Gateway Code";
 
@@ -195,7 +367,7 @@ function normalizeGiftCardBuyTx(tx, idx = 0) {
   return {
     id: String(tx.id || reference || `gc-hist-${idx}`),
     reference,
-    productId: meta.productId || meta.product_id || "",
+    productId: meta.productId || meta.product_id || tx.product_id || "",
     productName,
     brand: meta.brandName || meta.brand_name || productName,
     countryName: meta.countryName || meta.country_name || meta.country_code || "",
@@ -226,7 +398,9 @@ function extractGiftCardHistoryFromPayload(payload) {
   ];
 
   const rawList = candidates.find((arr) => Array.isArray(arr)) || [];
-  const filtered = rawList.filter(isGiftCardBuyTx).map(normalizeGiftCardBuyTx);
+  const filtered = rawList
+    .filter(isGiftCardBuyTx)
+    .map(normalizeGiftCardBuyTx);
 
   const seen = new Set();
   return filtered
@@ -250,7 +424,11 @@ function readCachedGiftCardHistory() {
   }
 }
 
-function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null) {
+function syncWalletCacheAndEvent(
+  nextBalanceNGN,
+  txRecord = null,
+  ngnRate = 1500
+) {
   const numericBal = Number(nextBalanceNGN || 0);
   let existing = {};
   try {
@@ -262,14 +440,16 @@ function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null) {
   const nextBalObj = {
     ...prevBalObj,
     walletBalance: numericBal,
-    netWorthUSD: numericBal / CURRENCIES.NGN.rate,
+    netWorthUSD: numericBal / (ngnRate || 1500),
     liquidity: `₦${numericBal.toLocaleString(undefined, {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2
     })}`
   };
 
-  const existingTxs = Array.isArray(existing.transactions) ? existing.transactions : [];
+  const existingTxs = Array.isArray(existing.transactions)
+    ? existing.transactions
+    : [];
   const nextTxs = txRecord
     ? [
         txRecord,
@@ -376,7 +556,9 @@ function extractClaimUrlFromResult(result, fallbackDesc = "") {
   const safeDirect = extractSafeUrl(candidate);
   if (safeDirect) return safeDirect;
 
-  const urlMatch = String(fallbackDesc || "").match(/https?:\/\/[^\s)"'<>]+/i);
+  const urlMatch = String(fallbackDesc || "").match(
+    /https?:\/\/[^\s)"'<>]+/i
+  );
   return urlMatch ? extractSafeUrl(urlMatch[0]) : "";
 }
 
@@ -385,9 +567,32 @@ export default function GiftCardsPage({
   isGuestPreview = false,
   onGuestAction,
   onRequireAuth,
-  onWalletSync
+  onWalletSync,
+  allowUserConfigEdit = true
 }) {
   const isGuest = Boolean(isGuestPreview || !currentUser);
+
+  // Live editable Buy configuration synced with backend & localStorage
+  const [buyConfig, setBuyConfig] = useState(() => readGiftCardBuyConfig());
+  const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [editorStatusMsg, setEditorStatusMsg] = useState("");
+  const [draftConfig, setDraftConfig] = useState(() => readGiftCardBuyConfig());
+
+  // New dropdown item draft fields inside editor
+  const [newCountryCode, setNewCountryCode] = useState("");
+  const [newCountryName, setNewCountryName] = useState("");
+  const [newCountryFlag, setNewCountryFlag] = useState("🌍");
+  const [newCountryCurr, setNewCountryCurr] = useState("USD");
+
+  const [newCardName, setNewCardName] = useState("");
+  const [newCardBrand, setNewCardBrand] = useState("");
+  const [newCardCountry, setNewCardCountry] = useState("US");
+  const [newCardCurr, setNewCardCurr] = useState("USD");
+  const [newCardMin, setNewCardMin] = useState("10");
+  const [newCardMax, setNewCardMax] = useState("500");
+  const [newCardFixedList, setNewCardFixedList] = useState("25, 50, 100");
+  const [newCardEmoji, setNewCardEmoji] = useState("🎁");
+  const [newCardDesc, setNewCardDesc] = useState("");
 
   const [userId, setUserId] = useState(() =>
     isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)
@@ -404,7 +609,7 @@ export default function GiftCardsPage({
   const countryRef = useRef(null);
 
   // Step 2: Select Gift Card
-  const [giftProducts, setGiftProducts] = useState([]);
+  const [apiGiftProducts, setApiGiftProducts] = useState([]);
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
   const [apiError, setApiError] = useState("");
   const [selectedProduct, setSelectedProduct] = useState(null);
@@ -438,13 +643,170 @@ export default function GiftCardsPage({
   const [copiedCodeKey, setCopiedCodeKey] = useState("");
 
   const calcTimeoutRef = useRef(null);
+  const copyTimerRef = useRef(null);
+  const closeEditorTimerRef = useRef(null);
   const lastUserSyncRef = useRef(0);
   const isMountedRef = useRef(true);
+  const isEditorOpenRef = useRef(false);
+
+  useEffect(() => {
+    isEditorOpenRef.current = isEditorOpen;
+  }, [isEditorOpen]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (calcTimeoutRef.current) clearTimeout(calcTimeoutRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (closeEditorTimerRef.current) clearTimeout(closeEditorTimerRef.current);
+    };
+  }, []);
+
+  const activeCurrencies = useMemo(
+    () => buyConfig.currencies || DEFAULT_CURRENCIES,
+    [buyConfig.currencies]
+  );
+
+  const activeCountries = useMemo(
+    () =>
+      (buyConfig.countries || DEFAULT_BUY_COUNTRIES).filter(
+        (c) => c.enabled !== false
+      ),
+    [buyConfig.countries]
+  );
 
   const selectedCountry = useMemo(
-    () => BUY_COUNTRIES.find((c) => c.code === selectedCountryCode) || null,
-    [selectedCountryCode]
+    () => activeCountries.find((c) => c.code === selectedCountryCode) || null,
+    [activeCountries, selectedCountryCode]
   );
+
+  const giftProducts = useMemo(() => {
+    const hiddenSet = new Set(buyConfig.hiddenProductIds || []);
+    const overrides = buyConfig.denominationOverrides || {};
+    const matchingCustom = (buyConfig.customProducts || [])
+      .filter((p) => !selectedCountryCode || p.countryCode === selectedCountryCode)
+      .filter((p) => !hiddenSet.has(String(p.id)));
+
+    const filteredApi = apiGiftProducts
+      .filter((p) => !hiddenSet.has(String(p.id)))
+      .map((p) => {
+        const ov = overrides[String(p.id)];
+        if (!ov) return p;
+        const fixedList = Array.isArray(ov.fixedDenominations)
+          ? ov.fixedDenominations
+              .map(Number)
+              .filter((n) => Number.isFinite(n) && n > 0)
+          : p.fixedDenominations;
+        return {
+          ...p,
+          min: Number(ov.min ?? p.min) || p.min,
+          max: Number(ov.max ?? p.max) || p.max,
+          fixedDenominations: fixedList
+        };
+      });
+
+    return [...matchingCustom, ...filteredApi];
+  }, [apiGiftProducts, buyConfig, selectedCountryCode]);
+
+  // Keep selectedProduct synced with live config edits or clear if disabled/hidden
+  useEffect(() => {
+    if (!selectedProduct) return;
+    if (
+      selectedCountryCode &&
+      !activeCountries.some((c) => c.code === selectedCountryCode)
+    ) {
+      setSelectedCountryCode("");
+      setSelectedProduct(null);
+      return;
+    }
+    const updated = giftProducts.find(
+      (p) => String(p.id) === String(selectedProduct.id)
+    );
+    if (updated) {
+      setSelectedProduct(updated);
+    } else if (
+      (buyConfig.hiddenProductIds || []).includes(String(selectedProduct.id)) ||
+      (selectedProduct.isCustom &&
+        selectedCountryCode &&
+        selectedProduct.countryCode !== selectedCountryCode)
+    ) {
+      setSelectedProduct(null);
+    }
+  }, [
+    giftProducts,
+    selectedProduct,
+    buyConfig.hiddenProductIds,
+    selectedCountryCode,
+    activeCountries
+  ]);
+
+  // Listen to live Buy config updates once and fetch backend buy-config safely
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const applyConfig = (rawCfg) => {
+      if (!isMountedRef.current) return;
+      const next = normalizeGiftCardBuyConfig(rawCfg);
+      setBuyConfig((prev) => {
+        if (
+          prev.updatedAt &&
+          next.updatedAt &&
+          next.updatedAt < prev.updatedAt
+        ) {
+          return prev;
+        }
+        return next;
+      });
+      if (!isEditorOpenRef.current) {
+        setDraftConfig(next);
+      }
+    };
+
+    const handleConfigEvent = (e) => {
+      applyConfig(e?.detail || readGiftCardBuyConfig());
+    };
+
+    const handleStorageEvent = (e) => {
+      if (e.key === BUY_CONFIG_STORAGE_KEY) {
+        applyConfig(readGiftCardBuyConfig());
+      }
+    };
+
+    window.addEventListener(BUY_CONFIG_EVENT, handleConfigEvent);
+    window.addEventListener("storage", handleStorageEvent);
+
+    fetch(`${API_BASE}/api/gift-cards/buy-config`, {
+      signal: controller.signal,
+      cache: "no-store"
+    })
+      .then((res) => (res.ok ? safeParseJson(res) : null))
+      .then((data) => {
+        if (!isMountedRef.current || !data) return;
+        const remoteCfg = data.config || data.data || data;
+        if (
+          remoteCfg &&
+          typeof remoteCfg === "object" &&
+          Object.keys(remoteCfg).length > 0
+        ) {
+          applyConfig({
+            ...readGiftCardBuyConfig(),
+            ...remoteCfg
+          });
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          // Fallback to local config already loaded
+        }
+      });
+
+    return () => {
+      controller.abort();
+      window.removeEventListener(BUY_CONFIG_EVENT, handleConfigEvent);
+      window.removeEventListener("storage", handleStorageEvent);
+    };
+  }, []);
 
   const triggerAuthPrompt = useCallback(
     (actionLabel = "gift card actions") => {
@@ -459,13 +821,6 @@ export default function GiftCardsPage({
     [onGuestAction, onRequireAuth]
   );
 
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
-
   const copyVoucherCode = useCallback(async (codeValue, keyId) => {
     if (!codeValue) return;
     try {
@@ -473,7 +828,8 @@ export default function GiftCardsPage({
     } catch {}
     if (!isMountedRef.current) return;
     setCopiedCodeKey(keyId);
-    setTimeout(() => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
       if (isMountedRef.current) {
         setCopiedCodeKey((prev) => (prev === keyId ? "" : prev));
       }
@@ -489,7 +845,10 @@ export default function GiftCardsPage({
 
   useEffect(() => {
     const onOutsideClick = (e) => {
-      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(e.target)) {
+      if (
+        currencyDropdownRef.current &&
+        !currencyDropdownRef.current.contains(e.target)
+      ) {
         setIsCurrencyDropdownOpen(false);
       }
       if (countryRef.current && !countryRef.current.contains(e.target)) {
@@ -516,105 +875,126 @@ export default function GiftCardsPage({
       } else {
         setBuyHistory(readCachedGiftCardHistory());
       }
+      if (detail && detail.walletBalance !== undefined) {
+        const numericBal = Number(detail.walletBalance);
+        if (Number.isFinite(numericBal)) {
+          setUserBalance(numericBal);
+        }
+      }
     };
     window.addEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
-    return () => window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
+    return () =>
+      window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
   }, [isGuest]);
+
+  const ngnRate = activeCurrencies.NGN?.rate || DEFAULT_CURRENCIES.NGN.rate;
+  const feeMultiplier =
+    1 + Math.max(0, Number(buyConfig.feePercent || 0)) / 100;
 
   const formatFromNGN = useCallback(
     (amountInNGN) => {
       const numericNGN = Number(amountInNGN || 0);
-      const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-      const inUSD = numericNGN / CURRENCIES.NGN.rate;
-      const converted = inUSD * curr.rate;
+      const curr = activeCurrencies[currentCurrency] || DEFAULT_CURRENCIES.NGN;
+      const inUSD =
+        numericNGN /
+        (activeCurrencies.NGN?.rate || DEFAULT_CURRENCIES.NGN.rate);
+      const converted = inUSD * (curr.rate || 1);
       return `${curr.symbol}${converted.toLocaleString(undefined, {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
       })}`;
     },
-    [currentCurrency]
+    [activeCurrencies, currentCurrency]
   );
 
-  const fetchCatalog = useCallback(async (countryCode, signal = undefined) => {
-    if (!countryCode) return;
-    const normalizedCode = String(countryCode).toUpperCase();
-    const cached = readCatalogCache(normalizedCode);
-    const hasCachedItems = Boolean(
-      cached && Array.isArray(cached.items) && cached.items.length > 0
-    );
-
-    if (hasCachedItems && !cached.isExpired) {
-      if (isMountedRef.current) {
-        setGiftProducts(cached.items);
-        setApiError("");
-        setIsLoadingProducts(false);
-      }
-      return;
-    }
-
-    if (isMountedRef.current) {
-      if (!hasCachedItems) setIsLoadingProducts(true);
-      setApiError("");
-    }
-
-    try {
-      const res = await fetch(
-        `${API_BASE}/api/gift-cards/buy/products?country_code=${encodeURIComponent(
-          normalizedCode
-        )}`,
-        { signal }
+  const fetchCatalog = useCallback(
+    async (countryCode, signal = undefined) => {
+      if (!countryCode) return;
+      const normalizedCode = String(countryCode).toUpperCase();
+      const cached = readCatalogCache(normalizedCode);
+      const hasCachedItems = Boolean(
+        cached && Array.isArray(cached.items) && cached.items.length > 0
       );
-      const result = await res.json();
-      if (!isMountedRef.current) return;
 
-      const rawList = Array.isArray(result)
-        ? result
-        : result?.data || result?.products || [];
-      if (Array.isArray(rawList)) {
-        const countryObj =
-          BUY_COUNTRIES.find((c) => c.code === normalizedCode) || BUY_COUNTRIES[0];
-        const formatted = rawList.map((item, index) => ({
-          id: item.product_id || `${item.product_name || "gc"}-${index}`,
-          name: item.product_name || item.brand_name || "Gift Card",
-          brand: item.brand_name || "Global",
-          category: item.category_name || "Entertainment",
-          countryCode: normalizedCode,
-          countryName: countryObj.name,
-          logo: item.logo_urls?.[0] || "🎁",
-          currency: item.currency_code || countryObj.defaultCurrency || "USD",
-          min: Number(item.min_recipient_denomination ?? 10),
-          max: Number(item.max_recipient_denomination ?? 500),
-          fixedDenominations: Array.isArray(item.fixed_recipient_denominations)
-            ? item.fixed_recipient_denominations
-                .map(Number)
-                .filter((n) => Number.isFinite(n) && n > 0)
-            : [],
-          desc:
-            item.redeem_instruction?.concise ||
-            `Official digital gift card for ${item.brand_name || "brand"}.`
-        }));
-        setGiftProducts(formatted);
-        writeCatalogCache(normalizedCode, formatted);
-      } else if (hasCachedItems) {
-        setGiftProducts(cached.items);
-      } else {
-        setApiError("No gift cards available for this country.");
+      if (hasCachedItems && !cached.isExpired) {
+        if (isMountedRef.current) {
+          setApiGiftProducts(cached.items);
+          setApiError("");
+          setIsLoadingProducts(false);
+        }
+        return;
       }
-    } catch (err) {
-      if (err?.name === "AbortError") return;
-      console.error("Gift card API connection error:", err);
-      if (!isMountedRef.current) return;
-      if (hasCachedItems) {
-        setGiftProducts(cached.items);
-      } else {
-        setApiError("Unable to connect to gift card server.");
-      }
-    } finally {
+
       if (isMountedRef.current) {
-        setIsLoadingProducts(false);
+        if (!hasCachedItems) setIsLoadingProducts(true);
+        setApiError("");
       }
-    }
-  }, []);
+
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/gift-cards/buy/products?country_code=${encodeURIComponent(
+            normalizedCode
+          )}`,
+          { signal }
+        );
+        const result = await safeParseJson(res);
+        if (!isMountedRef.current) return;
+
+        const rawList = Array.isArray(result)
+          ? result
+          : result?.data || result?.products || [];
+        if (Array.isArray(rawList)) {
+          const countryObj =
+            activeCountries.find((c) => c.code === normalizedCode) ||
+            DEFAULT_BUY_COUNTRIES[0];
+          const formatted = rawList.map((item, index) => ({
+            id:
+              item.product_id || `${item.product_name || "gc"}-${index}`,
+            name: item.product_name || item.brand_name || "Gift Card",
+            brand: item.brand_name || "Global",
+            category: item.category_name || "Entertainment",
+            countryCode: normalizedCode,
+            countryName: countryObj.name,
+            logo: item.logo_urls?.[0] || "🎁",
+            currency:
+              item.currency_code || countryObj.defaultCurrency || "USD",
+            min: Number(item.min_recipient_denomination ?? 10),
+            max: Number(item.max_recipient_denomination ?? 500),
+            fixedDenominations: Array.isArray(
+              item.fixed_recipient_denominations
+            )
+              ? item.fixed_recipient_denominations
+                  .map(Number)
+                  .filter((n) => Number.isFinite(n) && n > 0)
+              : [],
+            desc:
+              item.redeem_instruction?.concise ||
+              `Official digital gift card for ${item.brand_name || "brand"}.`
+          }));
+          setApiGiftProducts(formatted);
+          writeCatalogCache(normalizedCode, formatted);
+        } else if (hasCachedItems) {
+          setApiGiftProducts(cached.items);
+        } else {
+          setApiError("No gift cards available for this country.");
+        }
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+        console.error("Gift card API connection error:", err);
+        if (!isMountedRef.current) return;
+        if (hasCachedItems) {
+          setApiGiftProducts(cached.items);
+        } else {
+          setApiError("Unable to connect to gift card server.");
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setIsLoadingProducts(false);
+        }
+      }
+    },
+    [activeCountries]
+  );
 
   const fetchGiftCardBuyHistory = useCallback(
     async (targetUserId, signal = undefined) => {
@@ -631,17 +1011,20 @@ export default function GiftCardsPage({
       }
 
       const endpoints = [
-        `${API_BASE}/api/gift-cards/buy/orders/${targetUserId}`,
-        `${API_BASE}/api/gift-cards/buy/history/${targetUserId}`,
-        `${API_BASE}/api/wallet/transactions/${targetUserId}`
+        `${API_BASE}/api/gift-cards/history/${encodeURIComponent(
+          targetUserId
+        )}`,
+        `${API_BASE}/api/wallet/transactions/${encodeURIComponent(
+          targetUserId
+        )}`
       ];
 
       for (const url of endpoints) {
         try {
-          const res = await fetch(url, { signal });
+          const res = await fetch(url, { signal, cache: "no-store" });
           if (!res.ok) continue;
-          const data = await res.json();
-          if (!isMountedRef.current) return;
+          const data = await safeParseJson(res);
+          if (!isMountedRef.current || !data) continue;
 
           const parsedHistory = extractGiftCardHistoryFromPayload(data);
           if (parsedHistory.length > 0) {
@@ -666,16 +1049,17 @@ export default function GiftCardsPage({
     async (targetUserId, signal = undefined) => {
       if (isGuest || !targetUserId) return;
       try {
-        const res = await fetch(`${API_BASE}/api/wallet/balance/${targetUserId}`, {
-          signal
-        });
-        const result = await res.json();
-        if (!isMountedRef.current) return;
+        const res = await fetch(
+          `${API_BASE}/api/wallet/balance/${encodeURIComponent(targetUserId)}`,
+          { signal, cache: "no-store" }
+        );
+        const result = await safeParseJson(res);
+        if (!isMountedRef.current || !result) return;
 
         if (result?.success && result.walletBalance !== undefined) {
           const bal = Number(result.walletBalance) || 0;
           setUserBalance(bal);
-          syncWalletCacheAndEvent(bal);
+          syncWalletCacheAndEvent(bal, null, ngnRate);
           if (typeof onWalletSync === "function") {
             onWalletSync(bal);
           }
@@ -685,12 +1069,12 @@ export default function GiftCardsPage({
         console.error("Could not fetch user balance:", err);
       }
     },
-    [onWalletSync, isGuest]
+    [onWalletSync, isGuest, ngnRate]
   );
 
   useEffect(() => {
     if (!selectedCountryCode) {
-      setGiftProducts([]);
+      setApiGiftProducts([]);
       setApiError("");
       setIsLoadingProducts(false);
       return;
@@ -717,7 +1101,8 @@ export default function GiftCardsPage({
 
     const syncActiveUser = (force = false) => {
       const now = Date.now();
-      if (!force && now - lastUserSyncRef.current < USER_SYNC_COOLDOWN_MS) return;
+      if (!force && now - lastUserSyncRef.current < USER_SYNC_COOLDOWN_MS)
+        return;
       lastUserSyncRef.current = now;
 
       const activeUserId = readStoredUserId(currentUser);
@@ -750,6 +1135,12 @@ export default function GiftCardsPage({
       return;
     }
 
+    if (selectedProduct.isCustom) {
+      setCalculatedPriceNGN(Number(customAmount) * ngnRate * feeMultiplier);
+      setIsCalculating(false);
+      return;
+    }
+
     const controller = new AbortController();
     setIsCalculating(true);
     if (calcTimeoutRef.current) clearTimeout(calcTimeoutRef.current);
@@ -765,9 +1156,9 @@ export default function GiftCardsPage({
           quantity: 1
         })
       })
-        .then((res) => res.json())
+        .then((res) => (res.ok ? safeParseJson(res) : null))
         .then((data) => {
-          if (!isMountedRef.current) return;
+          if (!isMountedRef.current || !data) return;
           if (data?.status === "success" || data?.data || data?.success) {
             const priceData = data.data || data;
             const rawPrice =
@@ -777,7 +1168,9 @@ export default function GiftCardsPage({
               priceData.price_ngn ??
               null;
             setCalculatedPriceNGN(
-              rawPrice !== null && rawPrice !== undefined ? Number(rawPrice) : null
+              rawPrice !== null && rawPrice !== undefined
+                ? Number(rawPrice) * feeMultiplier
+                : null
             );
           }
         })
@@ -797,14 +1190,15 @@ export default function GiftCardsPage({
       controller.abort();
       if (calcTimeoutRef.current) clearTimeout(calcTimeoutRef.current);
     };
-  }, [customAmount, selectedProduct]);
+  }, [customAmount, selectedProduct, ngnRate, feeMultiplier]);
 
   const filteredBuyProducts = useMemo(() => {
     const q = cardSearch.trim().toLowerCase();
     if (!q) return giftProducts;
     return giftProducts.filter(
       (item) =>
-        item.name.toLowerCase().includes(q) || item.brand.toLowerCase().includes(q)
+        item.name.toLowerCase().includes(q) ||
+        item.brand.toLowerCase().includes(q)
     );
   }, [giftProducts, cardSearch]);
 
@@ -831,10 +1225,15 @@ export default function GiftCardsPage({
     setIsCardOpen(false);
     setIsAmountOpen(false);
     setIsCurrencyDropdownOpen(false);
-    if (Array.isArray(product.fixedDenominations) && product.fixedDenominations.length > 0) {
+    if (
+      Array.isArray(product.fixedDenominations) &&
+      product.fixedDenominations.length > 0
+    ) {
       setCustomAmount("");
-    } else {
+    } else if (buyConfig.allowCustomAmount !== false) {
       setCustomAmount(String(product.min || 10));
+    } else {
+      setCustomAmount("");
     }
   };
 
@@ -859,6 +1258,115 @@ export default function GiftCardsPage({
     }
   };
 
+  // Editable Premium Buy Configurator Actions
+  const openEditorModal = () => {
+    const fresh = readGiftCardBuyConfig();
+    setDraftConfig(normalizeGiftCardBuyConfig({ ...buyConfig, ...fresh }));
+    setEditorStatusMsg("");
+    setIsEditorOpen(true);
+  };
+
+  const handleAddDraftCountry = () => {
+    const code = newCountryCode.trim().toUpperCase();
+    const name = newCountryName.trim();
+    if (!code || !name) {
+      setEditorStatusMsg("Enter both a country code (e.g. AE) and name.");
+      return;
+    }
+    setDraftConfig((prev) => ({
+      ...prev,
+      countries: [
+        ...prev.countries.filter((c) => c.code !== code),
+        {
+          code,
+          name,
+          flag: newCountryFlag.trim() || "🌍",
+          defaultCurrency: (newCountryCurr || "USD").toUpperCase(),
+          enabled: true
+        }
+      ]
+    }));
+    setNewCountryCode("");
+    setNewCountryName("");
+    setEditorStatusMsg(`Added country ${name} (${code}) to dropdown.`);
+  };
+
+  const handleAddDraftCustomCard = () => {
+    if (!newCardName.trim()) {
+      setEditorStatusMsg("Enter a gift card name to add to the dropdown.");
+      return;
+    }
+    const fixedNums = String(newCardFixedList || "")
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+
+    const created = {
+      id: `custom_gc_${Date.now()}`,
+      name: newCardName.trim(),
+      brand: (newCardBrand || newCardName).trim(),
+      category: "Custom",
+      countryCode: (newCardCountry || "US").toUpperCase(),
+      logo: newCardEmoji.trim() || "🎁",
+      currency: (newCardCurr || "USD").toUpperCase(),
+      min: Math.max(1, Number(newCardMin) || 10),
+      max: Math.max(1, Number(newCardMax) || 500),
+      fixedDenominations: fixedNums,
+      desc:
+        newCardDesc.trim() ||
+        `Custom gift card option for ${newCardName.trim()}.`,
+      isCustom: true
+    };
+
+    setDraftConfig((prev) => ({
+      ...prev,
+      customProducts: [created, ...(prev.customProducts || [])]
+    }));
+    setNewCardName("");
+    setNewCardBrand("");
+    setNewCardDesc("");
+    setEditorStatusMsg(
+      `Added "${created.name}" to ${created.countryCode} gift card dropdown.`
+    );
+  };
+
+  const handleSaveBuyConfig = async (e) => {
+    e.preventDefault();
+    const saved = saveGiftCardBuyConfig(draftConfig);
+    setBuyConfig(saved);
+
+    setCurrentCurrency((prevCurr) =>
+      saved.currencies[prevCurr] ? prevCurr : "NGN"
+    );
+
+    try {
+      await fetch(`${API_BASE}/api/gift-cards/buy-config`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: saved })
+      });
+    } catch {
+      // Saved locally and broadcast immediately
+    }
+
+    if (!isMountedRef.current) return;
+    setEditorStatusMsg("Saved and reflected live on the Gift Card Buy page.");
+    if (closeEditorTimerRef.current) clearTimeout(closeEditorTimerRef.current);
+    closeEditorTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) setIsEditorOpen(false);
+    }, 350);
+  };
+
+  const handleResetBuyConfig = () => {
+    const reset = saveGiftCardBuyConfig(DEFAULT_BUY_CONFIG);
+    setDraftConfig(reset);
+    setBuyConfig(reset);
+    setCurrentCurrency("NGN");
+    setEditorStatusMsg(
+      "Reset dropdowns, rates, and buy page details to defaults."
+    );
+  };
+
   const handlePurchase = async () => {
     if (isGuest || !userId) {
       triggerAuthPrompt(
@@ -867,21 +1375,35 @@ export default function GiftCardsPage({
       return;
     }
     if (!selectedProduct || !customAmount || Number(customAmount) <= 0) return;
-    setIsPurchasing(true);
-
-    const idempotencyKey = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-      const r = (Math.random() * 16) | 0;
-      const v = c === "x" ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
-    });
 
     const faceVal = Number(customAmount);
+    if (
+      !Number.isFinite(faceVal) ||
+      faceVal <= 0 ||
+      faceVal < (selectedProduct.min ?? 0) ||
+      faceVal > (selectedProduct.max ?? Infinity)
+    ) {
+      alert(
+        `Enter an amount between ${selectedProduct.currency} ${selectedProduct.min} and ${selectedProduct.max}.`
+      );
+      return;
+    }
+
+    setIsPurchasing(true);
+
+    const idempotencyKey =
+      "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+        const r = (Math.random() * 16) | 0;
+        const v = c === "x" ? r : (r & 0x3) | 0x8;
+        return v.toString(16);
+      });
+
     const finalPriceNgn =
       calculatedPriceNGN !== null &&
       calculatedPriceNGN !== undefined &&
       Number(calculatedPriceNGN) > 0
         ? Number(calculatedPriceNGN)
-        : faceVal * CURRENCIES.NGN.rate;
+        : faceVal * ngnRate * feeMultiplier;
 
     try {
       const response = await fetch(`${API_BASE}/api/gift-cards/buy`, {
@@ -891,7 +1413,7 @@ export default function GiftCardsPage({
           "Idempotency-Key": idempotencyKey
         },
         body: JSON.stringify({
-          userId: Number(userId),
+          userId: Number(userId) || userId,
           product_id: selectedProduct.id,
           productName: selectedProduct.name,
           country_code: selectedProduct.countryCode || selectedCountryCode,
@@ -902,7 +1424,7 @@ export default function GiftCardsPage({
         })
       });
 
-      const result = await response.json();
+      const result = await safeParseJson(response);
       if (!isMountedRef.current) return;
 
       if (response.ok && result?.success) {
@@ -911,15 +1433,20 @@ export default function GiftCardsPage({
             ? Number(result.newBalance) || 0
             : Math.max(
                 0,
-                Number(userBalance || 0) - Number(result.priceNgn || finalPriceNgn)
+                Number(userBalance || 0) -
+                  Number(result.priceNgn || finalPriceNgn)
               );
 
         const settledNgn = Number(result.priceNgn ?? finalPriceNgn);
         const issuedCode = extractCodeFromResult(result);
-        const claimUrl = extractClaimUrlFromResult(result, selectedProduct.desc);
+        const claimUrl = extractClaimUrlFromResult(
+          result,
+          selectedProduct.desc
+        );
         const txRef = result.reference || `GC-${Date.now()}`;
         const orderStatus = String(result.status || "SUCCESS").toUpperCase();
-        const nowIso = result.transaction?.created_at || new Date().toISOString();
+        const nowIso =
+          result.transaction?.created_at || new Date().toISOString();
 
         const newPriceRecord = normalizeGiftCardBuyTx({
           id: `gc-price-${result.orderId || Date.now()}`,
@@ -931,10 +1458,13 @@ export default function GiftCardsPage({
           created_at: nowIso,
           metadata: {
             serviceType: "gift_card",
+            tradeType: "buy",
+            sellOrder: false,
             productId: selectedProduct.id,
             productName: selectedProduct.name,
             brandName: selectedProduct.brand,
-            countryName: selectedProduct.countryName || selectedCountry?.name || "",
+            countryName:
+              selectedProduct.countryName || selectedCountry?.name || "",
             faceAmount: faceVal,
             currency: selectedProduct.currency || "USD",
             priceNgn: settledNgn,
@@ -968,10 +1498,13 @@ export default function GiftCardsPage({
             status: orderStatus,
             metadata: {
               serviceType: "gift_card",
+              tradeType: "buy",
+              sellOrder: false,
               productId: selectedProduct.id,
               productName: selectedProduct.name,
               brandName: selectedProduct.brand,
-              countryName: selectedProduct.countryName || selectedCountry?.name || "",
+              countryName:
+                selectedProduct.countryName || selectedCountry?.name || "",
               faceAmount: faceVal,
               currency: selectedProduct.currency || "USD",
               priceNgn: settledNgn,
@@ -979,7 +1512,8 @@ export default function GiftCardsPage({
               claimUrl: claimUrl || null
             },
             created_at: nowIso
-          }
+          },
+          ngnRate
         );
 
         lastUserSyncRef.current = Date.now();
@@ -1008,18 +1542,25 @@ export default function GiftCardsPage({
       return;
     }
     if (!record) return;
-    const refCode = String(record.reference || record.id || `GC-INV-${Date.now()}`);
+    const refCode = String(
+      record.reference || record.id || `GC-INV-${Date.now()}`
+    );
     const safeFilenameRef = refCode.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const productTitle = record.productName || record.name || "Digital Gift Card";
+    const productTitle =
+      record.productName || record.name || "Digital Gift Card";
     const settledAmountFormatted = formatFromNGN(
       record.priceNGN ?? record.amountNGN ?? 0
     );
     const faceValueText = record.faceAmount
-      ? `${record.currency || "USD"} ${Number(record.faceAmount).toLocaleString()}`
+      ? `${record.currency || "USD"} ${Number(
+          record.faceAmount
+        ).toLocaleString()}`
       : "N/A";
-    const dateText = record.dateTime || record.date || new Date().toLocaleString();
+    const dateText =
+      record.dateTime || record.date || new Date().toLocaleString();
     const statusText = String(record.status || "SUCCESS").toUpperCase();
-    const voucherCode = record.giftCode || record.code || "Pending Gateway Code";
+    const voucherCode =
+      record.giftCode || record.code || "Pending Gateway Code";
     const claimLinkRow = record.claimUrl
       ? `<tr><td class="meta-key">Claim / Redeem Link</td><td class="meta-val mono"><a href="${escapeHtml(
           record.claimUrl
@@ -1097,7 +1638,9 @@ export default function GiftCardsPage({
 </html>`;
 
     try {
-      const blob = new Blob([invoiceHtml], { type: "text/html;charset=utf-8" });
+      const blob = new Blob([invoiceHtml], {
+        type: "text/html;charset=utf-8"
+      });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -1126,7 +1669,7 @@ export default function GiftCardsPage({
     calculatedPriceNGN !== undefined &&
     Number(calculatedPriceNGN) > 0
       ? Number(calculatedPriceNGN)
-      : numericBuyAmount * CURRENCIES.NGN.rate;
+      : numericBuyAmount * ngnRate * feeMultiplier;
 
   const hasFixedDenoms =
     Array.isArray(selectedProduct?.fixedDenominations) &&
@@ -1137,6 +1680,9 @@ export default function GiftCardsPage({
     numericBuyAmount > 0 &&
     numericBuyAmount >= (selectedProduct?.min ?? 0) &&
     numericBuyAmount <= (selectedProduct?.max ?? Infinity);
+
+  const activeCurrObj =
+    activeCurrencies[currentCurrency] || DEFAULT_CURRENCIES.NGN;
 
   return (
     <div className="gc-compact-page gc-enter-stagger">
@@ -1153,7 +1699,9 @@ export default function GiftCardsPage({
           >
             <button
               type="button"
-              className={`gc-pill curr-btn ${isCurrencyDropdownOpen ? "open" : ""}`}
+              className={`gc-pill curr-btn ${
+                isCurrencyDropdownOpen ? "open" : ""
+              }`}
               onClick={() => {
                 setIsCurrencyDropdownOpen((v) => !v);
                 setIsCountryOpen(false);
@@ -1165,17 +1713,19 @@ export default function GiftCardsPage({
               <span className="gc-pill-icon">
                 <Coins size={13} />
               </span>
-              <span className="gc-pill-label">{CURRENCIES[currentCurrency].label}</span>
+              <span className="gc-pill-label">{activeCurrObj.label}</span>
               <ChevronDown
                 size={13}
-                className={`gc-pill-caret ${isCurrencyDropdownOpen ? "rot-180" : ""}`}
+                className={`gc-pill-caret ${
+                  isCurrencyDropdownOpen ? "rot-180" : ""
+                }`}
               />
             </button>
 
             {isCurrencyDropdownOpen && (
               <div className="gc-dd-menu right-align top-layer gcs-delay-pop">
                 <div className="gc-dd-title">Display Currency</div>
-                {Object.keys(CURRENCIES).map((curr) => {
+                {Object.keys(activeCurrencies).map((curr) => {
                   const active = currentCurrency === curr;
                   return (
                     <button
@@ -1188,10 +1738,10 @@ export default function GiftCardsPage({
                       }}
                     >
                       <span>
-                        {CURRENCIES[curr].symbol} · {curr}
+                        {activeCurrencies[curr].symbol} · {curr}
                       </span>
                       <span className="gc-dd-meta-right">
-                        <small>{CURRENCIES[curr].name}</small>
+                        <small>{activeCurrencies[curr].name}</small>
                         {active && <Check size={13} />}
                       </span>
                     </button>
@@ -1209,9 +1759,23 @@ export default function GiftCardsPage({
               <span className="gc-wallet-prefix">
                 {isGuest ? "Preview:" : "Wallet:"}
               </span>
-              <strong className="tabular-nums">{formatFromNGN(displayedBalance)}</strong>
+              <strong className="tabular-nums">
+                {formatFromNGN(displayedBalance)}
+              </strong>
             </span>
           </div>
+
+          {allowUserConfigEdit && (
+            <button
+              type="button"
+              className="gc-edit-trigger"
+              onClick={openEditorModal}
+              title="Edit dropdowns, rates, and buy page details"
+            >
+              <SlidersHorizontal size={12} />
+              <span>Customize</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1250,7 +1814,9 @@ export default function GiftCardsPage({
                   <small>{selectedCountry.defaultCurrency}</small>
                 </span>
               ) : (
-                <span className="gc-dd-placeholder">Choose card country...</span>
+                <span className="gc-dd-placeholder">
+                  Choose card country...
+                </span>
               )}
               <ChevronDown
                 size={15}
@@ -1260,14 +1826,16 @@ export default function GiftCardsPage({
 
             {isCountryOpen && (
               <div className="gc-dd-menu gcs-delay-pop">
-                {BUY_COUNTRIES.map((country, idx) => {
+                {activeCountries.map((country, idx) => {
                   const isSel = selectedCountryCode === country.code;
                   return (
                     <button
                       key={country.code}
                       type="button"
                       style={{ animationDelay: `${idx * 25}ms` }}
-                      className={`gc-dd-opt gcs-item-stagger ${isSel ? "active" : ""}`}
+                      className={`gc-dd-opt gcs-item-stagger ${
+                        isSel ? "active" : ""
+                      }`}
                       onClick={() => handleSelectBuyCountry(country)}
                     >
                       <span className="gc-dd-row-left">
@@ -1315,10 +1883,13 @@ export default function GiftCardsPage({
               }}
             >
               {!selectedCountryCode ? (
-                <span className="gc-dd-placeholder">Select a country first...</span>
+                <span className="gc-dd-placeholder">
+                  Select a country first...
+                </span>
               ) : isLoadingProducts && giftProducts.length === 0 ? (
                 <span className="gc-dd-placeholder">
-                  <Loader2 size={13} className="spinning-loader" /> Loading gift cards...
+                  <Loader2 size={13} className="spinning-loader" /> Loading gift
+                  cards...
                 </span>
               ) : selectedProduct ? (
                 <span className="gc-dd-selected">
@@ -1376,8 +1947,12 @@ export default function GiftCardsPage({
                         <button
                           key={item.id}
                           type="button"
-                          style={{ animationDelay: `${Math.min(idx, 12) * 22}ms` }}
-                          className={`gc-dd-opt gcs-item-stagger ${isSel ? "active" : ""}`}
+                          style={{
+                            animationDelay: `${Math.min(idx, 12) * 22}ms`
+                          }}
+                          className={`gc-dd-opt gcs-item-stagger ${
+                            isSel ? "active" : ""
+                          }`}
                           onClick={() => handleSelectBuyProduct(item)}
                         >
                           <span className="gc-dd-row-left">
@@ -1418,6 +1993,7 @@ export default function GiftCardsPage({
             <div className="gc-step-header">
               <span className="gc-step-num">03</span>
               <label className="gc-step-title">Purchase Details</label>
+              <span className="gc-promo-tag">{buyConfig.promoBadge}</span>
             </div>
 
             {!isGuest && purchaseSuccess ? (
@@ -1451,7 +2027,9 @@ export default function GiftCardsPage({
                     ) : (
                       <Copy size={11} />
                     )}
-                    <span>{copiedCodeKey === "buy-success" ? "Copied" : "Copy"}</span>
+                    <span>
+                      {copiedCodeKey === "buy-success" ? "Copied" : "Copy"}
+                    </span>
                   </button>
                 </div>
 
@@ -1471,7 +2049,9 @@ export default function GiftCardsPage({
                     <button
                       type="button"
                       className="gc-ghost-btn"
-                      onClick={() => handleDownloadGiftCardInvoice(settledPriceSummary)}
+                      onClick={() =>
+                        handleDownloadGiftCardInvoice(settledPriceSummary)
+                      }
                     >
                       <Download size={12} /> <span>Invoice</span>
                     </button>
@@ -1496,7 +2076,7 @@ export default function GiftCardsPage({
                     Amount ({selectedProduct.currency}) <span>*</span>
                   </label>
 
-                  {hasFixedDenoms ? (
+                  {hasFixedDenoms || buyConfig.allowCustomAmount === false ? (
                     <div className="gc-dd-wrap">
                       <button
                         type="button"
@@ -1524,18 +2104,23 @@ export default function GiftCardsPage({
                         )}
                         <ChevronDown
                           size={15}
-                          className={`gc-dd-caret ${isAmountOpen ? "rot-180" : ""}`}
+                          className={`gc-dd-caret ${
+                            isAmountOpen ? "rot-180" : ""
+                          }`}
                         />
                       </button>
 
                       {isAmountOpen && (
                         <div className="gc-dd-menu gcs-delay-pop">
                           <div className="gc-dd-scroll">
-                            {selectedProduct.fixedDenominations.map((amt, idx) => {
+                            {(hasFixedDenoms
+                              ? selectedProduct.fixedDenominations
+                              : [selectedProduct.min, selectedProduct.max]
+                            ).map((amt, idx) => {
                               const isSel = Number(customAmount) === amt;
                               return (
                                 <button
-                                  key={amt}
+                                  key={`${amt}-${idx}`}
                                   type="button"
                                   style={{ animationDelay: `${idx * 24}ms` }}
                                   className={`gc-dd-opt gcs-item-stagger ${
@@ -1547,7 +2132,8 @@ export default function GiftCardsPage({
                                   }}
                                 >
                                   <strong>
-                                    {selectedProduct.currency} {amt.toLocaleString()}
+                                    {selectedProduct.currency}{" "}
+                                    {amt.toLocaleString()}
                                   </strong>
                                   {isSel && <Check size={13} />}
                                 </button>
@@ -1572,13 +2158,15 @@ export default function GiftCardsPage({
                           placeholder={`${selectedProduct.min} – ${selectedProduct.max}`}
                           value={customAmount}
                           onChange={(e) =>
-                            setCustomAmount(e.target.value.replace(/[^\d.]/g, ""))
+                            setCustomAmount(
+                              e.target.value.replace(/[^\d.]/g, "")
+                            )
                           }
                         />
                       </div>
                       <small className="gc-helper-txt">
-                        Allowed range: {selectedProduct.currency} {selectedProduct.min} –{" "}
-                        {selectedProduct.max}
+                        Allowed range: {selectedProduct.currency}{" "}
+                        {selectedProduct.min} – {selectedProduct.max}
                       </small>
                     </>
                   )}
@@ -1588,7 +2176,12 @@ export default function GiftCardsPage({
                   <div className="gc-price-strip highlight gcs-stagger-b">
                     <div className="gc-pay-meta">
                       <span>Total Price ({currentCurrency})</span>
-                      <small>Instant Code / PIN Delivery</small>
+                      <small>
+                        {buyConfig.deliverySubtitle}
+                        {buyConfig.feePercent > 0
+                          ? ` · ${buyConfig.feePercent}% fee incl.`
+                          : ""}
+                      </small>
                     </div>
                     <strong className="tabular-nums">
                       {isCalculating ? (
@@ -1601,7 +2194,9 @@ export default function GiftCardsPage({
                 )}
 
                 <div className="gc-field-block gcs-stagger-c">
-                  <label className="gc-sub-label">Recipient Email (Optional)</label>
+                  <label className="gc-sub-label">
+                    Recipient Email (Optional)
+                  </label>
                   <input
                     type="email"
                     className="gc-text-input"
@@ -1624,7 +2219,7 @@ export default function GiftCardsPage({
 
                 <div className="gc-foot-shield">
                   <ShieldCheck size={12} />
-                  <span>Instant code/PIN delivery &amp; wallet sync</span>
+                  <span>{buyConfig.shieldText}</span>
                 </div>
               </div>
             )}
@@ -1651,13 +2246,17 @@ export default function GiftCardsPage({
               <span className="gc-history-title-group">
                 <strong>Purchase History</strong>
                 <small>
-                  {isHistoryOpen ? "Hide gift card orders" : "View gift card orders"}
+                  {isHistoryOpen
+                    ? "Hide gift card orders"
+                    : "View gift card orders"}
                 </small>
               </span>
             </span>
 
             <span className="gc-history-toggle-right">
-              <span className="gc-count-pill tabular-nums">{buyHistory.length}</span>
+              <span className="gc-count-pill tabular-nums">
+                {buyHistory.length}
+              </span>
               {!isGuest && isHistoryOpen && (
                 <span
                   role="button"
@@ -1679,7 +2278,9 @@ export default function GiftCardsPage({
                   />
                 </span>
               )}
-              <span className={`gc-chevron-badge ${isHistoryOpen ? "open" : ""}`}>
+              <span
+                className={`gc-chevron-badge ${isHistoryOpen ? "open" : ""}`}
+              >
                 <ChevronDown size={15} />
               </span>
             </span>
@@ -1709,7 +2310,9 @@ export default function GiftCardsPage({
                       <button
                         key={item.id || item.reference || idx}
                         type="button"
-                        style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
+                        style={{
+                          animationDelay: `${Math.min(idx, 8) * 35}ms`
+                        }}
                         className="gc-row-item gcs-item-stagger"
                         onClick={() => setSelectedHistoryItem(item)}
                       >
@@ -1721,7 +2324,9 @@ export default function GiftCardsPage({
                             <strong>
                               {item.productName}
                               {item.faceAmount > 0
-                                ? ` · ${item.currency} ${item.faceAmount.toLocaleString()}`
+                                ? ` · ${
+                                    item.currency
+                                  } ${item.faceAmount.toLocaleString()}`
                                 : ""}
                             </strong>
                             <small>
@@ -1734,7 +2339,9 @@ export default function GiftCardsPage({
                             {formatFromNGN(item.priceNGN)}
                           </strong>
                           <span
-                            className={`status-pill ${isPending ? "pending" : "success"}`}
+                            className={`status-pill ${
+                              isPending ? "pending" : "success"
+                            }`}
                           >
                             {item.status || "SUCCESS"}
                           </span>
@@ -1748,6 +2355,340 @@ export default function GiftCardsPage({
           )}
         </section>
       </div>
+
+      {/* Premium Editable Configurator Modal */}
+      {isEditorOpen && allowUserConfigEdit && (
+        <div
+          className="modal-overlay gcs-delay-pop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsEditorOpen(false);
+          }}
+        >
+          <form
+            className="modal gc-premium-modal gcs-modal-pop"
+            role="dialog"
+            aria-modal="true"
+            onSubmit={handleSaveBuyConfig}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="modal-kicker">
+                  <Sparkles size={10} /> PREMIUM BUY PAGE &amp; DROPDOWN EDITOR
+                </span>
+                <h2>Customize Gift Card Dropdowns &amp; Details</h2>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setIsEditorOpen(false)}
+                aria-label="Close editor"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {editorStatusMsg && (
+              <div className="gc-editor-banner">{editorStatusMsg}</div>
+            )}
+
+            <div className="gc-editor-scroll">
+              <div className="gc-editor-section">
+                <h3>Page Details, Rates &amp; Fee</h3>
+                <div className="gc-editor-grid2">
+                  <div>
+                    <label className="gc-sub-label">Badge Label</label>
+                    <input
+                      type="text"
+                      className="gc-text-input compact"
+                      value={draftConfig.promoBadge}
+                      onChange={(e) =>
+                        setDraftConfig((p) => ({
+                          ...p,
+                          promoBadge: e.target.value
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="gc-sub-label">NGN / USD Rate</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      className="gc-text-input compact"
+                      value={draftConfig.currencies?.NGN?.rate ?? 1500}
+                      onChange={(e) => {
+                        const val = Math.max(1, Number(e.target.value) || 1500);
+                        setDraftConfig((p) => ({
+                          ...p,
+                          currencies: {
+                            ...p.currencies,
+                            NGN: { ...p.currencies.NGN, rate: val }
+                          }
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="gc-sub-label">Delivery Note</label>
+                    <input
+                      type="text"
+                      className="gc-text-input compact"
+                      value={draftConfig.deliverySubtitle}
+                      onChange={(e) =>
+                        setDraftConfig((p) => ({
+                          ...p,
+                          deliverySubtitle: e.target.value
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="gc-sub-label">Markup / Fee (%)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      className="gc-text-input compact"
+                      value={draftConfig.feePercent}
+                      onChange={(e) =>
+                        setDraftConfig((p) => ({
+                          ...p,
+                          feePercent: Math.max(0, Number(e.target.value) || 0)
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginTop: 8 }}>
+                  <label className="gc-sub-label">Footer Assurance Copy</label>
+                  <input
+                    type="text"
+                    className="gc-text-input compact"
+                    value={draftConfig.shieldText}
+                    onChange={(e) =>
+                      setDraftConfig((p) => ({
+                        ...p,
+                        shieldText: e.target.value
+                      }))
+                    }
+                  />
+                </div>
+
+                <label className="gc-check-inline" style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={draftConfig.allowCustomAmount !== false}
+                    onChange={(e) =>
+                      setDraftConfig((p) => ({
+                        ...p,
+                        allowCustomAmount: e.target.checked
+                      }))
+                    }
+                  />
+                  <span>
+                    Allow custom denomination typing alongside fixed dropdowns
+                  </span>
+                </label>
+              </div>
+
+              <div className="gc-editor-section">
+                <h3>Country Dropdown Items</h3>
+                <div className="gc-chip-list">
+                  {(draftConfig.countries || []).map((c) => (
+                    <div key={c.code} className="gc-chip-item">
+                      <span>
+                        {c.flag} <b>{c.name}</b> ({c.code} · {c.defaultCurrency})
+                      </span>
+                      <button
+                        type="button"
+                        className="gc-chip-toggle"
+                        onClick={() =>
+                          setDraftConfig((p) => ({
+                            ...p,
+                            countries: p.countries.map((item) =>
+                              item.code === c.code
+                                ? { ...item, enabled: item.enabled === false }
+                                : item
+                            )
+                          }))
+                        }
+                      >
+                        {c.enabled === false ? "Enable" : "Hide"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="gc-add-inline">
+                  <input
+                    type="text"
+                    placeholder="Flag"
+                    style={{ width: 54 }}
+                    className="gc-text-input compact"
+                    value={newCountryFlag}
+                    onChange={(e) => setNewCountryFlag(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Code (AE)"
+                    style={{ width: 78 }}
+                    className="gc-text-input compact"
+                    value={newCountryCode}
+                    onChange={(e) => setNewCountryCode(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Country name"
+                    style={{ flex: 1 }}
+                    className="gc-text-input compact"
+                    value={newCountryName}
+                    onChange={(e) => setNewCountryName(e.target.value)}
+                  />
+                  <select
+                    className="gc-text-input compact"
+                    style={{ width: 84 }}
+                    value={newCountryCurr}
+                    onChange={(e) => setNewCountryCurr(e.target.value)}
+                  >
+                    <option value="USD">USD</option>
+                    <option value="NGN">NGN</option>
+                    <option value="EUR">EUR</option>
+                    <option value="GBP">GBP</option>
+                    <option value="CAD">CAD</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="gc-ghost-btn compact"
+                    onClick={handleAddDraftCountry}
+                  >
+                    <Plus size={12} /> Add
+                  </button>
+                </div>
+              </div>
+
+              <div className="gc-editor-section">
+                <h3>Add Custom Gift Card to Dropdown</h3>
+                <div className="gc-editor-grid2">
+                  <input
+                    type="text"
+                    placeholder="Card name (e.g. Apple US)"
+                    className="gc-text-input compact"
+                    value={newCardName}
+                    onChange={(e) => setNewCardName(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Brand (optional)"
+                    className="gc-text-input compact"
+                    value={newCardBrand}
+                    onChange={(e) => setNewCardBrand(e.target.value)}
+                  />
+                  <select
+                    className="gc-text-input compact"
+                    value={newCardCountry}
+                    onChange={(e) => setNewCardCountry(e.target.value)}
+                  >
+                    {(draftConfig.countries || []).map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.flag} {c.name} ({c.code})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Fixed amounts (25, 50, 100)"
+                    className="gc-text-input compact"
+                    value={newCardFixedList}
+                    onChange={(e) => setNewCardFixedList(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    placeholder="Min"
+                    className="gc-text-input compact"
+                    value={newCardMin}
+                    onChange={(e) => setNewCardMin(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    placeholder="Max"
+                    className="gc-text-input compact"
+                    value={newCardMax}
+                    onChange={(e) => setNewCardMax(e.target.value)}
+                  />
+                </div>
+                <div className="gc-add-inline" style={{ marginTop: 6 }}>
+                  <input
+                    type="text"
+                    placeholder="Icon"
+                    style={{ width: 54 }}
+                    className="gc-text-input compact"
+                    value={newCardEmoji}
+                    onChange={(e) => setNewCardEmoji(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Short card note (optional)"
+                    style={{ flex: 1 }}
+                    className="gc-text-input compact"
+                    value={newCardDesc}
+                    onChange={(e) => setNewCardDesc(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="gc-ghost-btn compact"
+                    onClick={handleAddDraftCustomCard}
+                  >
+                    <Plus size={12} /> Add Card
+                  </button>
+                </div>
+
+                {(draftConfig.customProducts || []).length > 0 && (
+                  <div className="gc-chip-list" style={{ marginTop: 8 }}>
+                    {draftConfig.customProducts.map((cp) => (
+                      <div key={cp.id} className="gc-chip-item">
+                        <span>
+                          {cp.logo} <b>{cp.name}</b> ({cp.countryCode} ·{" "}
+                          {cp.currency} {cp.min}–{cp.max})
+                        </span>
+                        <button
+                          type="button"
+                          className="gc-icon-del"
+                          onClick={() =>
+                            setDraftConfig((p) => ({
+                              ...p,
+                              customProducts: p.customProducts.filter(
+                                (item) => item.id !== cp.id
+                              )
+                            }))
+                          }
+                          aria-label={`Remove ${cp.name}`}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="gc-modal-actions">
+              <button
+                type="button"
+                className="gc-ghost-btn"
+                onClick={handleResetBuyConfig}
+              >
+                <RotateCcw size={12} /> Reset
+              </button>
+              <button type="submit" className="gc-submit-compact">
+                <Check size={13} /> Save &amp; Apply Live
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* History Receipt Modal */}
       {selectedHistoryItem && (
@@ -1766,7 +2707,9 @@ export default function GiftCardsPage({
             <div className="modal-header">
               <div>
                 <span className="modal-kicker">GIFT CARD ORDER</span>
-                <h2>{selectedHistoryItem.reference || selectedHistoryItem.id}</h2>
+                <h2>
+                  {selectedHistoryItem.reference || selectedHistoryItem.id}
+                </h2>
               </div>
               <button
                 type="button"
@@ -1806,7 +2749,9 @@ export default function GiftCardsPage({
               </div>
               <div>
                 <span>Date</span>
-                <strong>{selectedHistoryItem.dateTime || selectedHistoryItem.date}</strong>
+                <strong>
+                  {selectedHistoryItem.dateTime || selectedHistoryItem.date}
+                </strong>
               </div>
               <div>
                 <span>Status</span>
@@ -1841,7 +2786,9 @@ export default function GiftCardsPage({
               <button
                 type="button"
                 className="gc-submit-compact"
-                onClick={() => handleDownloadGiftCardInvoice(selectedHistoryItem)}
+                onClick={() =>
+                  handleDownloadGiftCardInvoice(selectedHistoryItem)
+                }
               >
                 <Download size={12} />
                 <span>Download Invoice</span>
@@ -1964,7 +2911,7 @@ export default function GiftCardsPage({
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 10px;
+          gap: 8px;
           padding: 7px 9px;
           border-radius: 14px;
           background: linear-gradient(180deg, #fdfbf8 0%, #f6efe4 100%);
@@ -2013,6 +2960,29 @@ export default function GiftCardsPage({
           border-color: #3d1f10;
           color: #fff4e4;
           padding: 0 13px;
+        }
+
+        .gc-edit-trigger {
+          height: 36px;
+          padding: 0 10px;
+          border-radius: 10px;
+          background: #f5ece0;
+          border: 1.5px solid #cbb499;
+          color: #3d1f10;
+          font-size: 11px;
+          font-weight: 900;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          flex-shrink: 0;
+          white-space: nowrap;
+          transition: all 0.16s ease;
+        }
+
+        .gc-edit-trigger:hover {
+          background: #3d1f10;
+          border-color: #3d1f10;
+          color: #f3c77c;
         }
 
         .gc-pill-icon {
@@ -2096,6 +3066,7 @@ export default function GiftCardsPage({
           justify-content: center;
           gap: 7px;
           margin-bottom: 9px;
+          flex-wrap: wrap;
         }
 
         .gc-step-num {
@@ -2117,6 +3088,15 @@ export default function GiftCardsPage({
         }
 
         .gc-step-title span { color: #713b17; }
+
+        .gc-promo-tag {
+          font-size: 9.5px;
+          font-weight: 900;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: #2b150b;
+          color: #f3c77c;
+        }
 
         .gc-dd-wrap { position: relative; width: 100%; }
 
@@ -2337,6 +3317,8 @@ export default function GiftCardsPage({
           font-size: 11px;
           font-weight: 900;
           color: #3d1f10;
+          display: block;
+          margin-bottom: 4px;
         }
         .gc-sub-label span { color: #713b17; }
 
@@ -2392,6 +3374,12 @@ export default function GiftCardsPage({
           color: #3d1f10;
           outline: 0;
           transition: border-color 0.16s ease, background 0.16s ease;
+        }
+
+        .gc-text-input.compact {
+          height: 36px;
+          font-size: 12px;
+          padding: 0 9px;
         }
 
         .gc-text-input::placeholder { color: #8c522b; opacity: 0.65; }
@@ -2467,6 +3455,12 @@ export default function GiftCardsPage({
           display: inline-flex;
           align-items: center;
           gap: 5px;
+        }
+        .gc-ghost-btn.compact {
+          height: 36px;
+          padding: 0 10px;
+          font-size: 11px;
+          white-space: nowrap;
         }
         .gc-ghost-btn:hover { border-color: #713b17; background: #fff; }
 
@@ -2710,8 +3704,99 @@ export default function GiftCardsPage({
           padding: 18px !important;
           color: #3d1f10 !important;
         }
+        .modal.gc-premium-modal {
+          max-width: 540px !important;
+          max-height: 88vh;
+          display: flex;
+          flex-direction: column;
+        }
+        .gc-editor-scroll {
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+          padding-right: 2px;
+        }
+        .gc-editor-section {
+          padding: 12px;
+          border-radius: 12px;
+          background: #faf7f2;
+          border: 1px solid #e5d5c0;
+        }
+        .gc-editor-section h3 {
+          margin: 0 0 8px;
+          font-size: 11.5px;
+          font-weight: 900;
+          color: #3d1f10;
+        }
+        .gc-editor-grid2 {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+        }
+        .gc-editor-banner {
+          margin-bottom: 10px;
+          padding: 8px 11px;
+          border-radius: 9px;
+          background: #f5ece0;
+          border: 1px solid #d5b998;
+          font-size: 11px;
+          font-weight: 850;
+          color: #3d1f10;
+        }
+        .gc-check-inline {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          font-size: 11px;
+          font-weight: 800;
+          color: #3d1f10;
+          cursor: pointer;
+        }
+        .gc-chip-list {
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+          max-height: 128px;
+          overflow-y: auto;
+          margin-bottom: 8px;
+        }
+        .gc-chip-item {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 6px 9px;
+          border-radius: 8px;
+          background: #ffffff;
+          border: 1px solid #e6d7c3;
+          font-size: 11px;
+        }
+        .gc-chip-toggle {
+          padding: 3px 8px;
+          border-radius: 6px;
+          background: #f5ece0;
+          color: #3d1f10;
+          font-size: 10px;
+          font-weight: 850;
+        }
+        .gc-icon-del {
+          width: 24px;
+          height: 24px;
+          border-radius: 6px;
+          background: #fff3f2;
+          color: #c53030;
+          display: grid;
+          place-items: center;
+        }
+        .gc-add-inline {
+          display: flex;
+          gap: 6px;
+          align-items: center;
+          flex-wrap: wrap;
+        }
         .modal-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
-        .modal-kicker { font-size: 9px; font-weight: 900; color: #713b17; letter-spacing: 0.9px; }
+        .modal-kicker { display: inline-flex; align-items: center; gap: 4px; font-size: 9px; font-weight: 900; color: #713b17; letter-spacing: 0.9px; }
         .modal-header h2 { margin: 2px 0 0; font-size: 15px; font-weight: 950; color: #3d1f10; word-break: break-all; }
         .modal-close { width: 28px; height: 28px; border-radius: 8px; background: #f5ece0; display: grid; place-items: center; color: #3d1f10; flex-shrink: 0; }
         .gc-modal-kv { display: flex; flex-direction: column; gap: 7px; padding: 11px; border-radius: 10px; background: #faf7f2; border: 1px solid #e5d5c0; font-size: 11.5px; }
@@ -2746,12 +3831,16 @@ export default function GiftCardsPage({
           .gc-pill.wallet strong {
             font-size: 11px;
           }
+          .gc-edit-trigger span {
+            display: none;
+          }
           .gc-dd-menu.right-align {
             width: 196px;
           }
           .gc-centered-flow { max-width: 100%; margin-top: 0; }
           .gc-step-box { padding: 11px 12px !important; border-radius: 12px !important; }
           .gc-dd-trigger { height: 40px; font-size: 11.5px; }
+          .gc-editor-grid2 { grid-template-columns: 1fr; }
         }
       `}</style>
     </div>

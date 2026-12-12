@@ -10,7 +10,6 @@ import {
   FileImage,
   KeyRound,
   CreditCard,
-  Send,
   X,
   Info,
   Wallet,
@@ -29,7 +28,12 @@ const API_BASE =
 
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
-const MANUAL_REVIEW_SECONDS = 15 * 60;
+const SELL_CONFIG_STORAGE_KEY = "cardnext_giftcard_sell_config_v1";
+const SELL_CONFIG_EVENTS = [
+  "cardnext:giftcard-sell-config-updated",
+  "cardnext:sell-config-updated"
+];
+const MANUAL_REVIEW_SECONDS = 10 * 60;
 const USER_SYNC_COOLDOWN_MS = 15000;
 
 const CURRENCIES = {
@@ -39,14 +43,14 @@ const CURRENCIES = {
   GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" }
 };
 
-const SELL_COUNTRIES = [
+const DEFAULT_SELL_COUNTRIES = [
   { code: "US", name: "United States", flag: "🇺🇸", currency: "USD", symbol: "$", baseRate: 1240 },
   { code: "GB", name: "United Kingdom", flag: "🇬🇧", currency: "GBP", symbol: "£", baseRate: 1560 },
   { code: "EU", name: "Europe (EUR)", flag: "🇪🇺", currency: "EUR", symbol: "€", baseRate: 1330 },
   { code: "CA", name: "Canada", flag: "🇨🇦", currency: "CAD", symbol: "C$", baseRate: 890 }
 ];
 
-const GIFT_CARD_CATALOG = [
+const DEFAULT_GIFT_CARD_CATALOG = [
   {
     id: "apple",
     name: "Apple / iTunes",
@@ -109,20 +113,184 @@ const GIFT_CARD_CATALOG = [
   }
 ];
 
-const CARD_TYPES = ["E-Code", "Physical Card"];
+const DEFAULT_CARD_TYPES = ["E-Code", "Physical Card"];
 
-const DELIVERY_METHODS = [
+const DELIVERY_METHOD_OPTIONS = [
   { id: "code", label: "Code & Upload", icon: KeyRound },
-  { id: "upload", label: "Photo Only", icon: Upload },
-  { id: "transfer", label: "Direct / Escrow", icon: Send }
+  { id: "upload", label: "Photo Only", icon: Upload }
 ];
 
-const RANGE_TIERS = [
+const DEFAULT_RANGE_TIERS = [
   { id: "r1", label: "$10 – $49", sampleAmount: "25", bonus: -0.03, tag: "-3%" },
   { id: "r2", label: "$50 – $99", sampleAmount: "75", bonus: 0.0, tag: "Base" },
   { id: "r3", label: "$100 – $249", sampleAmount: "150", bonus: 0.025, tag: "+2.5%" },
   { id: "r4", label: "$250+", sampleAmount: "300", bonus: 0.045, tag: "+4.5%" }
 ];
+
+const DEFAULT_SELL_CONFIG = {
+  brands: DEFAULT_GIFT_CARD_CATALOG,
+  countries: DEFAULT_SELL_COUNTRIES,
+  cardTypes: DEFAULT_CARD_TYPES,
+  enabledMethods: ["code", "upload"],
+  tiers: DEFAULT_RANGE_TIERS,
+  updatedAt: 0
+};
+
+async function safeParseJson(res) {
+  if (!res) return null;
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function slugifyId(text, fallback = "item") {
+  const clean = String(text || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return clean || `${fallback}-${Math.floor(100 + Math.random() * 900)}`;
+}
+
+function makeBadge(name) {
+  const words = String(name || "GC")
+    .trim()
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0] || ""}${words[1][0] || ""}${words[2]?.[0] || ""}`
+      .toUpperCase()
+      .slice(0, 3);
+  }
+  return (
+    String(name || "GC")
+      .replace(/[^A-Za-z0-9]/g, "")
+      .toUpperCase()
+      .slice(0, 3) || "GC"
+  );
+}
+
+export function normalizeSellConfig(raw) {
+  const source = raw?.config || raw?.data || raw;
+  if (!source || typeof source !== "object") {
+    return {
+      ...DEFAULT_SELL_CONFIG,
+      brands: [...DEFAULT_GIFT_CARD_CATALOG],
+      countries: [...DEFAULT_SELL_COUNTRIES],
+      cardTypes: [...DEFAULT_CARD_TYPES],
+      enabledMethods: [...DEFAULT_SELL_CONFIG.enabledMethods],
+      tiers: [...DEFAULT_RANGE_TIERS]
+    };
+  }
+
+  const rawBrands =
+    Array.isArray(source.brands) && source.brands.length > 0
+      ? source.brands
+      : DEFAULT_GIFT_CARD_CATALOG;
+  const brands = rawBrands.map((b, idx) => {
+    const name = String(b?.name || `Card ${idx + 1}`).trim() || `Card ${idx + 1}`;
+    const mult = Number(b?.multiplier);
+    const eta = Number(b?.etaMins);
+    return {
+      id: String(b?.id || slugifyId(name, "brand")),
+      name,
+      category: String(b?.category || "Gift Card").trim() || "Gift Card",
+      badge:
+        String(b?.badge || makeBadge(name))
+          .trim()
+          .toUpperCase()
+          .slice(0, 4) || "GC",
+      bg: String(b?.bg || (idx % 2 === 0 ? "#3d1f10" : "#713b17")),
+      fg: String(b?.fg || (idx % 2 === 0 ? "#f3c77c" : "#ffffff")),
+      multiplier: Number.isFinite(mult) && mult > 0 ? mult : 1.0,
+      etaMins: Number.isFinite(eta) && eta > 0 ? Math.round(eta) : 12
+    };
+  });
+
+  const rawCountries =
+    Array.isArray(source.countries) && source.countries.length > 0
+      ? source.countries
+      : DEFAULT_SELL_COUNTRIES;
+  const countries = rawCountries.map((c, idx) => {
+    const name =
+      String(c?.name || `Region ${idx + 1}`).trim() || `Region ${idx + 1}`;
+    const code = (
+      String(c?.code || makeBadge(name) || `R${idx + 1}`).trim() || `R${idx + 1}`
+    ).toUpperCase();
+    const currency = String(c?.currency || "USD").trim().toUpperCase();
+    const rate = Number(c?.baseRate);
+    return {
+      code,
+      name,
+      flag: String(c?.flag || "🌍").trim() || "🌍",
+      currency,
+      symbol: String(c?.symbol || "$").trim() || "$",
+      baseRate: Number.isFinite(rate) && rate > 0 ? rate : 1200
+    };
+  });
+
+  const rawTypes =
+    Array.isArray(source.cardTypes) && source.cardTypes.length > 0
+      ? source.cardTypes.map((t) => String(t || "").trim()).filter(Boolean)
+      : DEFAULT_CARD_TYPES;
+  const cardTypes = Array.from(
+    new Set(rawTypes.length > 0 ? rawTypes : DEFAULT_CARD_TYPES)
+  );
+
+  const validMethodIds = DELIVERY_METHOD_OPTIONS.map((m) => m.id);
+  const rawMethods = Array.isArray(source.enabledMethods)
+    ? source.enabledMethods
+        .map((m) => String(m || "").trim().toLowerCase())
+        .filter((m) => validMethodIds.includes(m))
+    : DEFAULT_SELL_CONFIG.enabledMethods;
+  const enabledMethods =
+    rawMethods.length > 0 ? Array.from(new Set(rawMethods)) : ["code"];
+
+  const rawTiers =
+    Array.isArray(source.tiers) && source.tiers.length > 0
+      ? source.tiers
+      : DEFAULT_RANGE_TIERS;
+  const tiers = rawTiers.map((t, idx) => {
+    const bonus = Number(t?.bonus);
+    const safeBonus = Number.isFinite(bonus) ? bonus : 0;
+    const pct = Math.round(safeBonus * 1000) / 10;
+    const autoTag = pct > 0 ? `+${pct}%` : pct < 0 ? `${pct}%` : "Base";
+    const label = String(t?.label || `Tier ${idx + 1}`).trim() || `Tier ${idx + 1}`;
+    return {
+      id: String(t?.id || `tier-${idx + 1}`),
+      label,
+      sampleAmount: String(t?.sampleAmount || "100").trim() || "100",
+      bonus: safeBonus,
+      tag: String(t?.tag || autoTag).trim() || autoTag
+    };
+  });
+
+  const parsedUpdatedAt =
+    typeof source.updatedAt === "number"
+      ? source.updatedAt
+      : Date.parse(source.updatedAt || "") || 0;
+
+  return {
+    brands,
+    countries,
+    cardTypes,
+    enabledMethods,
+    tiers,
+    updatedAt: parsedUpdatedAt
+  };
+}
+
+export function readSellConfig() {
+  try {
+    const raw = localStorage.getItem(SELL_CONFIG_STORAGE_KEY);
+    if (!raw) return normalizeSellConfig(DEFAULT_SELL_CONFIG);
+    return normalizeSellConfig(JSON.parse(raw));
+  } catch {
+    return normalizeSellConfig(DEFAULT_SELL_CONFIG);
+  }
+}
 
 function readStoredUserId(currentUser) {
   if (currentUser?.id) return String(currentUser.id);
@@ -137,12 +305,16 @@ function readStoredUserId(currentUser) {
   return id && id !== "null" && id !== "undefined" ? id : null;
 }
 
-function getRangeTierForAmount(amount) {
+function getRangeTierForAmount(amount, tiers) {
+  const list =
+    Array.isArray(tiers) && tiers.length > 0
+      ? tiers
+      : [...DEFAULT_RANGE_TIERS];
   const val = Number(amount) || 0;
-  if (val >= 250) return RANGE_TIERS[3];
-  if (val >= 100) return RANGE_TIERS[2];
-  if (val >= 50) return RANGE_TIERS[1];
-  return RANGE_TIERS[0];
+  if (val >= 250 && list[3]) return list[3];
+  if (val >= 100 && list[2]) return list[2];
+  if (val >= 50 && list[1]) return list[1];
+  return list[0];
 }
 
 function formatNGN(val) {
@@ -154,10 +326,19 @@ function formatNGN(val) {
 }
 
 function formatTimer(sec) {
-  const safe = Math.max(0, Number(sec) || 0);
+  const safe = Math.max(0, Math.floor(Number(sec) || 0));
   const mins = Math.floor(safe / 60);
   const rem = safe % 60;
   return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function sanitizeSellMethodLabel(rawMethod) {
+  const cleaned = String(rawMethod || "Code & Upload").trim();
+  const lower = cleaned.toLowerCase();
+  if (lower.includes("escrow") || lower.includes("transfer")) {
+    return "Code & Upload";
+  }
+  return cleaned || "Code & Upload";
 }
 
 function parseMetadataObj(rawMeta) {
@@ -177,7 +358,9 @@ function parseMetadataObj(rawMeta) {
 function isGiftCardSellTx(tx) {
   if (!tx || typeof tx !== "object") return false;
   const meta = parseMetadataObj(tx.metadata);
-  const typeStr = String(tx.type || tx.transaction_type || meta.serviceType || "")
+  const typeStr = String(
+    tx.type || tx.transaction_type || meta.serviceType || ""
+  )
     .trim()
     .toLowerCase();
   const descStr = String(tx.description || meta.description || "").toLowerCase();
@@ -203,9 +386,14 @@ function isGiftCardSellTx(tx) {
 function normalizeGiftCardSellTx(tx, idx = 0) {
   const meta = parseMetadataObj(tx.metadata);
   const rawDate =
-    tx.created_at || tx.createdAt || tx.dateTime || tx.date || new Date().toISOString();
+    tx.created_at ||
+    tx.createdAt ||
+    tx.dateTime ||
+    tx.date ||
+    new Date().toISOString();
   const parsedDate = new Date(rawDate);
   const hasValidDate = !Number.isNaN(parsedDate.getTime());
+  const createdAtMs = hasValidDate ? parsedDate.getTime() : Date.now();
 
   const amount = Number(
     meta.amount ?? meta.faceAmount ?? meta.face_amount ?? tx.amount ?? 0
@@ -250,27 +438,37 @@ function normalizeGiftCardSellTx(tx, idx = 0) {
     tx.country ||
     "Global";
 
-  const cardType = meta.cardType || meta.card_type || tx.cardType || "E-Code";
-  const method = meta.method || meta.deliveryMethod || tx.method || "Code & Upload";
+  const cardType =
+    meta.cardType || meta.card_type || tx.cardType || "E-Code";
+  const method = sanitizeSellMethodLabel(
+    meta.method || meta.deliveryMethod || tx.method || "Code & Upload"
+  );
   const rangeLabel =
     meta.rangeLabel || meta.range_label || getRangeTierForAmount(amount).label;
 
   const rawStatus = String(tx.status || "Manual Queue");
+  const lowerStatus = rawStatus.toLowerCase();
   const isQueue =
-    rawStatus.toLowerCase().includes("queue") ||
-    rawStatus.toLowerCase().includes("pending") ||
-    rawStatus.toLowerCase().includes("review");
+    lowerStatus.includes("queue") ||
+    lowerStatus.includes("pending") ||
+    lowerStatus.includes("review");
 
-  const remainingSec = isQueue
+  const initialRemainingSec = isQueue
     ? Math.max(
         0,
         Number(meta.remainingSec ?? tx.remainingSec ?? MANUAL_REVIEW_SECONDS) || 0
       )
     : 0;
 
+  const expiresAtMs = isQueue
+    ? createdAtMs + initialRemainingSec * 1000
+    : 0;
+
   return {
     id: String(tx.id || tx.reference || tx.tx_ref || `GC-SELL-${idx + 1}`),
-    reference: String(tx.reference || tx.tx_ref || tx.id || `GC-SELL-${idx + 1}`),
+    reference: String(
+      tx.reference || tx.tx_ref || tx.id || `GC-SELL-${idx + 1}`
+    ),
     brand,
     category: meta.category || tx.category || "Gift Card Sale",
     country,
@@ -282,12 +480,14 @@ function normalizeGiftCardSellTx(tx, idx = 0) {
     amount: Number.isFinite(amount) && amount > 0 ? amount : 0,
     payoutNGN: Number.isFinite(payoutNGN) ? Math.abs(payoutNGN) : 0,
     status: isQueue ? "Manual Queue" : rawStatus,
-    remainingSec,
+    expiresAtMs,
+    fallbackRemainingSec: initialRemainingSec,
     time: hasValidDate
-      ? parsedDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      : isQueue
-      ? formatTimer(remainingSec)
-      : "Recent",
+      ? parsedDate.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit"
+        })
+      : formatTimer(initialRemainingSec),
     timestamp: hasValidDate ? parsedDate.getTime() : 0
   };
 }
@@ -307,7 +507,9 @@ function extractGiftCardSellHistoryFromPayload(payload) {
   ];
 
   const rawList = candidates.find((arr) => Array.isArray(arr)) || [];
-  const filtered = rawList.filter(isGiftCardSellTx).map(normalizeGiftCardSellTx);
+  const filtered = rawList
+    .filter(isGiftCardSellTx)
+    .map(normalizeGiftCardSellTx);
 
   const seen = new Set();
   return filtered
@@ -331,13 +533,13 @@ function readCachedGiftCardSellHistory() {
   }
 }
 
-function syncWalletCacheAndTx(addedNGN, txRecord = null) {
+function syncWalletCacheAndTx(deltaNGN, txRecord = null, removeTxRef = null) {
   try {
     const raw = localStorage.getItem(WALLET_CACHE_KEY);
     const prev = raw ? JSON.parse(raw) : {};
     const prevBal =
       Number(prev?.balanceData?.walletBalance ?? prev?.walletBalance ?? 0) || 0;
-    const nextBal = prevBal + Number(addedNGN || 0);
+    const nextBal = Math.max(0, prevBal + Number(deltaNGN || 0));
     const nextBalanceData = {
       ...(prev.balanceData || {}),
       walletBalance: nextBal,
@@ -345,19 +547,30 @@ function syncWalletCacheAndTx(addedNGN, txRecord = null) {
       liquidity: formatNGN(nextBal)
     };
 
-    const existingTxs = Array.isArray(prev.transactions) ? prev.transactions : [];
-    const nextTxs = txRecord
-      ? [
-          txRecord,
-          ...existingTxs.filter(
-            (t) =>
-              !(
-                (txRecord.reference && t.reference === txRecord.reference) ||
-                (txRecord.id && String(t.id) === String(txRecord.id))
-              )
-          )
-        ]
-      : existingTxs;
+    const existingTxs = Array.isArray(prev.transactions)
+      ? prev.transactions
+      : [];
+    let nextTxs = existingTxs;
+
+    if (removeTxRef) {
+      nextTxs = nextTxs.filter(
+        (t) =>
+          t.reference !== removeTxRef && String(t.id) !== String(removeTxRef)
+      );
+    }
+
+    if (txRecord) {
+      nextTxs = [
+        txRecord,
+        ...nextTxs.filter(
+          (t) =>
+            !(
+              (txRecord.reference && t.reference === txRecord.reference) ||
+              (txRecord.id && String(t.id) === String(txRecord.id))
+            )
+        )
+      ];
+    }
 
     const nextCache = {
       ...prev,
@@ -390,26 +603,28 @@ export default function GiftCardSellPage({
     !isGuestPreview && currentUser && (currentUser.id || currentUser.email)
   );
 
+  const [sellConfig, setSellConfig] = useState(() => readSellConfig());
+
   const [currentCurrency, setCurrentCurrency] = useState("NGN");
   const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
   const currencyDropdownRef = useRef(null);
 
-  // Step 1: Gift Card dropdown
   const [brandId, setBrandId] = useState("");
   const [isBrandOpen, setIsBrandOpen] = useState(false);
   const brandRef = useRef(null);
 
-  // Step 2: Country dropdown
   const [countryCode, setCountryCode] = useState("");
   const [isCountryOpen, setIsCountryOpen] = useState(false);
   const countryRef = useRef(null);
 
-  // Step 3: Card & submission details
-  const [cardType, setCardType] = useState("E-Code");
-  const [method, setMethod] = useState("code");
+  const [cardType, setCardType] = useState(
+    () => sellConfig.cardTypes[0] || "E-Code"
+  );
+  const [method, setMethod] = useState(
+    () => sellConfig.enabledMethods[0] || "code"
+  );
   const [amountStr, setAmountStr] = useState("100");
   const [cardCode, setCardCode] = useState("");
-  const [transferRef, setTransferRef] = useState("");
   const [fileName, setFileName] = useState("");
   const [trades, setTrades] = useState(() =>
     isGuestPreview || !currentUser ? [] : readCachedGiftCardSellHistory()
@@ -417,11 +632,12 @@ export default function GiftCardSellPage({
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [activeTimerSec, setActiveTimerSec] = useState(null);
+  const [activeTimerExpiresAt, setActiveTimerExpiresAt] = useState(null);
   const [activeTradeId, setActiveTradeId] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [alert, setAlert] = useState(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const fileInputRef = useRef(null);
   const lastUserSyncRef = useRef(0);
@@ -435,6 +651,122 @@ export default function GiftCardSellPage({
   }, []);
 
   useEffect(() => {
+    const hasActiveSla = activeTimerExpiresAt !== null;
+    const hasQueueTrades = trades.some(
+      (t) => t.status === "Manual Queue" && t.expiresAtMs > 0
+    );
+    if (!hasActiveSla && !hasQueueTrades) return;
+
+    setNowMs(Date.now());
+    const interval = setInterval(() => {
+      if (isMountedRef.current) {
+        setNowMs(Date.now());
+      }
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [activeTimerExpiresAt, trades]);
+
+  const fetchGiftCardSellConfig = useCallback(async (signal = undefined) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/gift-cards/sell-config`, {
+        signal,
+        cache: "no-store"
+      });
+      if (!res.ok) return null;
+      const data = await safeParseJson(res);
+      return data?.config || data?.data || data || null;
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        return null;
+      }
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const applyIncomingConfig = (candidate) => {
+      if (!isMountedRef.current || !candidate) return;
+      const normalized = normalizeSellConfig(candidate);
+      setSellConfig((prev) => {
+        if (
+          prev.updatedAt &&
+          normalized.updatedAt &&
+          normalized.updatedAt < prev.updatedAt
+        ) {
+          return prev;
+        }
+        try {
+          localStorage.setItem(
+            SELL_CONFIG_STORAGE_KEY,
+            JSON.stringify(normalized)
+          );
+        } catch {}
+        return normalized;
+      });
+    };
+
+    const onCustomEvent = (e) => {
+      if (e?.detail) applyIncomingConfig(e.detail);
+      else applyIncomingConfig(readSellConfig());
+    };
+
+    const onStorageEvent = (e) => {
+      if (e.key === SELL_CONFIG_STORAGE_KEY) {
+        applyIncomingConfig(readSellConfig());
+      }
+    };
+
+    SELL_CONFIG_EVENTS.forEach((evtName) => {
+      window.addEventListener(evtName, onCustomEvent);
+    });
+    window.addEventListener("storage", onStorageEvent);
+
+    fetchGiftCardSellConfig(controller.signal).then((serverCfg) => {
+      if (!isMountedRef.current) return;
+      if (serverCfg && typeof serverCfg === "object") {
+        applyIncomingConfig(serverCfg);
+      } else {
+        applyIncomingConfig(readSellConfig());
+      }
+    });
+
+    return () => {
+      controller.abort();
+      SELL_CONFIG_EVENTS.forEach((evtName) => {
+        window.removeEventListener(evtName, onCustomEvent);
+      });
+      window.removeEventListener("storage", onStorageEvent);
+    };
+  }, [fetchGiftCardSellConfig]);
+
+  useEffect(() => {
+    if (
+      sellConfig.cardTypes.length > 0 &&
+      !sellConfig.cardTypes.includes(cardType)
+    ) {
+      setCardType(sellConfig.cardTypes[0]);
+    }
+    if (
+      sellConfig.enabledMethods.length > 0 &&
+      !sellConfig.enabledMethods.includes(method)
+    ) {
+      setMethod(sellConfig.enabledMethods[0]);
+    }
+    if (brandId && !sellConfig.brands.some((b) => b.id === brandId)) {
+      setBrandId("");
+      setCountryCode("");
+    }
+    if (
+      countryCode &&
+      !sellConfig.countries.some((c) => c.code === countryCode)
+    ) {
+      setCountryCode("");
+    }
+  }, [sellConfig, cardType, method, brandId, countryCode]);
+
+  useEffect(() => {
     const handleScroll = () => setShowScrollTop(window.scrollY > 260);
     handleScroll();
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -443,7 +775,10 @@ export default function GiftCardSellPage({
 
   useEffect(() => {
     const onOutsideClick = (e) => {
-      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(e.target)) {
+      if (
+        currencyDropdownRef.current &&
+        !currencyDropdownRef.current.contains(e.target)
+      ) {
         setIsCurrencyDropdownOpen(false);
       }
       if (brandRef.current && !brandRef.current.contains(e.target)) {
@@ -468,7 +803,8 @@ export default function GiftCardSellPage({
       }
     };
     window.addEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
-    return () => window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
+    return () =>
+      window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
   }, [isSignedIn]);
 
   const fetchGiftCardSellHistory = useCallback(
@@ -486,16 +822,22 @@ export default function GiftCardSellPage({
       }
 
       const endpoints = [
-        `${API_BASE}/api/gift-cards/sell/orders/${targetUserId}`,
-        `${API_BASE}/api/gift-cards/sell/history/${targetUserId}`,
-        `${API_BASE}/api/wallet/transactions/${targetUserId}`
+        `${API_BASE}/api/gift-cards/sell/history/${encodeURIComponent(
+          targetUserId
+        )}`,
+        `${API_BASE}/api/gift-cards/sell/orders/${encodeURIComponent(
+          targetUserId
+        )}`,
+        `${API_BASE}/api/wallet/transactions/${encodeURIComponent(
+          targetUserId
+        )}`
       ];
 
       for (const url of endpoints) {
         try {
-          const res = await fetch(url, { signal });
+          const res = await fetch(url, { signal, cache: "no-store" });
           if (!res.ok) continue;
-          const data = await res.json();
+          const data = await safeParseJson(res);
           if (!isMountedRef.current) return;
 
           const parsedHistory = extractGiftCardSellHistoryFromPayload(data);
@@ -525,13 +867,14 @@ export default function GiftCardSellPage({
       setIsHistoryOpen(false);
       setReceipt(null);
       setActiveTradeId(null);
-      setActiveTimerSec(null);
+      setActiveTimerExpiresAt(null);
       return () => controller.abort();
     }
 
     const syncHistory = (force = false) => {
       const now = Date.now();
-      if (!force && now - lastUserSyncRef.current < USER_SYNC_COOLDOWN_MS) return;
+      if (!force && now - lastUserSyncRef.current < USER_SYNC_COOLDOWN_MS)
+        return;
       lastUserSyncRef.current = now;
 
       const activeUserId = readStoredUserId(currentUser);
@@ -553,26 +896,21 @@ export default function GiftCardSellPage({
     };
   }, [isSignedIn, currentUser, fetchGiftCardSellHistory]);
 
-  useEffect(() => {
-    if (activeTimerSec === null || activeTimerSec <= 0) return;
-    const interval = setInterval(() => {
-      setActiveTimerSec((prev) => (prev === null || prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [activeTimerSec]);
+  const activeTimerSec = useMemo(() => {
+    if (activeTimerExpiresAt === null) return null;
+    return Math.max(0, Math.ceil((activeTimerExpiresAt - nowMs) / 1000));
+  }, [activeTimerExpiresAt, nowMs]);
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTrades((prev) =>
-        prev.map((t) =>
-          t.status === "Manual Queue" && t.remainingSec > 0
-            ? { ...t, remainingSec: t.remainingSec - 1 }
-            : t
-        )
-      );
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const getTradeRemainingSec = useCallback(
+    (tr) => {
+      if (!tr || tr.status !== "Manual Queue") return 0;
+      if (tr.expiresAtMs > 0) {
+        return Math.max(0, Math.ceil((tr.expiresAtMs - nowMs) / 1000));
+      }
+      return Math.max(0, Number(tr.fallbackRemainingSec) || 0);
+    },
+    [nowMs]
+  );
 
   const formatFromNGN = useCallback(
     (amountInNGN) => {
@@ -589,13 +927,21 @@ export default function GiftCardSellPage({
   );
 
   const activeBrand = useMemo(
-    () => GIFT_CARD_CATALOG.find((b) => b.id === brandId) || null,
-    [brandId]
+    () => sellConfig.brands.find((b) => b.id === brandId) || null,
+    [sellConfig.brands, brandId]
   );
 
   const activeCountry = useMemo(
-    () => SELL_COUNTRIES.find((c) => c.code === countryCode) || null,
-    [countryCode]
+    () => sellConfig.countries.find((c) => c.code === countryCode) || null,
+    [sellConfig.countries, countryCode]
+  );
+
+  const visibleMethods = useMemo(
+    () =>
+      DELIVERY_METHOD_OPTIONS.filter((m) =>
+        sellConfig.enabledMethods.includes(m.id)
+      ),
+    [sellConfig.enabledMethods]
   );
 
   const amount = useMemo(() => {
@@ -603,12 +949,15 @@ export default function GiftCardSellPage({
     return Number.isFinite(n) && n > 0 ? n : 0;
   }, [amountStr]);
 
-  const rangeTier = useMemo(() => getRangeTierForAmount(amount), [amount]);
+  const rangeTier = useMemo(
+    () => getRangeTierForAmount(amount, sellConfig.tiers),
+    [amount, sellConfig.tiers]
+  );
 
   const ratePerUnit = useMemo(() => {
     if (!activeBrand || !activeCountry) return 0;
-    const typeFactor = cardType === "Physical Card" ? 0.97 : 1.0;
-    const rangeFactor = 1 + rangeTier.bonus;
+    const typeFactor = cardType.toLowerCase().includes("physical") ? 0.97 : 1.0;
+    const rangeFactor = 1 + (Number(rangeTier?.bonus) || 0);
     return Math.round(
       activeCountry.baseRate * activeBrand.multiplier * typeFactor * rangeFactor
     );
@@ -670,7 +1019,8 @@ export default function GiftCardSellPage({
     setAlert(null);
 
     if (!isSignedIn) {
-      if (typeof onGuestAction === "function") onGuestAction("Sell gift cards");
+      if (typeof onGuestAction === "function")
+        onGuestAction("Sell gift cards");
       else if (typeof onRequireAuth === "function") onRequireAuth();
       return;
     }
@@ -695,20 +1045,19 @@ export default function GiftCardSellPage({
       setAlert({ type: "err", msg: "Upload a card image first." });
       return;
     }
-    if (method === "transfer" && !transferRef.trim() && !fileName) {
-      setAlert({ type: "err", msg: "Enter transfer/escrow ref or upload proof." });
-      return;
-    }
 
     setIsSubmitting(true);
     const activeUserId = readStoredUserId(currentUser);
     const methodLabel =
-      DELIVERY_METHODS.find((m) => m.id === method)?.label || "Code & Upload";
+      DELIVERY_METHOD_OPTIONS.find((m) => m.id === method)?.label ||
+      "Code & Upload";
     const fallbackTradeId = `GC-${Math.floor(1000 + Math.random() * 9000)}`;
-    const nowIso = new Date().toISOString();
+    const submittedAtMs = Date.now();
+    const nowIso = new Date(submittedAtMs).toISOString();
 
     const payload = {
       userId: activeUserId ? Number(activeUserId) || activeUserId : undefined,
+      userEmail: currentUser?.email || undefined,
       brandId: activeBrand.id,
       brand: activeBrand.name,
       category: activeBrand.category,
@@ -723,8 +1072,9 @@ export default function GiftCardSellPage({
       ratePerUnit,
       payoutNGN: estimatedPayoutNGN,
       cardCode: cardCode.trim() || undefined,
-      transferRef: transferRef.trim() || undefined,
-      fileName: fileName || undefined
+      fileName: fileName || undefined,
+      status: "Manual Queue",
+      source: "giftcard_sell_page"
     };
 
     try {
@@ -734,12 +1084,19 @@ export default function GiftCardSellPage({
         body: JSON.stringify(payload)
       });
 
-      let result = null;
-      if (res.ok) {
-        result = await res.json().catch(() => null);
-      }
-
+      const result = await safeParseJson(res);
       if (!isMountedRef.current) return;
+
+      if (!res.ok) {
+        setAlert({
+          type: "err",
+          msg:
+            result?.message ||
+            result?.error ||
+            "Could not submit sell order to admin queue."
+        });
+        return;
+      }
 
       const serverOrder = result?.order || result?.trade || result?.data || {};
       const tradeId = String(
@@ -750,15 +1107,25 @@ export default function GiftCardSellPage({
           fallbackTradeId
       );
 
+      const finalPayoutNGN = Number(
+        serverOrder.payoutNGN ??
+          serverOrder.payout_ngn ??
+          estimatedPayoutNGN
+      );
+      const finalStatus = String(serverOrder.status || "Manual Queue");
+      const shouldCreditImmediately =
+        finalStatus.toLowerCase().includes("completed") ||
+        finalStatus.toLowerCase().includes("approved") ||
+        finalStatus.toLowerCase().includes("credited");
+
       const newTrade = normalizeGiftCardSellTx({
         id: tradeId,
         reference: tradeId,
         type: "gift_card_sell",
         amount: serverOrder.amount ?? amount,
-        payoutNGN:
-          serverOrder.payoutNGN ?? serverOrder.payout_ngn ?? estimatedPayoutNGN,
+        payoutNGN: finalPayoutNGN,
         currency: activeCountry.currency,
-        status: serverOrder.status || "Manual Queue",
+        status: finalStatus,
         remainingSec: MANUAL_REVIEW_SECONDS,
         created_at: serverOrder.created_at || nowIso,
         metadata: {
@@ -774,7 +1141,7 @@ export default function GiftCardSellPage({
           symbol: activeCountry.symbol,
           currency: activeCountry.currency,
           amount,
-          payoutNGN: estimatedPayoutNGN,
+          payoutNGN: finalPayoutNGN,
           remainingSec: MANUAL_REVIEW_SECONDS
         }
       });
@@ -786,18 +1153,25 @@ export default function GiftCardSellPage({
         )
       ]);
       setActiveTradeId(tradeId);
-      setActiveTimerSec(MANUAL_REVIEW_SECONDS);
+      setActiveTimerExpiresAt(
+        newTrade.status === "Manual Queue"
+          ? submittedAtMs + MANUAL_REVIEW_SECONDS * 1000
+          : null
+      );
+      setNowMs(submittedAtMs);
 
-      if (typeof setWalletBalance === "function") {
-        setWalletBalance((prev) => (Number(prev) || 0) + estimatedPayoutNGN);
+      const walletDelta = shouldCreditImmediately ? finalPayoutNGN : 0;
+      if (walletDelta > 0 && typeof setWalletBalance === "function") {
+        setWalletBalance((prev) => (Number(prev) || 0) + walletDelta);
       }
-      syncWalletCacheAndTx(estimatedPayoutNGN, {
+
+      syncWalletCacheAndTx(walletDelta, {
         id: tradeId,
         reference: tradeId,
         type: "gift_card_sell",
-        amount: estimatedPayoutNGN,
+        amount: finalPayoutNGN,
         currency: "NGN",
-        status: "Manual Queue",
+        status: finalStatus,
         created_at: nowIso,
         metadata: {
           serviceType: "gift_card_sell",
@@ -812,21 +1186,18 @@ export default function GiftCardSellPage({
           symbol: activeCountry.symbol,
           currency: activeCountry.currency,
           amount,
-          payoutNGN: estimatedPayoutNGN,
+          payoutNGN: finalPayoutNGN,
           remainingSec: MANUAL_REVIEW_SECONDS
         }
       });
 
       setCardCode("");
-      setTransferRef("");
       setFileName("");
       if (fileInputRef.current) fileInputRef.current.value = "";
 
       setAlert({
         type: "ok",
-        msg: `Trade ${tradeId} queued for manual admin review (${formatTimer(
-          MANUAL_REVIEW_SECONDS
-        )}).`
+        msg: `Trade ${tradeId} submitted (${finalStatus}).`
       });
 
       if (activeUserId) {
@@ -850,7 +1221,6 @@ export default function GiftCardSellPage({
 
   return (
     <div className="gcs-compact-page gcs-enter-stagger">
-      {/* Neat Responsive Top Status Bar */}
       <div
         className="gcs-top-bar gcs-delay-1"
         style={{ zIndex: isCurrencyDropdownOpen ? 500 : 30 }}
@@ -864,7 +1234,9 @@ export default function GiftCardSellPage({
             >
               <button
                 type="button"
-                className={`gcs-pill curr-btn ${isCurrencyDropdownOpen ? "open" : ""}`}
+                className={`gcs-pill curr-btn ${
+                  isCurrencyDropdownOpen ? "open" : ""
+                }`}
                 onClick={() => {
                   setIsCurrencyDropdownOpen((v) => !v);
                   setIsBrandOpen(false);
@@ -875,10 +1247,14 @@ export default function GiftCardSellPage({
                 <span className="gcs-pill-icon">
                   <Coins size={13} />
                 </span>
-                <span className="gcs-pill-label">{CURRENCIES[currentCurrency].label}</span>
+                <span className="gcs-pill-label">
+                  {CURRENCIES[currentCurrency].label}
+                </span>
                 <ChevronDown
                   size={13}
-                  className={`gcs-pill-caret ${isCurrencyDropdownOpen ? "rot-180" : ""}`}
+                  className={`gcs-pill-caret ${
+                    isCurrencyDropdownOpen ? "rot-180" : ""
+                  }`}
                 />
               </button>
 
@@ -914,8 +1290,9 @@ export default function GiftCardSellPage({
             {activeTimerSec !== null && (
               <div className="gcs-pill timer gcs-delay-pop">
                 <Clock size={12} />
-                <span className="gcs-timer-prefix">SLA:</span>
-                <strong className="tabular-nums">{formatTimer(activeTimerSec)}</strong>
+                <strong className="tabular-nums">
+                  {formatTimer(activeTimerSec)}
+                </strong>
               </div>
             )}
           </div>
@@ -936,9 +1313,7 @@ export default function GiftCardSellPage({
         </div>
       </div>
 
-      {/* Dropdown-Only Step Flow */}
       <div className="gcs-flow-col gcs-centered-flow">
-        {/* 1. Select Gift Card * */}
         <section
           className="card gcs-step-box gcs-delay-2"
           ref={brandRef}
@@ -967,7 +1342,10 @@ export default function GiftCardSellPage({
                 <span className="gcs-dd-selected">
                   <span
                     className="gcs-mini-badge"
-                    style={{ background: activeBrand.bg, color: activeBrand.fg }}
+                    style={{
+                      background: activeBrand.bg,
+                      color: activeBrand.fg
+                    }}
                   >
                     {activeBrand.badge}
                   </span>
@@ -975,7 +1353,9 @@ export default function GiftCardSellPage({
                   <small>{activeBrand.category}</small>
                 </span>
               ) : (
-                <span className="gcs-dd-placeholder">Choose a gift card brand...</span>
+                <span className="gcs-dd-placeholder">
+                  Choose a gift card brand...
+                </span>
               )}
               <ChevronDown
                 size={15}
@@ -986,14 +1366,16 @@ export default function GiftCardSellPage({
             {isBrandOpen && (
               <div className="gcs-dd-menu gcs-delay-pop">
                 <div className="gcs-dd-scroll">
-                  {GIFT_CARD_CATALOG.map((b, idx) => {
+                  {sellConfig.brands.map((b, idx) => {
                     const isSel = b.id === activeBrand?.id;
                     return (
                       <button
                         key={b.id}
                         type="button"
                         style={{ animationDelay: `${idx * 25}ms` }}
-                        className={`gcs-dd-opt gcs-item-stagger ${isSel ? "active" : ""}`}
+                        className={`gcs-dd-opt gcs-item-stagger ${
+                          isSel ? "active" : ""
+                        }`}
                         onClick={() => handleSelectBrand(b)}
                       >
                         <span className="gcs-dd-row-left">
@@ -1018,7 +1400,6 @@ export default function GiftCardSellPage({
           </div>
         </section>
 
-        {/* 2. Select Country * */}
         <section
           className="card gcs-step-box gcs-delay-3"
           ref={countryRef}
@@ -1046,7 +1427,9 @@ export default function GiftCardSellPage({
               }}
             >
               {!activeBrand ? (
-                <span className="gcs-dd-placeholder">Select a gift card first...</span>
+                <span className="gcs-dd-placeholder">
+                  Select a gift card first...
+                </span>
               ) : activeCountry ? (
                 <span className="gcs-dd-selected">
                   <span className="gcs-dd-flag">{activeCountry.flag}</span>
@@ -1054,7 +1437,9 @@ export default function GiftCardSellPage({
                   <small>{activeCountry.currency}</small>
                 </span>
               ) : (
-                <span className="gcs-dd-placeholder">Choose card region/country...</span>
+                <span className="gcs-dd-placeholder">
+                  Choose card region/country...
+                </span>
               )}
               <ChevronDown
                 size={15}
@@ -1064,14 +1449,16 @@ export default function GiftCardSellPage({
 
             {isCountryOpen && activeBrand && (
               <div className="gcs-dd-menu gcs-delay-pop">
-                {SELL_COUNTRIES.map((sc, idx) => {
+                {sellConfig.countries.map((sc, idx) => {
                   const isSel = sc.code === activeCountry?.code;
                   return (
                     <button
                       key={sc.code}
                       type="button"
                       style={{ animationDelay: `${idx * 28}ms` }}
-                      className={`gcs-dd-opt gcs-item-stagger ${isSel ? "active" : ""}`}
+                      className={`gcs-dd-opt gcs-item-stagger ${
+                        isSel ? "active" : ""
+                      }`}
                       onClick={() => handleSelectCountry(sc)}
                     >
                       <span className="gcs-dd-row-left">
@@ -1090,7 +1477,6 @@ export default function GiftCardSellPage({
           </div>
         </section>
 
-        {/* 3. Card & Submission Details */}
         {activeBrand && activeCountry && (
           <form
             className="card gcs-step-box gcs-reveal-delayed"
@@ -1099,25 +1485,35 @@ export default function GiftCardSellPage({
           >
             <div className="gcs-step-header">
               <span className="gcs-step-num">03</span>
-              <label className="gcs-step-title">Card &amp; Submission Details</label>
+              <label className="gcs-step-title">
+                Card &amp; Submission Details
+              </label>
             </div>
 
             <div className="gcs-details-body">
               <div className="gcs-two-compact gcs-stagger-a">
                 <div>
                   <label className="gcs-sub-label">Format</label>
-                  <div className="gcs-seg-compact">
-                    {CARD_TYPES.map((t) => (
+                  <div
+                    className="gcs-seg-compact"
+                    style={{
+                      gridTemplateColumns: `repeat(${Math.max(
+                        1,
+                        sellConfig.cardTypes.length
+                      )}, minmax(0, 1fr))`
+                    }}
+                  >
+                    {sellConfig.cardTypes.map((t) => (
                       <button
                         key={t}
                         type="button"
                         className={cardType === t ? "active" : ""}
                         onClick={() => setCardType(t)}
                       >
-                        {t === "E-Code" ? (
-                          <KeyRound size={12} />
-                        ) : (
+                        {t.toLowerCase().includes("physical") ? (
                           <CreditCard size={12} />
+                        ) : (
+                          <KeyRound size={12} />
                         )}
                         <span>{t}</span>
                       </button>
@@ -1148,15 +1544,17 @@ export default function GiftCardSellPage({
               <div className="gcs-field-block gcs-stagger-b">
                 <label className="gcs-sub-label">Value Tier</label>
                 <div className="gcs-tier-row">
-                  {RANGE_TIERS.map((tier) => (
+                  {sellConfig.tiers.map((tier) => (
                     <button
                       key={tier.id}
                       type="button"
                       className={`gcs-tier-btn ${
-                        tier.id === rangeTier.id ? "active" : ""
+                        tier.id === rangeTier?.id ? "active" : ""
                       }`}
                       onClick={() => {
-                        setAmountStr(tier.sampleAmount);
+                        if (tier.sampleAmount) {
+                          setAmountStr(String(tier.sampleAmount));
+                        }
                         setAlert(null);
                       }}
                     >
@@ -1168,13 +1566,7 @@ export default function GiftCardSellPage({
               </div>
 
               <div className="gcs-price-strip highlight gcs-stagger-c">
-                <div className="gcs-payout-meta">
-                  <span>
-                    Estimated Payout ({rangeTier.label} · ₦
-                    {ratePerUnit.toLocaleString()}/{activeCountry.currency})
-                  </span>
-                  <small>Est. review ~{activeBrand.etaMins} mins</small>
-                </div>
+                <span>Payout</span>
                 <strong className="tabular-nums">
                   {formatFromNGN(estimatedPayoutNGN)}
                 </strong>
@@ -1182,8 +1574,16 @@ export default function GiftCardSellPage({
 
               <div className="gcs-field-block gcs-stagger-d">
                 <label className="gcs-sub-label">Submission Method</label>
-                <div className="gcs-method-row">
-                  {DELIVERY_METHODS.map((m) => {
+                <div
+                  className="gcs-method-row"
+                  style={{
+                    gridTemplateColumns: `repeat(${Math.max(
+                      1,
+                      visibleMethods.length
+                    )}, minmax(0, 1fr))`
+                  }}
+                >
+                  {visibleMethods.map((m) => {
                     const Icon = m.icon;
                     return (
                       <button
@@ -1219,25 +1619,10 @@ export default function GiftCardSellPage({
                 </div>
               )}
 
-              {method === "transfer" && (
-                <div className="gcs-field-block gcs-delay-pop">
-                  <label htmlFor="gcs-ref" className="gcs-sub-label">
-                    Escrow / Merchant Transfer Ref
-                  </label>
-                  <input
-                    id="gcs-ref"
-                    type="text"
-                    className="gcs-text-input"
-                    placeholder="Enter transfer ID or account handle"
-                    value={transferRef}
-                    onChange={(e) => setTransferRef(e.target.value)}
-                  />
-                </div>
-              )}
-
               <div className="gcs-field-block gcs-stagger-e">
                 <label className="gcs-sub-label">
-                  Upload File {method === "upload" ? "(Required)" : "(Optional)"}
+                  Upload File{" "}
+                  {method === "upload" ? "(Required)" : "(Optional)"}
                 </label>
                 <input
                   ref={fileInputRef}
@@ -1293,15 +1678,13 @@ export default function GiftCardSellPage({
               <div className="gcs-foot-shield">
                 <ShieldCheck size={12} />
                 <span>
-                  Processed manually via Admin Panel
-                  {activeTradeId ? ` · Active: ${activeTradeId}` : ""}
+                  Admin Review{activeTradeId ? ` · ${activeTradeId}` : ""}
                 </span>
               </div>
             </div>
           </form>
         )}
 
-        {/* Premium Toggleable History Dropdown Section */}
         <section
           className={`card gcs-step-box gcs-history-box gcs-delay-4 ${
             isHistoryOpen ? "expanded" : ""
@@ -1321,13 +1704,15 @@ export default function GiftCardSellPage({
               <span className="gcs-history-title-group">
                 <strong>Sell History</strong>
                 <small>
-                  {isHistoryOpen ? "Hide database trades" : "View database trades"}
+                  {isHistoryOpen ? "Hide trades" : "View trades"}
                 </small>
               </span>
             </span>
 
             <span className="gcs-history-toggle-right">
-              <span className="gcs-count-pill tabular-nums">{trades.length}</span>
+              <span className="gcs-count-pill tabular-nums">
+                {trades.length}
+              </span>
               {isSignedIn && isHistoryOpen && (
                 <span
                   role="button"
@@ -1349,7 +1734,9 @@ export default function GiftCardSellPage({
                   />
                 </span>
               )}
-              <span className={`gcs-chevron-badge ${isHistoryOpen ? "open" : ""}`}>
+              <span
+                className={`gcs-chevron-badge ${isHistoryOpen ? "open" : ""}`}
+              >
                 <ChevronDown size={15} />
               </span>
             </span>
@@ -1360,25 +1747,28 @@ export default function GiftCardSellPage({
               {isLoadingHistory && trades.length === 0 ? (
                 <div className="gcs-empty-state">
                   <Loader2 size={13} className="spinning-loader" />
-                  <span>Loading gift card sell history...</span>
+                  <span>Loading...</span>
                 </div>
               ) : !isSignedIn || trades.length === 0 ? (
                 <div className="gcs-empty-state">
                   <span>
                     {!isSignedIn
-                      ? "Sign in to view your gift card sell history."
-                      : "No gift card sell transactions yet."}
+                      ? "Sign in to view sell history."
+                      : "No sell transactions yet."}
                   </span>
                 </div>
               ) : (
                 <div className="gcs-items-stack">
                   {trades.map((tr, idx) => {
                     const isQueue = tr.status === "Manual Queue";
+                    const remainingSec = getTradeRemainingSec(tr);
                     return (
                       <button
                         key={tr.id}
                         type="button"
-                        style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
+                        style={{
+                          animationDelay: `${Math.min(idx, 8) * 35}ms`
+                        }}
                         className="gcs-row-item gcs-item-stagger"
                         onClick={() => setReceipt(tr)}
                       >
@@ -1403,9 +1793,13 @@ export default function GiftCardSellPage({
                             +{formatFromNGN(tr.payoutNGN)}
                           </strong>
                           <span
-                            className={`status-pill ${isQueue ? "pending" : "success"}`}
+                            className={`status-pill ${
+                              isQueue ? "pending" : "success"
+                            }`}
                           >
-                            {isQueue ? `Manual ${formatTimer(tr.remainingSec)}` : tr.status}
+                            {isQueue
+                              ? formatTimer(remainingSec)
+                              : tr.status}
                           </span>
                         </div>
                       </button>
@@ -1418,7 +1812,6 @@ export default function GiftCardSellPage({
         </section>
       </div>
 
-      {/* Receipt Modal */}
       {receipt && (
         <div
           className="modal-overlay gcs-delay-pop"
@@ -1434,7 +1827,7 @@ export default function GiftCardSellPage({
           >
             <div className="modal-header">
               <div>
-                <span className="modal-kicker">ADMIN SELL ORDER</span>
+                <span className="modal-kicker">SELL ORDER</span>
                 <h2>{receipt.id}</h2>
               </div>
               <button
@@ -1464,7 +1857,7 @@ export default function GiftCardSellPage({
                 <strong>{receipt.cardType}</strong>
               </div>
               <div>
-                <span>Range Tier</span>
+                <span>Value Tier</span>
                 <strong>{receipt.rangeLabel}</strong>
               </div>
               <div>
@@ -1481,7 +1874,7 @@ export default function GiftCardSellPage({
                 <span>Status</span>
                 <strong>
                   {receipt.status === "Manual Queue"
-                    ? `Manual Queue (${formatTimer(receipt.remainingSec)})`
+                    ? `${receipt.status} (${formatTimer(getTradeRemainingSec(receipt))})`
                     : receipt.status}
                 </strong>
               </div>
@@ -2070,17 +2463,10 @@ export default function GiftCardSellPage({
           box-shadow: 0 8px 20px rgba(61, 31, 16, 0.2);
         }
 
-        .gcs-payout-meta {
-          display: flex;
-          flex-direction: column;
-          gap: 2px;
-        }
-
-        .gcs-price-strip.highlight span { color: #fff4e4; font-weight: 850; font-size: 10.5px; }
-        .gcs-price-strip.highlight small { color: #f3c77c; font-size: 9.5px; font-weight: 750; }
+        .gcs-price-strip.highlight span { color: #fff4e4; font-weight: 850; font-size: 11px; }
         .gcs-price-strip.highlight strong { font-size: 15px; font-weight: 950; color: #f3c77c; white-space: nowrap; }
 
-        .gcs-method-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+        .gcs-method-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
         .gcs-method-row button {
           height: 36px;
           border-radius: 9px;
@@ -2190,7 +2576,6 @@ export default function GiftCardSellPage({
           color: #542c13;
         }
 
-        /* Premium Toggleable History Dropdown */
         .gcs-history-toggle {
           width: 100%;
           display: flex;
@@ -2412,6 +2797,7 @@ export default function GiftCardSellPage({
           padding: 18px !important;
           color: #3d1f10 !important;
         }
+
         .modal-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
         .modal-kicker { font-size: 9px; font-weight: 900; color: #713b17; letter-spacing: 0.9px; }
         .modal-header h2 { margin: 2px 0 0; font-size: 16px; font-weight: 950; color: #3d1f10; word-break: break-all; }
@@ -2475,7 +2861,7 @@ export default function GiftCardSellPage({
           .gcs-centered-flow { max-width: 100%; margin-top: 0; }
           .gcs-step-box { padding: 11px 12px !important; border-radius: 12px !important; }
           .gcs-dd-trigger { height: 40px; font-size: 11.5px; }
-          .gcs-two-compact, .gcs-method-row { grid-template-columns: 1fr; }
+          .gcs-two-compact { grid-template-columns: 1fr; }
           .gcs-tier-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
       `}</style>

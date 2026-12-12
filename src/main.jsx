@@ -9,10 +9,12 @@ import AuthPage from './Auth.jsx';
 const USER_STORAGE_KEY = "cardnext_user";
 const TOKEN_STORAGE_KEY = "cardnext_token";
 const SESSION_TOKEN_STORAGE_KEY = "cardnext_session_token";
+const ADMIN_TOKEN_STORAGE_KEY = "cardnext_admin_token";
 const SESSION_ACTIVE_STORAGE_KEY = "cardnext_has_session";
 const LAST_SIGNED_IN_STORAGE_KEY = "cardnext_last_signed_in_at";
 const ACTIVE_PAGE_STORAGE_KEY = "cardnext_active_page";
 const GUEST_BILL_TAB_STORAGE_KEY = "cardnext_guest_bill_tab";
+const RECENT_SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const SUB_PAGES = [
   "Dashboard",
@@ -20,15 +22,22 @@ const SUB_PAGES = [
   "Global eSIMs",
   "Bills & Utilities",
   "Gift Cards",
+  "Sell Gift Cards",
   "Crypto & RWA",
   "Tools",
   "Travel & Flights",
   "Settings",
   "Help & Support",
+  "AdminLogin",
+  "AdminDashboard",
 ];
 
 function pageToSlugPath(pageName) {
   if (!pageName || pageName === "Dashboard") return "/dashboard";
+  if (pageName === "AdminLogin") return "/admin";
+  if (pageName === "AdminDashboard") return "/admin-dashboard";
+  if (pageName === "CardGod") return "/cardgod";
+  if (pageName === "Auth") return "/signup";
   const slug = String(pageName)
     .toLowerCase()
     .replace(/&/g, "and")
@@ -50,6 +59,7 @@ const SLUG_TO_PAGE = SUB_PAGES.reduce((map, page) => {
   "/bills": "Bills & Utilities",
   "/bills-and-utilities": "Bills & Utilities",
   "/gift-cards": "Gift Cards",
+  "/sell-gift-cards": "Sell Gift Cards",
   "/crypto": "Crypto & RWA",
   "/crypto-and-rwa": "Crypto & RWA",
   "/tools": "Tools",
@@ -58,6 +68,8 @@ const SLUG_TO_PAGE = SUB_PAGES.reduce((map, page) => {
   "/flights": "Travel & Flights",
   "/settings": "Settings",
   "/help-and-support": "Help & Support",
+  "/admin": "AdminLogin",
+  "/admin-dashboard": "AdminDashboard",
 });
 
 function getNormalizedPathname() {
@@ -107,44 +119,85 @@ function readPersistedPage() {
     if (saved === "Auth" || saved === "CardGod" || SUB_PAGES.includes(saved)) {
       return saved;
     }
+    const sessionSaved = sessionStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+    if (sessionSaved === "Auth" || sessionSaved === "CardGod" || SUB_PAGES.includes(sessionSaved)) {
+      return sessionSaved;
+    }
   } catch {
     // Ignore storage errors
   }
   return null;
 }
 
+function writePersistedPage(page) {
+  try {
+    localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
+    sessionStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function hasAdminToken() {
+  try {
+    const token = localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+    return Boolean(token && token !== "null" && token !== "undefined");
+  } catch {
+    return false;
+  }
+}
+
+function hasRecentActiveSession() {
+  try {
+    const activeFlag =
+      localStorage.getItem(SESSION_ACTIVE_STORAGE_KEY) === "true" ||
+      sessionStorage.getItem(SESSION_ACTIVE_STORAGE_KEY) === "true";
+    const localTs = Number(localStorage.getItem(LAST_SIGNED_IN_STORAGE_KEY) || 0);
+    const sessionTs = Number(sessionStorage.getItem(LAST_SIGNED_IN_STORAGE_KEY) || 0);
+    const latestTs = Math.max(localTs, sessionTs);
+    const withinWindow = latestTs > 0 && Date.now() - latestTs <= RECENT_SESSION_WINDOW_MS;
+    return Boolean(activeFlag || withinWindow || readPersistedUser() || hasAdminToken());
+  } catch {
+    return Boolean(readPersistedUser() || hasAdminToken());
+  }
+}
+
 function resolveInitialView() {
   const pathname = getNormalizedPathname();
+  const savedPage = readPersistedPage();
 
   if (pathname === "/auth" || pathname === "/login" || pathname === "/signup") {
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Auth");
-    } catch {
-      // Ignore storage errors
-    }
+    writePersistedPage("Auth");
     return "Auth";
   }
 
-  if (pathname === "/" || pathname === "/cardgod" || pathname === "/cardnext") {
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
-    } catch {
-      // Ignore storage errors
-    }
+  if (pathname === "/cardgod" || pathname === "/cardnext") {
+    writePersistedPage("CardGod");
     return "CardGod";
   }
 
   if (Object.prototype.hasOwnProperty.call(SLUG_TO_PAGE, pathname)) {
     const matchedSubPage = SLUG_TO_PAGE[pathname];
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, matchedSubPage);
-    } catch {
-      // Ignore storage errors
-    }
+    writePersistedPage(matchedSubPage);
     return "Dashboard";
   }
 
-  const savedPage = readPersistedPage();
+  if (pathname === "/") {
+    if (savedPage && savedPage !== "CardGod" && savedPage !== "Auth" && SUB_PAGES.includes(savedPage)) {
+      return "Dashboard";
+    }
+    if (hasAdminToken()) {
+      writePersistedPage("AdminDashboard");
+      return "Dashboard";
+    }
+    if (hasRecentActiveSession()) {
+      writePersistedPage("Dashboard");
+      return "Dashboard";
+    }
+    writePersistedPage("CardGod");
+    return "CardGod";
+  }
+
   if (savedPage === "Auth") return "Auth";
   if (savedPage && SUB_PAGES.includes(savedPage)) return "Dashboard";
 
@@ -277,8 +330,8 @@ function RootApp() {
 
   const handleOpenProductPage = useCallback((pageName, meta = {}) => {
     const resolvedPage = SUB_PAGES.includes(pageName) ? pageName : "Dashboard";
+    writePersistedPage(resolvedPage);
     try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, resolvedPage);
       if (meta && meta.billTab) {
         localStorage.setItem(GUEST_BILL_TAB_STORAGE_KEY, String(meta.billTab));
       }
@@ -286,7 +339,7 @@ function RootApp() {
       // Ignore storage errors
     }
     syncBrowserPath(pageToSlugPath(resolvedPage));
-    setPublicView("Dashboard");
+    setPublicView(resolvedPage === "CardGod" ? "CardGod" : "Dashboard");
   }, []);
 
   const handleGuestBlockedAction = useCallback((actionLabel = "this feature") => {
@@ -331,7 +384,7 @@ function RootApp() {
         currentSaved && currentSaved !== "CardGod" && currentSaved !== "Auth"
           ? currentSaved
           : "Dashboard";
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, targetPage);
+      writePersistedPage(targetPage);
       syncBrowserPath(pageToSlugPath(targetPage));
     } catch {
       // Ignore storage quota or private-mode errors
@@ -346,13 +399,14 @@ function RootApp() {
       localStorage.removeItem(USER_STORAGE_KEY);
       localStorage.removeItem(TOKEN_STORAGE_KEY);
       localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
       localStorage.removeItem(SESSION_ACTIVE_STORAGE_KEY);
       localStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
       localStorage.removeItem("userId");
       localStorage.removeItem("cardnext_user_email");
       localStorage.removeItem("cardnext_user_name");
       localStorage.removeItem(GUEST_BILL_TAB_STORAGE_KEY);
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
+      writePersistedPage("CardGod");
       sessionStorage.removeItem(SESSION_ACTIVE_STORAGE_KEY);
       sessionStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
     } catch {
@@ -363,8 +417,8 @@ function RootApp() {
 
   const handleCardGodSignIn = useCallback(() => {
     const activeUser = user || readPersistedUser();
-    if (activeUser) {
-      if (!user) {
+    if (activeUser || hasAdminToken()) {
+      if (activeUser && !user) {
         setUser(activeUser);
       }
       setPublicView("Dashboard");
@@ -373,8 +427,10 @@ function RootApp() {
         const targetPage =
           currentSaved && currentSaved !== "CardGod" && currentSaved !== "Auth"
             ? currentSaved
+            : hasAdminToken()
+            ? "AdminDashboard"
             : "Dashboard";
-        localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, targetPage);
+        writePersistedPage(targetPage);
         localStorage.setItem(SESSION_ACTIVE_STORAGE_KEY, "true");
         syncBrowserPath(pageToSlugPath(targetPage));
       } catch {
@@ -384,11 +440,7 @@ function RootApp() {
     }
 
     setPublicView("Auth");
-    try {
-      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "Auth");
-    } catch {
-      // Ignore storage errors
-    }
+    writePersistedPage("Auth");
     syncBrowserPath("/signup");
   }, [user]);
 
@@ -404,6 +456,19 @@ function RootApp() {
   );
 
   const renderContent = () => {
+    if (publicView === "Auth" && !user && !hasAdminToken()) {
+      return (
+        <AuthPage
+          onLoginSuccess={handleLoginSuccess}
+          onBackToCardGod={() => {
+            writePersistedPage("CardGod");
+            syncBrowserPath("/");
+            setPublicView("CardGod");
+          }}
+        />
+      );
+    }
+
     if (publicView === "CardGod") {
       return (
         <CardGod
@@ -414,50 +479,15 @@ function RootApp() {
       );
     }
 
-    if (user) {
+    if (user || hasAdminToken() || publicView === "Dashboard") {
       return (
         <Dashboard
           currentUser={user}
-          onLogout={handleLogout}
-          setActivePage={handleOpenProductPage}
-        />
-      );
-    }
-
-    if (publicView === "Auth") {
-      return (
-        <AuthPage
-          onLoginSuccess={handleLoginSuccess}
-          onBackToCardGod={() => {
-            try {
-              localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
-            } catch {
-              // Ignore storage errors
-            }
-            syncBrowserPath("/");
-            setPublicView("CardGod");
-          }}
-        />
-      );
-    }
-
-    if (publicView === "Dashboard") {
-      return (
-        <Dashboard
-          currentUser={null}
-          isGuestPreview={true}
+          isGuestPreview={!user && !hasAdminToken()}
           onGuestAction={handleGuestBlockedAction}
           onRequireAuth={handleCardGodSignIn}
           setActivePage={handleOpenProductPage}
-          onLogout={() => {
-            try {
-              localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
-            } catch {
-              // Ignore storage errors
-            }
-            syncBrowserPath("/");
-            setPublicView("CardGod");
-          }}
+          onLogout={handleLogout}
         />
       );
     }
