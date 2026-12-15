@@ -136,6 +136,61 @@ const billCategories = [
 
 const quickAmounts = [1000, 2000, 5000, 10000, 20000];
 
+const AIRTIME_RECENTS_KEY = "cardnext_airtime_recent_numbers";
+const AIRTIME_NETWORKS = {
+  mtn: { label: "MTN", color: "#ffcc00", text: "#171717", prefixes: ["0703", "0706", "0803", "0806", "0810", "0813", "0814", "0816", "0903", "0906", "0913", "0916"] },
+  airtel: { label: "Airtel", color: "#e31e24", text: "#ffffff", prefixes: ["0701", "0708", "0802", "0808", "0812", "0902", "0907", "0912"] },
+  glo: { label: "GLO", color: "#16a34a", text: "#ffffff", prefixes: ["0705", "0805", "0807", "0811", "0815", "0905", "0915"] },
+  t2mobile: { label: "9mobile", color: "#087b49", text: "#ffffff", prefixes: ["0809", "0817", "0818", "0908", "0909"] }
+};
+
+function AirtimeNetworkLogo({ networkId, size = 38 }) {
+  const common = { width: size, height: size, viewBox: "0 0 48 48", role: "img", "aria-label": AIRTIME_NETWORKS[networkId]?.label || "Mobile network" };
+  if (networkId === "mtn") return <svg {...common}><circle cx="24" cy="24" r="23" fill="#FFCB05" /><ellipse cx="24" cy="24" rx="17" ry="10.5" fill="none" stroke="#111" strokeWidth="1.8" /><text x="24" y="27.2" textAnchor="middle" fontSize="9.5" fontWeight="900" fontFamily="Arial, sans-serif" fill="#111" letterSpacing="-.6">MTN</text></svg>;
+  if (networkId === "airtel") return <svg {...common}><circle cx="24" cy="24" r="23" fill="#E31E24" /><path d="M14 31.5c2.2-7.5 6.8-15.8 10.8-19.5 1.3-1.2 3.1-.8 3.6.9l6.1 18.6h-6.8l-3.1-10.2c-1.7 2.5-3.1 5.8-4.1 10.2H14Z" fill="#fff" /><path d="M12.5 34.5h23" stroke="#fff" strokeWidth="2.1" strokeLinecap="round" /></svg>;
+  if (networkId === "glo") return <svg {...common}><circle cx="24" cy="24" r="23" fill="#079447" /><text x="24" y="29.5" textAnchor="middle" fontSize="17" fontWeight="800" fontFamily="Arial, sans-serif" fill="#fff" letterSpacing="-1.1">glo</text></svg>;
+  return <svg {...common}><circle cx="24" cy="24" r="23" fill="#073F35" /><path d="M29.5 11.5c-8-3.2-17.2 2.2-17.2 11.8 0 8.1 6.1 13.1 13.3 13.1 6.1 0 10.2-3.7 10.2-9.2 0-4.7-3.1-7.7-7.7-7.7-3.3 0-5.8 1.7-6.7 4.4h6.1c1.2 0 2 .7 2 1.8 0 2.5-1.7 4.1-4.1 4.1-3.6 0-6.1-2.6-6.1-6.5 0-5.1 4.7-8.4 10.2-6.1Z" fill="#A8D82B" /><text x="24" y="39.5" textAnchor="middle" fontSize="5.5" fontWeight="700" fontFamily="Arial, sans-serif" fill="#fff" letterSpacing=".5">mobile</text></svg>;
+}
+
+
+function BillProviderLogo({ providerId, size = 38 }) {
+  if (providerId === "smile") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" role="img" aria-label="Smile">
+        <circle cx="24" cy="24" r="23" fill="#6B35A5" />
+        <path d="M14 27c2.2 5 6 7.5 10 7.5s7.8-2.5 10-7.5" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+        <circle cx="17" cy="19" r="2" fill="#fff" /><circle cx="31" cy="19" r="2" fill="#fff" />
+      </svg>
+    );
+  }
+  return <AirtimeNetworkLogo networkId={providerId} size={size} />;
+}
+
+function normalizeNigerianPhone(value) {
+  let digits = String(value || "").replace(/\D/g, "");
+  if (digits.startsWith("234")) digits = `0${digits.slice(3)}`;
+  return digits;
+}
+
+function detectAirtimeNetwork(value) {
+  const phone = normalizeNigerianPhone(value);
+  if (phone.length < 4 || phone[0] !== "0") return null;
+  return Object.entries(AIRTIME_NETWORKS).find(([, network]) => network.prefixes.includes(phone.slice(0, 4)))?.[0] || null;
+}
+
+function readRecentAirtimeNumbers() {
+  try {
+    const value = JSON.parse(localStorage.getItem(AIRTIME_RECENTS_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+function formatNigerianPhone(value) {
+  const digits = normalizeNigerianPhone(value);
+  if (digits.length === 11) return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7)}`;
+  return digits;
+}
+
 const BILL_SERVICE_MAP = new Map(billCategories.map(cat => [cat.id, cat]));
 const BILL_PROVIDER_MAP = new Map(
   billCategories.flatMap(cat => cat.providers.map(prov => [`${cat.id}:${prov.id}`, { cat, prov }]))
@@ -245,6 +300,9 @@ function syncWalletBalanceCache(nextBalance) {
 }
 
 export default function BillsPage({
+  globalCurrency,
+  formatDisplayCurrency,
+  convertFromNGN,
   currentUser = null,
   isGuestPreview = false,
   onGuestAction,
@@ -253,11 +311,36 @@ export default function BillsPage({
   const isGuest = Boolean(isGuestPreview || !currentUser);
   const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
 
+  // Bill provider prices and wallet debits are stored/processed in NGN.
+  // Only presentation is converted using Dashboard's selected display currency.
+  const formatBillAmount = useCallback((amountInNGN, options = {}) => {
+    const numeric = Number(amountInNGN || 0);
+    if (typeof formatDisplayCurrency === "function" && globalCurrency) {
+      return formatDisplayCurrency(numeric, globalCurrency, options);
+    }
+    if (typeof convertFromNGN === "function" && globalCurrency) {
+      const converted = convertFromNGN(numeric, globalCurrency);
+      const symbol = globalCurrency.symbol || globalCurrency.currency || "₦";
+      return `${symbol}${Number(converted || 0).toLocaleString(undefined, {
+        minimumFractionDigits: options.minimumFractionDigits ?? 2,
+        maximumFractionDigits: options.maximumFractionDigits ?? 2
+      })}`;
+    }
+    return `₦${numeric.toLocaleString(undefined, {
+      minimumFractionDigits: options.minimumFractionDigits ?? 2,
+      maximumFractionDigits: options.maximumFractionDigits ?? 2
+    })}`;
+  }, [formatDisplayCurrency, convertFromNGN, globalCurrency]);
+
+  const displayCurrencyCode = globalCurrency?.currency || "NGN";
+
   const [userId, setUserId] = useState(() => (isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)));
   const [selectedCategory, setSelectedCategory] = useState("airtime");
   const [activeCategoryObj, setActiveCategoryObj] = useState(billCategories[0]);
   const [selectedProvider, setSelectedProvider] = useState(billCategories[0].providers[0]);
   const [customerRef, setCustomerRef] = useState("");
+  const [recentAirtimeNumbers, setRecentAirtimeNumbers] = useState(readRecentAirtimeNumbers);
+  const [airtimeNetworkManuallySelected, setAirtimeNetworkManuallySelected] = useState(false);
   const [amount, setAmount] = useState("");
   const [meterType, setMeterType] = useState("prepaid");
 
@@ -279,6 +362,89 @@ export default function BillsPage({
   const [downloadedInvoiceKey, setDownloadedInvoiceKey] = useState("");
 
   const verifySeqRef = useRef(0);
+
+  const saveRecentAirtimeNumber = useCallback((phone, networkId) => {
+    const normalized = normalizeNigerianPhone(phone);
+    if (normalized.length !== 11 || !networkId) return;
+    setRecentAirtimeNumbers(previous => {
+      const next = [{ phone: normalized, network: networkId }, ...previous.filter(item => normalizeNigerianPhone(item.phone) !== normalized)].slice(0, 12);
+      try { localStorage.setItem(AIRTIME_RECENTS_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
+
+  const chooseAirtimeNetwork = (networkId) => {
+    const provider = billCategories[0].providers.find(item => item.id === networkId);
+    if (!provider) return;
+    verifySeqRef.current += 1;
+    setSelectedProvider(provider);
+    setAirtimeNetworkManuallySelected(true);
+    setVerifiedCustomerName(null);
+    setVerificationError("");
+  };
+
+  const chooseDataNetwork = (networkId) => {
+    const provider = billCategories.find(category => category.id === "data")?.providers.find(item => item.id === networkId);
+    if (!provider) return;
+    verifySeqRef.current += 1;
+    setSelectedProvider(provider);
+    setAirtimeNetworkManuallySelected(true);
+    setVerifiedCustomerName(null);
+    setVerificationError("");
+  };
+
+  const handleDataNumberChange = (value) => {
+    const normalized = normalizeNigerianPhone(value).slice(0, 11);
+    verifySeqRef.current += 1;
+    setCustomerRef(normalized);
+    setVerifiedCustomerName(null);
+    setVerificationError("");
+    setErrorMessage("");
+    const detected = detectAirtimeNetwork(normalized);
+    const provider = detected
+      ? billCategories.find(category => category.id === "data")?.providers.find(item => item.id === detected)
+      : null;
+    if (provider && !airtimeNetworkManuallySelected) setSelectedProvider(provider);
+    if (!provider && detected && normalized.length >= 4) {
+      setVerificationError("This network is not available for data bundles. Please select an available provider.");
+    } else if (!detected && normalized.length >= 4 && !airtimeNetworkManuallySelected) {
+      setVerificationError("Network could not be identified. Please select it manually.");
+    }
+  };
+
+  const handleAirtimeNumberChange = (value) => {
+    const normalized = normalizeNigerianPhone(value).slice(0, 11);
+    verifySeqRef.current += 1;
+    setCustomerRef(normalized);
+    setVerifiedCustomerName(null);
+    setVerificationError("");
+    setErrorMessage("");
+    const detected = detectAirtimeNetwork(normalized);
+    if (detected && !airtimeNetworkManuallySelected) {
+      const provider = billCategories[0].providers.find(item => item.id === detected);
+      if (provider) setSelectedProvider(provider);
+    }
+    if (!detected && normalized.length >= 4) setVerificationError("Network could not be identified. Please select it manually.");
+  };
+
+  const selectRecentAirtimeNumber = (item) => {
+    const provider = activeCategoryObj.providers.find(entry => entry.id === item.network) ||
+      billCategories[0].providers.find(entry => entry.id === item.network);
+    if (provider) setSelectedProvider(provider);
+    setAirtimeNetworkManuallySelected(true);
+    setCustomerRef(normalizeNigerianPhone(item.phone));
+    setVerifiedCustomerName(null);
+    setVerificationError("");
+    setErrorMessage("");
+  };
+
+  const removeRecentAirtimeNumber = (phone) => {
+    setRecentAirtimeNumbers(previous => {
+      const next = previous.filter(item => normalizeNigerianPhone(item.phone) !== normalizeNigerianPhone(phone));
+      try { localStorage.setItem(AIRTIME_RECENTS_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
 
   const triggerAuthPrompt = useCallback(
     (actionLabel = "bill payments") => {
@@ -363,6 +529,11 @@ export default function BillsPage({
     }
 
     const trimmed = customerRef.trim();
+    if (selectedCategory === "airtime" && !airtimeNetworkManuallySelected && !detectAirtimeNetwork(trimmed)) {
+      setIsVerifying(false);
+      setVerifiedCustomerName(null);
+      return;
+    }
     const minLen = activeCategoryObj.minRefLength || 4;
     if (!trimmed || trimmed.length < minLen) {
       setIsVerifying(false);
@@ -401,6 +572,9 @@ export default function BillsPage({
             result.data?.customer_name ||
             "Verified Subscriber Account"
           );
+          if (selectedCategory === "airtime" || selectedCategory === "data") {
+            saveRecentAirtimeNumber(trimmed, selectedProvider.id);
+          }
         } else {
           setVerificationError(result?.message || "Could not verify subscriber or meter details.");
         }
@@ -419,7 +593,7 @@ export default function BillsPage({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [customerRef, selectedCategory, selectedProvider, meterType, activeCategoryObj]);
+  }, [customerRef, selectedCategory, selectedProvider, meterType, activeCategoryObj, saveRecentAirtimeNumber, airtimeNetworkManuallySelected]);
 
   const handleCategoryChange = (catId) => {
     verifySeqRef.current += 1;
@@ -428,6 +602,7 @@ export default function BillsPage({
     setActiveCategoryObj(catObj);
     setSelectedProvider(catObj.providers[0]);
     setCustomerRef("");
+    setAirtimeNetworkManuallySelected(false);
     setIsVerifying(false);
     setVerifiedCustomerName(null);
     setVerificationError("");
@@ -442,7 +617,7 @@ export default function BillsPage({
     const numericAmt = Number(amount);
     if ((activeCategoryObj.requiresCustomerRef && !customerRef.trim()) || !numericAmt || numericAmt <= 0) return;
 
-    if (activeCategoryObj.requiresCustomerRef && verificationError) {
+    if (activeCategoryObj.requiresCustomerRef && (verificationError || !verifiedCustomerName)) {
       setErrorMessage("Please enter a valid, verified subscriber or meter identifier before paying.");
       return;
     }
@@ -474,6 +649,7 @@ export default function BillsPage({
       const result = await response.json().catch(() => null);
 
       if (response.ok && result?.success) {
+        if (selectedCategory === "airtime") saveRecentAirtimeNumber(trimmedRef, selectedProvider.id);
         const nextBalance =
           result.newBalance !== undefined
             ? Number(result.newBalance)
@@ -536,6 +712,7 @@ export default function BillsPage({
     const txRef = String(tx.reference || tx.ref || tx.id || "BILL-TX");
     const safeFilenameRef = txRef.replace(/[^a-zA-Z0-9_-]/g, "_");
     const txAmount = Number(tx.amount || 0);
+    const invoiceDisplayAmount = formatBillAmount(txAmount);
     const createdDate = tx.created_at ? new Date(tx.created_at) : null;
     const dateStr =
       createdDate && !Number.isNaN(createdDate.getTime())
@@ -715,8 +892,8 @@ export default function BillsPage({
 
     <div class="invoice-body">
       <div class="amount-banner">
-        <div class="amount-label">Wallet Debit (${escapeHtml(tx.currency || "NGN")})</div>
-        <div class="amount-value">₦${escapeHtml(txAmount.toLocaleString())}</div>
+        <div class="amount-label">Wallet Debit (${escapeHtml(displayCurrencyCode)})</div>
+        <div class="amount-value">${escapeHtml(invoiceDisplayAmount)}</div>
         <div class="status-pill">${escapeHtml(statusLabel)}</div>
       </div>
 
@@ -795,6 +972,7 @@ export default function BillsPage({
   const filteredBillHistory = isGuest ? [] : recentBills.filter(isBillsPageTransaction);
   const isFormInvalid =
     (activeCategoryObj.requiresCustomerRef && !customerRef.trim()) ||
+    (selectedCategory === "airtime" && (normalizeNigerianPhone(customerRef).length !== 11 || !verifiedCustomerName || isVerifying)) ||
     Boolean(verificationError) ||
     !numericAmount ||
     numericAmount <= 0 ||
@@ -809,7 +987,7 @@ export default function BillsPage({
         </div>
         <div className="banner-wallet-preview">
           <small>{isGuest ? "Preview Balance" : "Wallet Balance"}</small>
-          <h3>₦{displayedBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
+          <h3>{formatBillAmount(displayedBalance)}</h3>
         </div>
       </section>
 
@@ -838,9 +1016,125 @@ export default function BillsPage({
             </div>
           </div>
 
-          <div className="form-group">
-            <label>Provider</label>
-            <div className="providers-grid">
+          {selectedCategory === "airtime" ? (
+            <div className="form-group airtime-recipient-group">
+              <label>Recipient phone number</label>
+              <div className="airtime-recipient-input">
+                <div className="airtime-network-select-wrap">
+                  <span className="airtime-network-logo"><AirtimeNetworkLogo networkId={selectedProvider.id} size={38} /></span>
+                  <select aria-label="Select mobile network" value={selectedProvider.id} onChange={e => chooseAirtimeNetwork(e.target.value)}>
+                    <option value="mtn">MTN</option>
+                    <option value="airtel">Airtel</option>
+                    <option value="glo">Glo</option>
+                    <option value="t2mobile">9mobile</option>
+                  </select>
+                  <ChevronDown size={13} />
+                </div>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  placeholder="080 XXX XXXX"
+                  value={customerRef.length === 11 ? formatNigerianPhone(customerRef) : customerRef}
+                  maxLength={13}
+                  onChange={e => handleAirtimeNumberChange(e.target.value)}
+                />
+                <div className="airtime-input-status">
+                  {isVerifying && <Loader2 size={16} className="spinning-loader" />}
+                  {verifiedCustomerName && !isVerifying && <CheckCircle2 size={17} className="verified-icon-glow" />}
+                  {verificationError && !isVerifying && <AlertCircle size={16} style={{ color: "#dc2626" }} />}
+                </div>
+              </div>
+              <div className="airtime-verification-line">
+                {isVerifying ? <span className="airtime-verifying"><Loader2 size={12} className="spinning-loader" /> Verifying number...</span> : verifiedCustomerName ? <span className="verification-success-text"><CheckCircle2 size={12} /> Number verified</span> : verificationError ? <span className="verification-error-text"><AlertCircle size={12} /> {verificationError}</span> : <span>Network is detected automatically. Confirm the number before continuing.</span>}
+              </div>
+              {recentAirtimeNumbers.length > 0 && (
+                <div className="airtime-recents">
+                  <div className="airtime-recents-heading"><span>Recent numbers</span><button type="button" onClick={() => { setRecentAirtimeNumbers([]); try { localStorage.removeItem(AIRTIME_RECENTS_KEY); } catch {} }}>Delete all</button></div>
+                  {recentAirtimeNumbers.map(item => {
+                    const ownPhone = normalizeNigerianPhone(currentUser?.phone || currentUser?.phoneNumber || currentUser?.mobile || currentUser?.phone_number || "");
+                    const isMe = ownPhone && ownPhone === normalizeNigerianPhone(item.phone);
+                    return (
+                      <div className={`airtime-recent-item ${normalizeNigerianPhone(customerRef) === normalizeNigerianPhone(item.phone) ? "active" : ""}`} key={item.phone}>
+                        <button type="button" className="airtime-recent-select" onClick={() => selectRecentAirtimeNumber(item)}>
+                          <span>{formatNigerianPhone(item.phone)}</span>
+                          {isMe && <small className="airtime-me-tag">me</small>}
+                        </button>
+                        {!isMe && <span className="airtime-recent-network-logo"><BillProviderLogo providerId={item.network} size={27} /></span>}
+                        <button type="button" className="airtime-recent-remove" aria-label={`Remove ${item.phone}`} onClick={() => removeRecentAirtimeNumber(item.phone)}><X size={16} /></button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : selectedCategory === "data" ? (
+            <div className="form-group airtime-recipient-group">
+              <label>Recipient phone number</label>
+              <div className="airtime-recipient-input">
+                <div className="airtime-network-select-wrap">
+                  <span className="airtime-network-logo">
+                    <BillProviderLogo providerId={selectedProvider.id} size={38} />
+                  </span>
+                  <select
+                    aria-label="Select data network"
+                    value={selectedProvider.id}
+                    onChange={e => chooseDataNetwork(e.target.value)}
+                  >
+                    {activeCategoryObj.providers.map(provider => (
+                      <option key={provider.id} value={provider.id}>{provider.name}</option>
+                    ))}
+                  </select>
+                  <ChevronDown size={13} />
+                </div>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  placeholder="080 XXX XXXX"
+                  value={customerRef.length === 11 ? formatNigerianPhone(customerRef) : customerRef}
+                  maxLength={13}
+                  onChange={e => handleDataNumberChange(e.target.value)}
+                />
+                <div className="airtime-input-status">
+                  {isVerifying && <Loader2 size={16} className="spinning-loader" />}
+                  {verifiedCustomerName && !isVerifying && <CheckCircle2 size={17} className="verified-icon-glow" />}
+                  {verificationError && !isVerifying && <AlertCircle size={16} style={{ color: "#dc2626" }} />}
+                </div>
+              </div>
+              <div className="airtime-verification-line">
+                {isVerifying ? <span className="airtime-verifying"><Loader2 size={12} className="spinning-loader" /> Verifying number...</span> :
+                  verifiedCustomerName ? <span className="verification-success-text"><CheckCircle2 size={12} /> Number verified</span> :
+                  verificationError ? <span className="verification-error-text"><AlertCircle size={12} /> {verificationError}</span> :
+                  <span>Network is detected automatically. Confirm the number before continuing.</span>}
+              </div>
+              {recentAirtimeNumbers.length > 0 && (
+                <div className="airtime-recents">
+                  <div className="airtime-recents-heading">
+                    <span>Recent numbers</span>
+                    <button type="button" onClick={() => { setRecentAirtimeNumbers([]); try { localStorage.removeItem(AIRTIME_RECENTS_KEY); } catch {} }}>Delete all</button>
+                  </div>
+                  {recentAirtimeNumbers.map(item => {
+                    const ownPhone = normalizeNigerianPhone(currentUser?.phoneNumber || currentUser?.phone || currentUser?.mobile || "");
+                    const isMe = ownPhone && ownPhone === normalizeNigerianPhone(item.phone);
+                    return (
+                      <div className="airtime-recent-row" key={item.phone}>
+                        <button type="button" className="airtime-recent-select" onClick={() => selectRecentAirtimeNumber(item)}>
+                          <span>{formatNigerianPhone(item.phone)}</span>
+                          {isMe && <small className="airtime-me-tag">me</small>}
+                        </button>
+                        {!isMe && <span className="airtime-recent-network-logo"><BillProviderLogo providerId={item.network} size={27} /></span>}
+                        <button type="button" className="airtime-recent-remove" aria-label={`Remove ${item.phone}`} onClick={() => removeRecentAirtimeNumber(item.phone)}><X size={16} /></button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="form-group">
+              <label>Provider</label>
+              <div className="providers-grid">
               {activeCategoryObj.providers.map(prov => {
                 const isSelected = selectedProvider.id === prov.id;
                 return (
@@ -875,7 +1169,8 @@ export default function BillsPage({
                 );
               })}
             </div>
-          </div>
+              </div>
+          )}
 
           {activeCategoryObj.hasMeterType && (
             <div className="form-group">
@@ -899,7 +1194,7 @@ export default function BillsPage({
             </div>
           )}
 
-          {activeCategoryObj.requiresCustomerRef && (
+          {activeCategoryObj.requiresCustomerRef && selectedCategory !== "airtime" && (
             <div className="form-group">
               <label>{activeCategoryObj.refLabel}</label>
               <div className="bills-input-wrap">
@@ -1029,7 +1324,7 @@ export default function BillsPage({
                             <span>{txRef} · {txDate}</span>
                           </div>
                           <div className="bill-item-right">
-                            <strong>₦{txAmount.toLocaleString()}</strong>
+                            <strong>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                             <span className={`status-pill ${tx.status || "Successful"}`}>{tx.status || "Successful"}</span>
                           </div>
                         </div>
@@ -1069,7 +1364,7 @@ export default function BillsPage({
                               <p>
                                 <b>{title}</b> for account <code>{meta.customerId || "N/A"}</code> was{" "}
                                 <b>{tx.status || "completed"}</b> on <b>{txDate}</b>, debiting{" "}
-                                <b>₦{txAmount.toLocaleString()}</b> from your CardNext wallet.
+                                <b>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> from your CardNext wallet.
                               </p>
                             </div>
                           </div>
@@ -1109,7 +1404,7 @@ export default function BillsPage({
                   </div>
                 </div>
                 <div className="success-text-block">
-                  <h3>₦{settledAmount.toLocaleString()} Paid</h3>
+                  <h3>{formatBillAmount(settledAmount)} Paid</h3>
                   <p>{selectedProvider.name} · {customerRef || "Direct Top-up"}</p>
                   {lastSettledTx?.reference && (
                     <small className="modal-tx-ref">Ref: {lastSettledTx.reference}</small>
@@ -1237,6 +1532,56 @@ export default function BillsPage({
         .quick-chip:hover { background: #efe7dc; color: #2b1b12; border-color: #cbb9a3; }
         .quick-chip.active { background: #5d3513; color: #fff; border-color: #5d3513; }
 
+        .airtime-recipient-group { gap: 7px; }
+        .airtime-recipient-input { min-height: 58px; display: flex; align-items: center; gap: 10px; border: 1px solid #e8dfd3; background: #fcfaf7; border-radius: 13px; padding: 0 13px; box-sizing: border-box; }
+        .airtime-network-select-wrap { display: flex; align-items: center; gap: 6px; position: relative; flex-shrink: 0; }
+        .airtime-network-logo { width: 38px; height: 38px; display: grid; place-items: center; flex-shrink: 0; }
+        .airtime-network-logo svg, .airtime-recent-network-logo svg { display: block; }
+        .airtime-recent-network-logo { width: 29px; height: 29px; display: grid; place-items: center; flex-shrink: 0; margin-right: 7px; }
+        .airtime-network-select-wrap select {
+          appearance: none;
+          -webkit-appearance: none;
+          position: relative;
+          z-index: 4;
+          display: block;
+          width: 96px;
+          min-width: 82px;
+          height: 38px;
+          padding: 0 25px 0 10px;
+          border: 1px solid #e5d8c9;
+          border-radius: 10px;
+          outline: none;
+          background: linear-gradient(180deg, #ffffff 0%, #fbf7f1 100%);
+          color: #3d210b;
+          opacity: 1;
+          font-size: 11px !important;
+          line-height: 1;
+          font-weight: 800;
+          cursor: pointer;
+          box-shadow: 0 2px 7px rgba(61, 33, 11, 0.06), inset 0 1px 0 rgba(255,255,255,0.9);
+          transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+        }
+        .airtime-network-select-wrap select:hover { border-color: #cbb9a3; background: #fff; }
+        .airtime-network-select-wrap select:focus-visible { border-color: #8a5b2e; box-shadow: 0 0 0 3px rgba(138, 91, 46, 0.14); }
+        .airtime-network-select-wrap select option { background: #ffffff; color: #2b1b12; font-weight: 650; padding: 10px; }
+        .airtime-network-select-wrap > svg { color: #8c7a6c; pointer-events: none; position: absolute; right: 8px; z-index: 5; }
+        .airtime-recipient-input > input { flex: 1; min-width: 0; height: 52px; border: 0 !important; outline: 0 !important; background: transparent !important; color: #29231e; font-size: 17px !important; font-weight: 700; letter-spacing: .5px; }
+        .airtime-recipient-input > input::placeholder { color: #a69b91; font-weight: 600; }
+        .airtime-input-status { display: flex; align-items: center; color: #16a34a; flex-shrink: 0; }
+        .airtime-verification-line { min-height: 17px; font-size: 10px; color: #8c7a6c; }
+        .airtime-verifying { display: inline-flex; align-items: center; gap: 5px; color: #8a5b2e; font-weight: 700; }
+        .airtime-recents { border-top: 1px solid #eee8e1; margin-top: 5px; padding-top: 9px; }
+        .airtime-recents-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 3px; font-size: 10px; font-weight: 800; color: #75665a; }
+        .airtime-recents-heading button { border: 0; background: transparent; color: #9a8c80; font-size: 10px; cursor: pointer; }
+        .airtime-recent-item { display: flex; align-items: center; min-height: 47px; border-bottom: 1px solid #f0ece7; gap: 8px; }
+        .airtime-recent-item.active { background: #faf6f0; }
+        .airtime-recent-select { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 8px 0; border: 0; background: transparent; text-align: left; color: #40372f; cursor: pointer; }
+        .airtime-recent-select span { font-size: 13px; font-weight: 700; letter-spacing: .1px; }
+        .airtime-recent-select small, .airtime-recent-network { font-size: 10px; color: #91857b; }
+        .airtime-me-tag { color: #138b62 !important; background: #e5f5ee; border-radius: 20px; padding: 2px 8px; }
+        .airtime-recent-remove { border: 0; background: transparent; color: #8f8983; display: grid; place-items: center; padding: 7px; cursor: pointer; }
+        .airtime-recent-remove:hover { color: #dc2626; }
+
         .verification-success-text { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #16a34a; font-weight: 750; }
         .verification-error-text { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #dc2626; font-weight: 750; }
 
@@ -1332,6 +1677,11 @@ export default function BillsPage({
           .form-group { gap: 4px; }
           .form-group label { font-size: 9.5px; }
           .bills-input-wrap { height: 44px; padding: 0 11px; border-radius: 9px; }
+          .airtime-recipient-input { min-height: 52px; padding: 0 9px; gap: 7px; }
+          .airtime-network-dot { width: 32px; height: 32px; font-size: 8px; }
+          .airtime-recipient-input > input { font-size: 16px !important; }
+          .airtime-recent-select span { font-size: 12px; }
+          .airtime-recent-item { min-height: 43px; }
           .bills-input-wrap input { font-size: 16px; }
           .amount-wrap span, .amount-wrap input { font-size: 16px; }
 

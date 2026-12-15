@@ -1,5 +1,6 @@
 // CryptoRwa.jsx
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { TOOL_CURRENCIES } from "./Tools";
 import {
   ShieldCheck,
   Check,
@@ -47,12 +48,34 @@ const resolveApiBase = () => {
 
 const API_BASE = resolveApiBase();
 
-const CURRENCIES = {
-  NGN: { symbol: "₦", rate: 1500, label: "NGN (₦)", name: "Nigerian Naira" },
-  USD: { symbol: "$", rate: 1, label: "USD ($)", name: "US Dollar" },
-  EUR: { symbol: "€", rate: 0.92, label: "EUR (€)", name: "Euro" },
-  GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "British Pound" },
-};
+const DISPLAY_CURRENCY_STORAGE_KEY = "cardnext_display_currency";
+const DISPLAY_CURRENCY_CHANGED_EVENT = "cardnext:display-currency-changed";
+const AVAILABLE_CURRENCIES = Array.isArray(TOOL_CURRENCIES)
+  ? TOOL_CURRENCIES
+  : [];
+const FALLBACK_CURRENCY =
+  AVAILABLE_CURRENCIES.find((item) => item.currency === "NGN") ||
+  AVAILABLE_CURRENCIES[0];
+
+function getCurrencyByCode(code) {
+  return (
+    AVAILABLE_CURRENCIES.find((item) => item.currency === code) ||
+    FALLBACK_CURRENCY
+  );
+}
+
+function readStoredDisplayCurrency() {
+  if (typeof window === "undefined") return FALLBACK_CURRENCY;
+  try {
+    return getCurrencyByCode(
+      window.localStorage.getItem(DISPLAY_CURRENCY_STORAGE_KEY)
+    );
+  } catch {
+    return FALLBACK_CURRENCY;
+  }
+}
+
+
 
 const QUICK_FIAT_AMOUNTS = [10000, 25000, 50000, 100000];
 
@@ -150,6 +173,12 @@ export default function CryptoRwaPage({
   isGuestPreview = false,
   onGuestAction,
   onRequireAuth,
+  globalCurrency,
+  onGlobalCurrencyChange,
+  convertFromUSD,
+  convertFromNGN,
+  convertToUSD,
+  formatDisplayCurrencyFromUSD,
 }) {
   const [userId, setUserId] = useState(() => resolveCurrentUserId(currentUser));
   const [cryptoAssets, setCryptoAssets] = useState([]);
@@ -168,7 +197,7 @@ export default function CryptoRwaPage({
   const [searchQuery, setSearchQuery] = useState("");
   const [copied, setCopied] = useState(false);
 
-  const [currentCurrency, setCurrentCurrency] = useState("NGN");
+  const [fallbackCurrency, setFallbackCurrency] = useState(readStoredDisplayCurrency);
   const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
   const currencyDropdownRef = useRef(null);
   const focusPaneRef = useRef(null);
@@ -176,6 +205,60 @@ export default function CryptoRwaPage({
   const [baseNetWorthUSD, setBaseNetWorthUSD] = useState(0);
   const [baseLiquidityUSD, setBaseLiquidityUSD] = useState(0);
   const [recentTransactions, setRecentTransactions] = useState([]);
+
+  const isControlledCurrency = Boolean(globalCurrency?.currency);
+  const activeCurrencyConfig = isControlledCurrency
+    ? getCurrencyByCode(globalCurrency.currency)
+    : fallbackCurrency;
+  const currentCurrency = activeCurrencyConfig.currency;
+
+  useEffect(() => {
+    if (isControlledCurrency || typeof window === "undefined") return undefined;
+
+    const syncCurrency = (event) => {
+      const nextCode =
+        event?.detail?.currency ||
+        (() => {
+          try {
+            return window.localStorage.getItem(DISPLAY_CURRENCY_STORAGE_KEY);
+          } catch {
+            return null;
+          }
+        })();
+      setFallbackCurrency(getCurrencyByCode(nextCode));
+    };
+
+    window.addEventListener(DISPLAY_CURRENCY_CHANGED_EVENT, syncCurrency);
+    window.addEventListener("storage", syncCurrency);
+    syncCurrency();
+    return () => {
+      window.removeEventListener(DISPLAY_CURRENCY_CHANGED_EVENT, syncCurrency);
+      window.removeEventListener("storage", syncCurrency);
+    };
+  }, [isControlledCurrency]);
+
+  const handleCurrencyChange = useCallback((currency) => {
+    const nextCurrency = getCurrencyByCode(currency);
+    if (typeof onGlobalCurrencyChange === "function") {
+      onGlobalCurrencyChange(nextCurrency);
+    } else {
+      setFallbackCurrency(nextCurrency);
+      try {
+        window.localStorage.setItem(
+          DISPLAY_CURRENCY_STORAGE_KEY,
+          nextCurrency.currency
+        );
+        window.dispatchEvent(
+          new CustomEvent(DISPLAY_CURRENCY_CHANGED_EVENT, {
+            detail: { currency: nextCurrency.currency },
+          })
+        );
+      } catch {
+        // The selected currency remains active for this mounted page.
+      }
+    }
+    setIsCurrencyDropdownOpen(false);
+  }, [onGlobalCurrencyChange]);
 
   const isSignedIn = Boolean(!isGuestPreview && userId);
 
@@ -302,8 +385,8 @@ export default function CryptoRwaPage({
       .then((data) => {
         if (data?.success) {
           const balance = Number(data.walletBalance || 0);
-          setBaseNetWorthUSD(balance / CURRENCIES.NGN.rate);
-          setBaseLiquidityUSD(balance / CURRENCIES.NGN.rate);
+          setBaseNetWorthUSD(convertFromNGN(balance, getCurrencyByCode("USD")));
+          setBaseLiquidityUSD(convertFromNGN(balance, getCurrencyByCode("USD")));
         }
       })
       .catch(() => {});
@@ -321,18 +404,10 @@ export default function CryptoRwaPage({
       .catch(() => {});
   }, [currentUser, isGuestPreview]);
 
-  const activeCurrencyConfig = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-
   const formatCurrencyValue = useCallback(
-    (amountUSD) => {
-      const curr = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-      const converted = Number(amountUSD || 0) * curr.rate;
-      return `${curr.symbol}${converted.toLocaleString(undefined, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`;
-    },
-    [currentCurrency]
+    (amountUSD) =>
+      formatDisplayCurrencyFromUSD(amountUSD, activeCurrencyConfig),
+    [formatDisplayCurrencyFromUSD, activeCurrencyConfig]
   );
 
   const tradeQuote = useMemo(() => {
@@ -347,7 +422,10 @@ export default function CryptoRwaPage({
     }
 
     const unitPriceInCurrency =
-      Number(selectedAsset.basePriceUSD || 1000) * activeCurrencyConfig.rate;
+      convertFromUSD(
+        Number(selectedAsset.basePriceUSD || 1000),
+        activeCurrencyConfig
+      );
     const safeUnitPrice = unitPriceInCurrency > 0 ? unitPriceInCurrency : 1;
 
     if (tradeType === "Buy") {
@@ -365,7 +443,7 @@ export default function CryptoRwaPage({
       unitPriceInCurrency: safeUnitPrice,
       fiatEquivalent: numericAmt * safeUnitPrice,
     };
-  }, [amount, selectedAsset, activeCurrencyConfig.rate, tradeType]);
+  }, [amount, selectedAsset, activeCurrencyConfig, convertFromUSD, tradeType]);
 
   const appendCryptoLedgerEntry = useCallback(
     (entry) => {
@@ -429,15 +507,18 @@ export default function CryptoRwaPage({
             assetSymbol: selectedAsset.symbol,
             cryptoAmount: numericAmt,
             fiatCurrency: currentCurrency,
-            exchangeRate:
-              selectedAsset.basePriceUSD * activeCurrencyConfig.rate,
+            exchangeRate: convertFromUSD(
+              selectedAsset.basePriceUSD,
+              activeCurrencyConfig
+            ),
           }),
         });
         const result = await response.json().catch(() => null);
         if (response.ok && result?.success) {
-          const fiatAmountNGN =
-            (tradeQuote.fiatEquivalent / activeCurrencyConfig.rate) *
-            CURRENCIES.NGN.rate;
+          const fiatAmountNGN = convertFromUSD(
+            convertToUSD(tradeQuote.fiatEquivalent, activeCurrencyConfig),
+            getCurrencyByCode("NGN")
+          );
           setLastReceiptSummary({
             mode: "Sell",
             assetSymbol: selectedAsset.symbol,
@@ -462,8 +543,10 @@ export default function CryptoRwaPage({
         }
       } else {
         await new Promise((resolve) => setTimeout(resolve, 650));
-        const paidInNGN =
-          (numericAmt / activeCurrencyConfig.rate) * CURRENCIES.NGN.rate;
+        const paidInNGN = convertFromUSD(
+          convertToUSD(numericAmt, activeCurrencyConfig),
+          getCurrencyByCode("NGN")
+        );
         setLastReceiptSummary({
           mode: "Buy",
           assetSymbol: selectedAsset.symbol,
@@ -587,8 +670,8 @@ export default function CryptoRwaPage({
             {isCurrencyDropdownOpen && (
               <div className="currency-dropdown-menu">
                 <div className="dropdown-menu-header">Currency</div>
-                {Object.keys(CURRENCIES).map((code) => {
-                  const curr = CURRENCIES[code];
+                {AVAILABLE_CURRENCIES.map((curr) => {
+                  const code = curr.currency;
                   const isSelected = currentCurrency === code;
                   return (
                     <div
@@ -598,15 +681,11 @@ export default function CryptoRwaPage({
                       className={`currency-dropdown-item ${
                         isSelected ? "selected" : ""
                       }`}
-                      onClick={() => {
-                        setCurrentCurrency(code);
-                        setIsCurrencyDropdownOpen(false);
-                      }}
+                      onClick={() => handleCurrencyChange(code)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          setCurrentCurrency(code);
-                          setIsCurrencyDropdownOpen(false);
+                          handleCurrencyChange(code);
                         }
                       }}
                     >
@@ -832,7 +911,7 @@ export default function CryptoRwaPage({
                           >
                             {isCredit ? "+" : "-"}
                             {formatCurrencyValue(
-                              Number(tx.amount || 0) / CURRENCIES.NGN.rate
+                              convertFromNGN(Number(tx.amount || 0), getCurrencyByCode("USD"))
                             )}
                           </span>
                         </div>

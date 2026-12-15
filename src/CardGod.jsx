@@ -1,7 +1,8 @@
 // CardGod.jsx
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   ArrowRight,
+  ArrowLeftRight,
   LogIn,
   Menu,
   X,
@@ -10,21 +11,18 @@ import {
   ReceiptText,
   Gift,
   Smartphone,
-  ShieldCheck,
-  Sparkles,
   Check,
-  Code2,
   Zap,
-  Globe,
-  TrendingUp,
+  Sparkles,
+  Calculator,
 } from "lucide-react";
 import brandLogoPng from "./assets/cardnext.png";
 
 const NAV_ITEMS = [
+  { id: "calculator", label: "Calculator" },
   { id: "command", label: "Workspace" },
   { id: "features", label: "Features" },
   { id: "how-it-works", label: "How It Works" },
-  { id: "developers", label: "API" },
 ];
 
 const HERO_STATS = [
@@ -33,6 +31,26 @@ const HERO_STATS = [
   { value: "24/7", label: "Instant Settlement" },
   { value: "99.9%", label: "Uptime Target" },
 ];
+
+export const CALC_CRYPTO = {
+  BTC: { label: "BTC", usd: 96400 },
+  ETH: { label: "ETH", usd: 3420 },
+  USDT: { label: "USDT", usd: 1 },
+  SOL: { label: "SOL", usd: 215 },
+};
+
+export const CALC_GIFT_CARDS = {
+  apple: { label: "Apple", rateNgn: 1180 },
+  steam: { label: "Steam", rateNgn: 1240 },
+  amazon: { label: "Amazon", rateNgn: 1210 },
+  xbox: { label: "Xbox", rateNgn: 1160 },
+};
+
+export const CALC_CURRENCIES = {
+  NGN: { symbol: "₦", fromUsd: 1620 },
+  USD: { symbol: "$", fromUsd: 1 },
+  RMB: { symbol: "¥", fromUsd: 7.25 },
+};
 
 const FEATURE_BLOCKS = [
   {
@@ -127,13 +145,6 @@ const HOW_IT_WORKS = [
     title: "Transact & Go",
     text: "Convert currencies, pay bills, buy eSIMs, or manage gift cards in one place.",
   },
-];
-
-const SECURITY_PILLARS = [
-  { label: "Protected Sessions", icon: ShieldCheck },
-  { label: "Verified Flows", icon: Check },
-  { label: "Live Ledger Sync", icon: TrendingUp },
-  { label: "Global Ready", icon: Globe },
 ];
 
 const INITIAL_BUBBLES = [
@@ -251,7 +262,7 @@ function useSmoothSectionScroll(headerRef) {
   return scrollToSection;
 }
 
-function useDropInView(threshold = 0.12) {
+function useDropInView(threshold = 0.05) {
   const ref = useRef(null);
   const [droppedIn, setDroppedIn] = useState(false);
 
@@ -259,32 +270,51 @@ function useDropInView(threshold = 0.12) {
     const node = ref.current;
     if (!node) return;
 
-    const rect = node.getBoundingClientRect();
-    if (rect.top < window.innerHeight * 0.94) {
-      setDroppedIn(true);
-      return;
-    }
-
-    if (typeof IntersectionObserver === "undefined") {
-      setDroppedIn(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setDroppedIn(true);
-          observer.unobserve(entry.target);
-        }
-      },
-      {
-        threshold,
-        rootMargin: "0px 0px -30px 0px",
+    const checkVisible = () => {
+      const rect = node.getBoundingClientRect();
+      if (rect.top < window.innerHeight * 0.98 && rect.bottom > 0) {
+        setDroppedIn(true);
+        return true;
       }
-    );
+      return false;
+    };
 
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (checkVisible()) return;
+
+    const handleScrollOrHash = () => {
+      if (checkVisible()) {
+        window.removeEventListener("scroll", handleScrollOrHash, true);
+        window.removeEventListener("hashchange", handleScrollOrHash);
+      }
+    };
+
+    window.addEventListener("scroll", handleScrollOrHash, { passive: true, capture: true });
+    window.addEventListener("hashchange", handleScrollOrHash);
+
+    let observer = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        ([entry]) => {
+          if (entry.isIntersecting) {
+            setDroppedIn(true);
+            observer.unobserve(entry.target);
+          }
+        },
+        {
+          threshold,
+          rootMargin: "60px 0px 60px 0px",
+        }
+      );
+      observer.observe(node);
+    } else {
+      setDroppedIn(true);
+    }
+
+    return () => {
+      window.removeEventListener("scroll", handleScrollOrHash, true);
+      window.removeEventListener("hashchange", handleScrollOrHash);
+      if (observer) observer.disconnect();
+    };
   }, [threshold]);
 
   return [ref, droppedIn];
@@ -413,7 +443,7 @@ function PlayfulBubblesLayer() {
 }
 
 function DropPane({ id, className = "", delayMs = 0, children }) {
-  const [ref, droppedIn] = useDropInView(0.12);
+  const [ref, droppedIn] = useDropInView(0.05);
 
   return (
     <div
@@ -423,6 +453,311 @@ function DropPane({ id, className = "", delayMs = 0, children }) {
       className={`cg-drop-pane ${droppedIn ? "is-dropped" : ""} ${className}`}
     >
       {children}
+    </div>
+  );
+}
+
+function formatCalcCurrency(value, currencyCode, symbolOverride) {
+  const meta = CALC_CURRENCIES[currencyCode] || CALC_CURRENCIES.NGN;
+  const symbol = symbolOverride || meta.symbol;
+  const safe = Number.isFinite(value) ? value : 0;
+  return `${symbol}${safe.toLocaleString(undefined, {
+    minimumFractionDigits: currencyCode === "USD" ? 2 : 0,
+    maximumFractionDigits: currencyCode === "USD" ? 2 : 2,
+  })}`;
+}
+
+export function CryptoGiftCalculator({
+  mode,
+  setMode,
+  coin,
+  setCoin,
+  cardBrand,
+  setCardBrand,
+  currency,
+  amount,
+  setAmount,
+  flipping,
+  onCycleCurrency,
+  onNavigateProduct,
+  inPopover = false,
+  isPrimaryPane = false,
+  liveCryptoRates = null,
+  liveGiftCardRates = null,
+  liveCurrency = null,
+}) {
+  const [flowKey, setFlowKey] = useState(0);
+  const [flowDir, setFlowDir] = useState("right");
+  const parsedAmount = Math.max(0, parseFloat(amount) || 0);
+
+  const triggerFlow = useCallback((dir = "right") => {
+    setFlowDir(dir);
+    setFlowKey((k) => k + 1);
+  }, []);
+
+  const cryptoMap = useMemo(() => {
+    if (Array.isArray(liveCryptoRates) && liveCryptoRates.length > 0) {
+      const next = {};
+      liveCryptoRates.slice(0, 4).forEach((item) => {
+        const sym = String(item.symbol || "").toUpperCase();
+        if (!sym) return;
+        const ratePer100NGN = Number(item.displayRateForUser) || 0;
+        const ngnPerUsd = CALC_CURRENCIES.NGN.fromUsd || 1620;
+        const usdPer100 = ngnPerUsd > 0 ? ratePer100NGN / ngnPerUsd : 100;
+        const unitUsd =
+          sym === "BTC"
+            ? Math.max(1, usdPer100) * 964
+            : sym === "ETH"
+            ? Math.max(1, usdPer100) * 34.2
+            : sym === "SOL"
+            ? Math.max(1, usdPer100) * 2.15
+            : Math.max(0.01, usdPer100 / 100);
+        next[sym] = { label: sym, usd: unitUsd };
+      });
+      if (Object.keys(next).length > 0) return next;
+    }
+    return CALC_CRYPTO;
+  }, [liveCryptoRates]);
+
+  const giftCardMap = useMemo(() => {
+    if (Array.isArray(liveGiftCardRates) && liveGiftCardRates.length > 0) {
+      const next = {};
+      liveGiftCardRates.slice(0, 4).forEach((item, idx) => {
+        const key = item.slug || item.id || item.name || `card-${idx}`;
+        const label = (item.name || "Card").split(" ")[0];
+        next[key] = { label, rateNgn: Number(item.rate) || 1200 };
+      });
+      if (Object.keys(next).length > 0) return next;
+    }
+    return CALC_GIFT_CARDS;
+  }, [liveGiftCardRates]);
+
+  const effectiveCurrency = useMemo(() => {
+    if (liveCurrency?.currency) {
+      const code = String(liveCurrency.currency).toUpperCase();
+      const fromUsd = liveCurrency.rateToUSD
+        ? 1 / Number(liveCurrency.rateToUSD)
+        : CALC_CURRENCIES[code]?.fromUsd || 1;
+      return {
+        code,
+        symbol: liveCurrency.symbol || CALC_CURRENCIES[code]?.symbol || "$",
+        fromUsd,
+      };
+    }
+    const code = currency || "NGN";
+    const fallback = CALC_CURRENCIES[code] || CALC_CURRENCIES.NGN;
+    return { code, symbol: fallback.symbol, fromUsd: fallback.fromUsd };
+  }, [liveCurrency, currency]);
+
+  const summary = useMemo(() => {
+    const ngnFromUsd = CALC_CURRENCIES.NGN.fromUsd || 1620;
+    if (mode === "crypto") {
+      const keys = Object.keys(cryptoMap);
+      const coinMeta = cryptoMap[coin] || cryptoMap[keys[0]] || CALC_CRYPTO.BTC;
+      const total = parsedAmount * coinMeta.usd * effectiveCurrency.fromUsd;
+      return {
+        total,
+        rateText: `1 ${coinMeta.label} ≈ ${formatCalcCurrency(
+          coinMeta.usd * effectiveCurrency.fromUsd,
+          effectiveCurrency.code,
+          effectiveCurrency.symbol
+        )}`,
+        presets: [0.05, 0.25, 1, 2],
+        unit: coinMeta.label,
+        label: `${coinMeta.label} Amount`,
+        pageName: "Crypto & RWA",
+      };
+    }
+    const keys = Object.keys(giftCardMap);
+    const cardMeta =
+      giftCardMap[cardBrand] || giftCardMap[keys[0]] || CALC_GIFT_CARDS.apple;
+    const ngnTotal = parsedAmount * cardMeta.rateNgn;
+    const total =
+      effectiveCurrency.code === "NGN"
+        ? ngnTotal
+        : (ngnTotal / ngnFromUsd) * effectiveCurrency.fromUsd;
+    return {
+      total,
+      rateText: `${cardMeta.label} · ₦${cardMeta.rateNgn}/$`,
+      presets: [50, 100, 250, 500],
+      unit: "USD",
+      label: "Card Value (USD)",
+      pageName: "Gift Cards",
+    };
+  }, [mode, coin, cardBrand, effectiveCurrency, parsedAmount, cryptoMap, giftCardMap]);
+
+  const itemKeys =
+    mode === "crypto" ? Object.keys(cryptoMap) : Object.keys(giftCardMap);
+  const activeIdx = Math.max(
+    0,
+    itemKeys.indexOf(mode === "crypto" ? coin : cardBrand)
+  );
+
+  return (
+    <div
+      className={`cg-calc-box ${inPopover ? "is-popover" : ""} ${
+        isPrimaryPane ? "is-glow-pane" : ""
+      }`}
+    >
+      <div className="cg-calc-toolbar">
+        <div className="cg-calc-mode-switch" role="tablist" aria-label="Calculator type">
+          <span
+            className={`cg-calc-mode-thumb ${mode === "gift" ? "is-right" : ""}`}
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "crypto"}
+            className={`cg-calc-mode-btn ${mode === "crypto" ? "is-active" : ""}`}
+            onClick={() => {
+              triggerFlow("left");
+              setMode("crypto");
+              setAmount("0.25");
+            }}
+          >
+            <Bitcoin size={15} />
+            <span>Crypto</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "gift"}
+            className={`cg-calc-mode-btn ${mode === "gift" ? "is-active" : ""}`}
+            onClick={() => {
+              triggerFlow("right");
+              setMode("gift");
+              setAmount("100");
+            }}
+          >
+            <Gift size={15} />
+            <span>Gift Card</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className={`cg-calc-fx-toggle ${flipping ? "is-spinning" : ""}`}
+          onClick={() => {
+            triggerFlow("right");
+            onCycleCurrency();
+          }}
+          aria-label="Switch payout currency"
+          title="Switch currency"
+        >
+          <ArrowLeftRight size={14} />
+          <span key={`curr-${effectiveCurrency.code}`} className="cg-flow-chip-text">
+            {effectiveCurrency.code}
+          </span>
+        </button>
+      </div>
+
+      <div
+        key={`nav-${mode}-${flowKey}`}
+        className={`cg-calc-items cg-flow-slide-${flowDir}`}
+        style={{ "--item-count": Math.max(1, itemKeys.length), "--active-idx": activeIdx }}
+      >
+        <span className="cg-calc-item-glide" aria-hidden="true" />
+        {mode === "crypto"
+          ? Object.keys(cryptoMap).map((key, idx) => (
+              <button
+                key={key}
+                type="button"
+                className={`cg-calc-item-btn ${coin === key ? "is-selected" : ""}`}
+                onClick={() => {
+                  triggerFlow(idx >= activeIdx ? "right" : "left");
+                  setCoin(key);
+                }}
+              >
+                {key}
+              </button>
+            ))
+          : Object.entries(giftCardMap).map(([key, item], idx) => (
+              <button
+                key={key}
+                type="button"
+                className={`cg-calc-item-btn ${cardBrand === key ? "is-selected" : ""}`}
+                onClick={() => {
+                  triggerFlow(idx >= activeIdx ? "right" : "left");
+                  setCardBrand(key);
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+      </div>
+
+      <div className="cg-calc-entry">
+        <div
+          key={`meta-${flowKey}-${mode}-${coin}-${cardBrand}-${effectiveCurrency.code}`}
+          className={`cg-calc-entry-meta cg-flow-glide-${flowDir}`}
+        >
+          <span>{summary.label}</span>
+          <span>{summary.rateText}</span>
+        </div>
+        <div className="cg-calc-entry-field">
+          <input
+            type="number"
+            inputMode="decimal"
+            min="0"
+            step="any"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            aria-label="Calculator amount"
+            className="cg-calc-input"
+          />
+          <span
+            key={`unit-${summary.unit}`}
+            className="cg-calc-unit cg-flow-chip-text"
+          >
+            {summary.unit}
+          </span>
+        </div>
+        <div className="cg-calc-preset-row">
+          {summary.presets.map((preset) => {
+            const isActivePreset = String(parsedAmount) === String(preset);
+            return (
+              <button
+                key={preset}
+                type="button"
+                className={`cg-calc-preset-btn ${isActivePreset ? "is-preset-active" : ""}`}
+                onClick={() => {
+                  triggerFlow("right");
+                  setAmount(String(preset));
+                }}
+              >
+                {mode === "crypto" ? preset : `$${preset}`}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="cg-calc-output">
+        <div
+          key={`out-${flowKey}-${mode}-${coin}-${cardBrand}-${effectiveCurrency.code}`}
+          className={`cg-calc-output-readout cg-flow-glide-${flowDir}`}
+        >
+          <small className="cg-calc-output-kicker">
+            ESTIMATED ({effectiveCurrency.code})
+          </small>
+          <strong className="cg-calc-output-value">
+            {formatCalcCurrency(
+              summary.total,
+              effectiveCurrency.code,
+              effectiveCurrency.symbol
+            )}
+          </strong>
+        </div>
+        <button
+          type="button"
+          className="cg-calc-action-btn"
+          onClick={() => onNavigateProduct?.(summary.pageName)}
+        >
+          <span>Trade</span>
+          <ArrowRight size={15} className="cg-calc-btn-arrow" />
+        </button>
+      </div>
     </div>
   );
 }
@@ -631,6 +966,14 @@ function FeatureArtwork({ kind, tone, onNavigateProduct }) {
 
 export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPage }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [calcMode, setCalcMode] = useState("crypto");
+  const [calcCoin, setCalcCoin] = useState("BTC");
+  const [calcCard, setCalcCard] = useState("apple");
+  const [calcCurrency, setCalcCurrency] = useState("NGN");
+  const [calcAmount, setCalcAmount] = useState("0.25");
+  const [calcSpin, setCalcSpin] = useState(false);
+
   const mobileMenuRef = useRef(null);
   const headerWrapRef = useRef(null);
   const scrollToSection = useSmoothSectionScroll(headerWrapRef);
@@ -644,6 +987,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
     const handleEscape = (event) => {
       if (event.key === "Escape") {
         setMobileMenuOpen(false);
+        setCalcOpen(false);
       }
     };
     document.addEventListener("pointerdown", handleOutsidePointer);
@@ -654,6 +998,13 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
     };
   }, []);
 
+  const handleCycleCurrency = useCallback(() => {
+    const list = ["NGN", "USD", "RMB"];
+    setCalcSpin(true);
+    setCalcCurrency((prev) => list[(list.indexOf(prev) + 1) % list.length]);
+    window.setTimeout(() => setCalcSpin(false), 380);
+  }, []);
+
   const handleNavClick = (e, sectionId) => {
     e.preventDefault();
     setMobileMenuOpen(false);
@@ -662,6 +1013,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
 
   const handleSignIn = () => {
     setMobileMenuOpen(false);
+    setCalcOpen(false);
     if (typeof onNavigateAuth === "function") {
       onNavigateAuth();
       return;
@@ -674,6 +1026,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
   const handleNavigateProduct = useCallback(
     (pageName, meta = {}) => {
       setMobileMenuOpen(false);
+      setCalcOpen(false);
       if (typeof onOpenProductPage === "function") {
         onOpenProductPage(pageName, meta);
         return;
@@ -684,6 +1037,21 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
     },
     [onOpenProductPage, setActivePage]
   );
+
+  const calcProps = {
+    mode: calcMode,
+    setMode: setCalcMode,
+    coin: calcCoin,
+    setCoin: setCalcCoin,
+    cardBrand: calcCard,
+    setCardBrand: setCalcCard,
+    currency: calcCurrency,
+    amount: calcAmount,
+    setAmount: setCalcAmount,
+    flipping: calcSpin,
+    onCycleCurrency: handleCycleCurrency,
+    onNavigateProduct: handleNavigateProduct,
+  };
 
   return (
     <>
@@ -703,6 +1071,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           --border: #e8e3d9;
           --shadow-sm: 0 8px 24px rgba(61, 31, 16, 0.045);
           --shadow-lg: 0 22px 54px rgba(61, 31, 16, 0.08);
+          --flow-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
           position: relative;
           min-height: 100vh;
@@ -780,7 +1149,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           outline: none;
           transform: translate(-50%, -50%);
           animation: cgBubbleDrift var(--b-dur, 10s) ease-in-out var(--b-delay, 0s) infinite alternate;
-          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
+          transition: transform 0.2s var(--flow-ease), filter 0.2s ease;
           will-change: transform;
         }
 
@@ -895,7 +1264,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
 
         @keyframes cgHeroDropIn {
           0% {
-            transform: translateY(-14px) scale(0.99);
+            transform: translateY(-10px) scale(0.992);
           }
           100% {
             transform: translateY(0) scale(1);
@@ -951,6 +1320,108 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           }
         }
 
+        @keyframes cgCalcFabPulse {
+          0%, 100% {
+            transform: translateY(0) scale(1);
+          }
+          50% {
+            transform: translateY(-3px) scale(1.03);
+          }
+        }
+
+        @keyframes cgCalcSpin {
+          0% {
+            transform: rotate(0deg) scale(1);
+          }
+          50% {
+            transform: rotate(180deg) scale(1.08);
+          }
+          100% {
+            transform: rotate(360deg) scale(1);
+          }
+        }
+
+        @keyframes cgPaneGlowAura {
+          0%, 100% {
+            box-shadow:
+              0 22px 58px rgba(61, 31, 16, 0.14),
+              0 0 0 1px rgba(243, 199, 124, 0.55),
+              0 0 38px rgba(243, 199, 124, 0.28);
+          }
+          50% {
+            box-shadow:
+              0 26px 66px rgba(61, 31, 16, 0.18),
+              0 0 0 1.5px rgba(243, 199, 124, 0.85),
+              0 0 54px rgba(243, 199, 124, 0.42);
+          }
+        }
+
+        @keyframes cgFlowSlideRight {
+          0% {
+            transform: translateX(14px) scale(0.992);
+          }
+          100% {
+            transform: translateX(0) scale(1);
+          }
+        }
+
+        @keyframes cgFlowSlideLeft {
+          0% {
+            transform: translateX(-14px) scale(0.992);
+          }
+          100% {
+            transform: translateX(0) scale(1);
+          }
+        }
+
+        @keyframes cgFlowGlideRight {
+          0% {
+            transform: translateX(10px);
+          }
+          100% {
+            transform: translateX(0);
+          }
+        }
+
+        @keyframes cgFlowGlideLeft {
+          0% {
+            transform: translateX(-10px);
+          }
+          100% {
+            transform: translateX(0);
+          }
+        }
+
+        @keyframes cgChipFlowPop {
+          0% {
+            transform: translateY(3px) scale(0.94);
+          }
+          100% {
+            transform: translateY(0) scale(1);
+          }
+        }
+
+        .cg-flow-slide-right {
+          animation: cgFlowSlideRight 0.32s var(--flow-ease) both;
+        }
+
+        .cg-flow-slide-left {
+          animation: cgFlowSlideLeft 0.32s var(--flow-ease) both;
+        }
+
+        .cg-flow-glide-right {
+          animation: cgFlowGlideRight 0.28s var(--flow-ease) both;
+        }
+
+        .cg-flow-glide-left {
+          animation: cgFlowGlideLeft 0.28s var(--flow-ease) both;
+        }
+
+        .cg-flow-chip-text {
+          display: inline-block;
+          animation: cgChipFlowPop 0.26s var(--flow-ease) both;
+        }
+
         .cg-hero-anim {
           opacity: 1;
           animation: cgHeroDropIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
@@ -958,15 +1429,15 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
 
         .cg-drop-pane {
           opacity: 1;
-          transform: translateY(-14px) scale(0.992);
+          transform: translateY(-8px);
           transition:
-            transform 0.55s cubic-bezier(0.16, 1, 0.3, 1) var(--drop-delay, 0ms);
+            transform 0.45s cubic-bezier(0.16, 1, 0.3, 1) var(--drop-delay, 0ms);
           will-change: transform;
         }
 
         .cg-drop-pane.is-dropped {
           opacity: 1;
-          transform: translateY(0) scale(1);
+          transform: translateY(0);
         }
 
         .cg-float-slow {
@@ -1010,7 +1481,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           text-decoration: none;
           min-width: 0;
           flex-shrink: 1;
-          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+          transition: transform 0.2s var(--flow-ease);
         }
 
         .cg-brand:hover {
@@ -1061,7 +1532,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           touch-action: manipulation;
           box-shadow: 0 8px 18px rgba(113, 59, 23, 0.2);
           transition:
-            transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+            transform 0.24s var(--flow-ease),
             box-shadow 0.24s ease,
             filter 0.2s ease;
         }
@@ -1077,7 +1548,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
         }
 
         .cg-btn-primary .cg-arrow {
-          transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+          transition: transform 0.24s var(--flow-ease);
         }
 
         .cg-btn-primary:hover .cg-arrow {
@@ -1150,7 +1621,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           flex-direction: column;
           gap: 3px;
           z-index: 80;
-          animation: cgDropdownIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          animation: cgDropdownIn 0.18s var(--flow-ease) forwards;
         }
 
         .cg-dropdown-item {
@@ -1268,7 +1739,8 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
         }
 
         .cg-stats-bar {
-          margin: 30px auto 0;
+          margin: 26px auto 0;
+          max-width: 780px;
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
           background: var(--surface);
@@ -1314,8 +1786,554 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
 
         .cg-stat-item span {
           font-size: 11px;
-          font-weight: 600;
+          font-weight: 650;
           color: var(--muted);
+        }
+
+        .cg-calc-section {
+          position: relative;
+          max-width: 660px;
+          width: 100%;
+          margin: 0 auto;
+        }
+
+        .cg-calc-glow-halo {
+          position: absolute;
+          inset: -14px;
+          border-radius: 34px;
+          background: radial-gradient(
+            circle at 50% 35%,
+            rgba(243, 199, 124, 0.42),
+            rgba(212, 155, 67, 0.16) 52%,
+            transparent 76%
+          );
+          filter: blur(18px);
+          pointer-events: none;
+          z-index: 0;
+        }
+
+        .cg-calc-box {
+          position: relative;
+          z-index: 2;
+          background: linear-gradient(180deg, #ffffff 0%, #fcfbf8 100%);
+          border: 1px solid var(--border);
+          border-radius: 26px;
+          padding: clamp(20px, 3.5vw, 30px);
+          box-shadow: var(--shadow-lg);
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          opacity: 1;
+          visibility: visible;
+        }
+
+        .cg-calc-box.is-glow-pane {
+          background: linear-gradient(180deg, #ffffff 0%, #fffdf8 100%);
+          border-color: rgba(243, 199, 124, 0.78);
+          animation: cgPaneGlowAura 3.8s ease-in-out infinite;
+        }
+
+        .cg-calc-box.is-popover {
+          border: 0;
+          box-shadow: none;
+          padding: 0;
+          background: transparent;
+          gap: 10px;
+        }
+
+        .cg-calc-toolbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .cg-calc-mode-switch {
+          position: relative;
+          display: inline-grid;
+          grid-template-columns: 1fr 1fr;
+          background: var(--surface-warm);
+          border: 1px solid var(--border);
+          border-radius: 14px;
+          padding: 3px;
+          gap: 4px;
+          isolation: isolate;
+        }
+
+        .cg-calc-mode-thumb {
+          position: absolute;
+          top: 3px;
+          bottom: 3px;
+          left: 3px;
+          width: calc(50% - 5px);
+          border-radius: 11px;
+          background: linear-gradient(145deg, var(--brown-mid), var(--brown-dark));
+          box-shadow: 0 4px 12px rgba(61, 31, 16, 0.2), 0 0 14px rgba(243, 199, 124, 0.25);
+          transform: translateX(0);
+          transition: transform 0.34s var(--flow-ease);
+          z-index: 0;
+          pointer-events: none;
+        }
+
+        .cg-calc-mode-thumb.is-right {
+          transform: translateX(calc(100% + 4px));
+        }
+
+        .cg-calc-mode-btn {
+          position: relative;
+          z-index: 1;
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          height: 38px;
+          padding: 0 18px;
+          border-radius: 11px;
+          border: 0;
+          background: transparent;
+          color: var(--muted);
+          font-size: 13px;
+          font-weight: 800;
+          cursor: pointer;
+          transition: color 0.24s var(--flow-ease), transform 0.16s var(--flow-ease);
+        }
+
+        .cg-calc-box.is-popover .cg-calc-mode-btn {
+          height: 30px;
+          padding: 0 12px;
+          font-size: 11.5px;
+        }
+
+        .cg-calc-mode-btn:active {
+          transform: scale(0.96);
+        }
+
+        .cg-calc-mode-btn.is-active {
+          color: var(--gold);
+        }
+
+        .cg-calc-fx-toggle {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          height: 38px;
+          padding: 0 15px;
+          border-radius: 12px;
+          border: 1px solid rgba(212, 155, 67, 0.52);
+          background: var(--gold-wash);
+          color: var(--brown-dark);
+          font-size: 12.5px;
+          font-weight: 850;
+          cursor: pointer;
+          box-shadow: 0 0 18px rgba(243, 199, 124, 0.28);
+          transition: transform 0.22s var(--flow-ease), background 0.2s ease, border-color 0.2s ease;
+        }
+
+        .cg-calc-box.is-popover .cg-calc-fx-toggle {
+          height: 30px;
+          padding: 0 10px;
+          font-size: 11px;
+          box-shadow: none;
+        }
+
+        .cg-calc-fx-toggle:hover {
+          background: rgba(243, 199, 124, 0.36);
+          border-color: var(--gold-deep);
+          transform: translateY(-1px);
+        }
+
+        .cg-calc-fx-toggle:active {
+          transform: scale(0.96);
+        }
+
+        .cg-calc-fx-toggle.is-spinning svg {
+          animation: cgCalcSpin 0.38s var(--flow-ease);
+        }
+
+        .cg-calc-items {
+          position: relative;
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 8px;
+          isolation: isolate;
+        }
+
+        .cg-calc-item-glide {
+          position: absolute;
+          top: 0;
+          bottom: 0;
+          left: 0;
+          width: calc((100% - (var(--item-count, 4) - 1) * 8px) / var(--item-count, 4));
+          border-radius: 12px;
+          background: linear-gradient(145deg, var(--brown-mid), var(--brown));
+          box-shadow: 0 4px 14px rgba(113, 59, 23, 0.24), 0 0 16px rgba(243, 199, 124, 0.25);
+          transform: translateX(calc(var(--active-idx, 0) * (100% + 8px)));
+          transition: transform 0.34s var(--flow-ease);
+          z-index: 0;
+          pointer-events: none;
+        }
+
+        .cg-calc-box.is-popover .cg-calc-item-glide {
+          border-radius: 9px;
+        }
+
+        .cg-calc-item-btn {
+          position: relative;
+          z-index: 1;
+          height: 38px;
+          border-radius: 12px;
+          border: 1px solid var(--border);
+          background: var(--surface-warm);
+          color: var(--brown-dark);
+          font-size: 12.5px;
+          font-weight: 800;
+          cursor: pointer;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          padding: 0 6px;
+          transition:
+            color 0.24s var(--flow-ease),
+            border-color 0.24s var(--flow-ease),
+            background 0.24s var(--flow-ease),
+            transform 0.16s var(--flow-ease);
+        }
+
+        .cg-calc-box.is-popover .cg-calc-item-btn {
+          height: 28px;
+          font-size: 11px;
+          border-radius: 9px;
+        }
+
+        .cg-calc-item-btn:hover:not(.is-selected) {
+          border-color: var(--gold-deep);
+          background: #fffdf8;
+          transform: translateY(-1px);
+        }
+
+        .cg-calc-item-btn:active {
+          transform: scale(0.96);
+        }
+
+        .cg-calc-item-btn.is-selected {
+          background: transparent;
+          border-color: transparent;
+          color: #ffffff;
+        }
+
+        .cg-calc-entry {
+          background: var(--surface-warm);
+          border: 1px solid var(--border);
+          border-radius: 18px;
+          padding: 16px 18px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          overflow: hidden;
+        }
+
+        .cg-calc-box.is-popover .cg-calc-entry {
+          padding: 10px 12px;
+          border-radius: 14px;
+          gap: 6px;
+        }
+
+        .cg-calc-entry-meta {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 12px;
+          font-weight: 700;
+          color: var(--muted);
+        }
+
+        .cg-calc-box.is-popover .cg-calc-entry-meta {
+          font-size: 10.5px;
+        }
+
+        .cg-calc-entry-field {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          padding-bottom: 4px;
+          border-bottom: 1px solid #ece5d8;
+          transition: border-color 0.22s var(--flow-ease);
+        }
+
+        .cg-calc-entry-field:focus-within {
+          border-bottom-color: var(--gold-deep);
+        }
+
+        .cg-calc-input {
+          width: 100%;
+          min-width: 0;
+          border: 0;
+          background: transparent;
+          color: var(--brown-dark);
+          font-size: clamp(26px, 4.2vw, 34px);
+          font-weight: 900;
+          letter-spacing: -0.7px;
+          outline: none;
+          padding: 0;
+        }
+
+        .cg-calc-box.is-popover .cg-calc-input {
+          font-size: 20px;
+        }
+
+        .cg-calc-unit {
+          padding: 5px 12px;
+          border-radius: 10px;
+          background: var(--surface);
+          border: 1px solid var(--border);
+          font-size: 12px;
+          font-weight: 850;
+          color: var(--brown);
+          flex-shrink: 0;
+        }
+
+        .cg-calc-box.is-popover .cg-calc-unit {
+          padding: 3px 8px;
+          font-size: 10.5px;
+        }
+
+        .cg-calc-preset-row {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 8px;
+          margin-top: 2px;
+        }
+
+        .cg-calc-preset-btn {
+          height: 32px;
+          border-radius: 10px;
+          border: 1px solid #e6dfd2;
+          background: var(--surface);
+          color: var(--brown-mid);
+          font-size: 12px;
+          font-weight: 800;
+          cursor: pointer;
+          transition:
+            background 0.22s var(--flow-ease),
+            color 0.22s var(--flow-ease),
+            border-color 0.22s var(--flow-ease),
+            transform 0.16s var(--flow-ease);
+        }
+
+        .cg-calc-box.is-popover .cg-calc-preset-btn {
+          height: 24px;
+          font-size: 10px;
+          border-radius: 7px;
+        }
+
+        .cg-calc-preset-btn:hover {
+          background: var(--gold-wash);
+          border-color: rgba(212, 155, 67, 0.45);
+          color: var(--brown-dark);
+          transform: translateY(-1px);
+        }
+
+        .cg-calc-preset-btn:active {
+          transform: scale(0.96);
+        }
+
+        .cg-calc-preset-btn.is-preset-active {
+          background: rgba(243, 199, 124, 0.26);
+          border-color: var(--gold-deep);
+          color: var(--brown-dark);
+        }
+
+        .cg-calc-output {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 14px;
+          min-height: 82px;
+          padding: 18px 22px;
+          border-radius: 18px;
+          background: linear-gradient(135deg, #21120a 0%, var(--brown) 65%, var(--brown-dark) 100%);
+          color: #ffffff;
+          box-shadow: 0 12px 26px rgba(61, 31, 16, 0.18), 0 0 28px rgba(243, 199, 124, 0.25);
+          opacity: 1;
+          visibility: visible;
+          overflow: hidden;
+        }
+
+        .cg-calc-box.is-popover .cg-calc-output {
+          min-height: 58px;
+          padding: 11px 14px;
+          border-radius: 14px;
+          box-shadow: none;
+        }
+
+        .cg-calc-output-readout {
+          min-width: 0;
+          flex: 1;
+          opacity: 1;
+          visibility: visible;
+        }
+
+        .cg-calc-output-kicker {
+          display: block;
+          font-size: 10.5px;
+          font-weight: 800;
+          letter-spacing: 0.9px;
+          color: var(--gold);
+          line-height: 1.25;
+          opacity: 1;
+        }
+
+        .cg-calc-output-value {
+          display: block;
+          font-size: clamp(24px, 3.8vw, 32px);
+          font-weight: 900;
+          letter-spacing: -0.6px;
+          margin-top: 3px;
+          color: #ffffff;
+          line-height: 1.2;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          opacity: 1;
+          visibility: visible;
+          text-shadow: 0 0 18px rgba(243, 199, 124, 0.25);
+        }
+
+        .cg-calc-box.is-popover .cg-calc-output-value {
+          font-size: 19px;
+          text-shadow: none;
+        }
+
+        .cg-calc-action-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          height: 42px;
+          padding: 0 20px;
+          border-radius: 12px;
+          border: 0;
+          background: var(--gold);
+          color: var(--brown-dark);
+          font-size: 12.5px;
+          font-weight: 900;
+          cursor: pointer;
+          flex-shrink: 0;
+          box-shadow: 0 0 20px rgba(243, 199, 124, 0.4);
+          transition: transform 0.22s var(--flow-ease), filter 0.2s ease, box-shadow 0.22s ease;
+        }
+
+        .cg-calc-box.is-popover .cg-calc-action-btn {
+          height: 34px;
+          padding: 0 13px;
+          font-size: 11.5px;
+          border-radius: 10px;
+          box-shadow: none;
+        }
+
+        .cg-calc-action-btn:hover {
+          transform: translateY(-1px);
+          filter: brightness(1.04);
+          box-shadow: 0 4px 26px rgba(243, 199, 124, 0.56);
+        }
+
+        .cg-calc-action-btn:active {
+          transform: scale(0.97);
+        }
+
+        .cg-calc-btn-arrow {
+          transition: transform 0.24s var(--flow-ease);
+        }
+
+        .cg-calc-action-btn:hover .cg-calc-btn-arrow {
+          transform: translateX(3px);
+        }
+
+        .cg-calc-fab {
+          position: fixed;
+          right: clamp(14px, 3vw, 26px);
+          bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+          z-index: 65;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          height: 40px;
+          padding: 0 14px;
+          border-radius: 999px;
+          border: 1px solid rgba(243, 199, 124, 0.55);
+          background: linear-gradient(145deg, var(--brown-dark), var(--brown));
+          color: var(--gold);
+          font-size: 11.5px;
+          font-weight: 850;
+          cursor: pointer;
+          box-shadow: 0 12px 26px rgba(37, 20, 10, 0.26);
+          animation: cgCalcFabPulse 3.2s ease-in-out infinite;
+          transition: transform 0.2s var(--flow-ease);
+        }
+
+        .cg-calc-fab:hover {
+          animation: none;
+          transform: translateY(-2px) scale(1.04);
+        }
+
+        .cg-calc-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 75;
+          background: rgba(24, 12, 6, 0.38);
+          backdrop-filter: blur(4px);
+          display: flex;
+          align-items: flex-end;
+          justify-content: flex-end;
+          padding: clamp(12px, 3vw, 26px);
+          transition: opacity 0.22s var(--flow-ease);
+        }
+
+        .cg-calc-popover {
+          width: 100%;
+          max-width: 400px;
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 22px;
+          padding: 14px;
+          box-shadow: 0 22px 54px rgba(24, 12, 6, 0.26);
+          animation: cgDropdownIn 0.24s var(--flow-ease) forwards;
+        }
+
+        .cg-calc-pop-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 8px;
+          padding: 0 2px;
+          font-size: 12px;
+          font-weight: 850;
+          color: var(--brown-dark);
+        }
+
+        .cg-calc-pop-top > span {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+        }
+
+        .cg-calc-pop-close {
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
+          border: 1px solid var(--border);
+          background: var(--surface-warm);
+          color: var(--brown-dark);
+          display: grid;
+          place-items: center;
+          cursor: pointer;
+          transition: background 0.16s ease, transform 0.16s var(--flow-ease);
+        }
+
+        .cg-calc-pop-close:hover {
+          background: #f2ece1;
+          transform: scale(1.05);
         }
 
         .cg-section-head {
@@ -2020,100 +3038,6 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           color: var(--muted);
         }
 
-        .cg-security-banner {
-          background: linear-gradient(135deg, #1d1009 0%, var(--brown-dark) 52%, var(--brown) 100%);
-          border: 1px solid rgba(243, 199, 124, 0.3);
-          border-radius: 24px;
-          padding: clamp(22px, 4vw, 38px);
-          color: #ffffff;
-          text-align: center;
-          box-shadow: var(--shadow-lg);
-        }
-
-        .cg-security-banner h2 {
-          margin: 0 0 8px;
-          font-size: clamp(21px, 3.4vw, 30px);
-          font-weight: 900;
-          letter-spacing: -0.7px;
-        }
-
-        .cg-security-banner p {
-          margin: 0 auto 22px;
-          max-width: 500px;
-          font-size: 13px;
-          color: #e6d5be;
-          line-height: 1.6;
-        }
-
-        .cg-pillars-row {
-          display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 10px;
-        }
-
-        @media (max-width: 680px) {
-          .cg-pillars-row {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-          }
-        }
-
-        .cg-pillar-box {
-          padding: 12px 10px;
-          border-radius: 13px;
-          background: rgba(255, 255, 255, 0.06);
-          border: 1px solid rgba(243, 199, 124, 0.22);
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 6px;
-          font-size: 11px;
-          font-weight: 750;
-          color: #fff3dc;
-        }
-
-        .cg-pillar-box svg {
-          color: var(--gold);
-        }
-
-        .cg-dev-card {
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-          gap: 24px;
-          align-items: center;
-          background: var(--surface);
-          border: 1px solid var(--border);
-          border-radius: 24px;
-          padding: clamp(20px, 4vw, 38px);
-          box-shadow: var(--shadow-sm);
-        }
-
-        @media (max-width: 840px) {
-          .cg-dev-card {
-            grid-template-columns: 1fr;
-          }
-        }
-
-        .cg-code-window {
-          width: 100%;
-          max-width: 100%;
-          margin: 0;
-          background: #170e08;
-          border: 1px solid rgba(243, 199, 124, 0.25);
-          border-radius: 16px;
-          padding: 14px;
-          color: #f6ead6;
-          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-          font-size: 11.5px;
-          line-height: 1.65;
-          overflow-x: auto;
-          -webkit-overflow-scrolling: touch;
-          box-shadow: 0 14px 32px rgba(23, 14, 8, 0.18);
-        }
-
-        .cg-code-key { color: var(--gold); }
-        .cg-code-str { color: #e8b679; }
-        .cg-code-muted { color: #9c8874; }
-
         .cg-footer {
           position: relative;
           z-index: 30;
@@ -2146,7 +3070,7 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           display: inline-flex;
           align-items: center;
           text-decoration: none;
-          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+          transition: transform 0.2s var(--flow-ease);
         }
 
         .cg-footer-brand:hover {
@@ -2168,7 +3092,17 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
           .cg-float-badge,
           .cg-pulse-dot,
           .cg-fx-pulse-line,
-          .cg-dropdown {
+          .cg-dropdown,
+          .cg-calc-fab,
+          .cg-calc-box.is-glow-pane,
+          .cg-calc-fx-toggle.is-spinning svg,
+          .cg-flow-slide-right,
+          .cg-flow-slide-left,
+          .cg-flow-glide-right,
+          .cg-flow-glide-left,
+          .cg-flow-chip-text,
+          .cg-calc-mode-thumb,
+          .cg-calc-item-glide {
             animation: none !important;
             transition: none !important;
             opacity: 1 !important;
@@ -2299,6 +3233,13 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
             </div>
           </section>
 
+          <DropPane id="calculator">
+            <div className="cg-calc-section">
+              <div className="cg-calc-glow-halo" aria-hidden="true" />
+              <CryptoGiftCalculator {...calcProps} isPrimaryPane />
+            </div>
+          </DropPane>
+
           <DropPane id="command">
             <div className="cg-section-head">
               <small>COMMAND CENTRE</small>
@@ -2387,65 +3328,47 @@ export default function CardGod({ setActivePage, onNavigateAuth, onOpenProductPa
               ))}
             </div>
           </div>
+        </main>
 
-          <DropPane id="security">
-            <div className="cg-security-banner">
-              <h2>Your Security, Our Priority</h2>
-              <p>
-                Structured session handling, clear transaction receipts, and
-                predictable workspace state across every view.
-              </p>
+        <button
+          type="button"
+          className="cg-calc-fab"
+          aria-label="Open quick calculator"
+          onClick={() => setCalcOpen((prev) => !prev)}
+        >
+          <Calculator size={14} />
+          <span>Calc</span>
+        </button>
 
-              <div className="cg-pillars-row">
-                {SECURITY_PILLARS.map(({ label, icon: Icon }) => (
-                  <div className="cg-pillar-box" key={label}>
-                    <Icon size={18} />
-                    <span>{label}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </DropPane>
-
-          <DropPane id="developers">
-            <div className="cg-dev-card">
-              <div className="cg-feature-copy">
-                <small className="cg-kicker">DEVELOPERS</small>
-                <h3>Modular Services & Live Rate Endpoints</h3>
-                <p>
-                  Connect wallet balances, live market rates, and eSIM order flows
-                  cleanly into your CardNext experience.
-                </p>
+        {calcOpen && (
+          <div
+            className="cg-calc-backdrop"
+            role="dialog"
+            aria-label="Crypto and gift card calculator"
+            onClick={() => setCalcOpen(false)}
+          >
+            <div
+              className="cg-calc-popover"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="cg-calc-pop-top">
+                <span>
+                  <Calculator size={14} />
+                  <span>Calc</span>
+                </span>
                 <button
                   type="button"
-                  className="cg-btn-primary"
-                  onClick={handleSignIn}
+                  className="cg-calc-pop-close"
+                  aria-label="Close calculator"
+                  onClick={() => setCalcOpen(false)}
                 >
-                  <Code2 size={15} />
-                  <span>Open Workspace</span>
-                  <ArrowRight size={14} className="cg-arrow" />
+                  <X size={14} />
                 </button>
               </div>
-
-              <pre className="cg-code-window" aria-label="Sample CardNext API response">
-                <code>
-                  <span className="cg-code-muted">// CardNext Vault & Rates</span>
-                  {"\n"}
-                  <span className="cg-code-key">GET</span>{" "}
-                  <span className="cg-code-str">/api/wallet/balance/:userId</span>
-                  {"\n"}
-                  {"{\n  "}
-                  <span className="cg-code-key">"success"</span>: true,{"\n  "}
-                  <span className="cg-code-key">"currency"</span>:{" "}
-                  <span className="cg-code-str">"USD"</span>,{"\n  "}
-                  <span className="cg-code-key">"status"</span>:{" "}
-                  <span className="cg-code-str">"active"</span>
-                  {"\n}"}
-                </code>
-              </pre>
+              <CryptoGiftCalculator {...calcProps} inPopover />
             </div>
-          </DropPane>
-        </main>
+          </div>
+        )}
 
         <DropPane>
           <footer className="cg-footer">

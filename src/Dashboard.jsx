@@ -1,10 +1,14 @@
 // Dashboard.jsx
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
+import cardNextLogo from "./assets/cardnext.png";
 import {
   Plane, Smartphone, ReceiptText, Bitcoin, ArrowDownLeft,
-  Wallet, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
+  Wallet, CreditCard, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
   Bell, ChevronDown, Plus, Copy, X, LayoutDashboard, Settings, Clock,
-  Eye, EyeOff, Gift, HelpCircle, Sparkles, Wrench, LogOut, Lock, ShoppingBag, Coins, ShieldCheck
+  Eye, EyeOff, Gift, HelpCircle, Wrench, LogOut, Lock, ShoppingBag,
+  Coins, ShieldCheck, Send, Search, RefreshCcw, UserCheck, ShieldAlert,
+  CheckCircle2, FileText, Landmark
 } from "lucide-react";
 import Sidebar from "./SideBar";
 import WalletPage from "./Wallet";
@@ -54,6 +58,74 @@ const ALL_CURRENCIES =
     ? TOOL_CURRENCIES
     : FALLBACK_CURRENCIES;
 
+// Shared display-currency utilities. Other pages can import these helpers
+// and receive the selected currency from Dashboard as a prop.
+export const DISPLAY_CURRENCY_STORAGE_KEY = "cardnext_display_currency";
+
+export function convertFromNGN(amountInNGN, currency = ALL_CURRENCIES[0]) {
+  const amount = Number(amountInNGN);
+  if (!Number.isFinite(amount)) return 0;
+  if (!currency || currency.currency === "NGN") return amount;
+
+  const baseRate = Number(ALL_CURRENCIES.find((item) => item.currency === "NGN")?.rateToUSD) || 1 / 1500;
+  const targetRate = Number(currency.rateToUSD);
+  if (!Number.isFinite(targetRate) || targetRate <= 0) return amount;
+
+  const converted = (amount * baseRate) / targetRate;
+  return Number.isFinite(converted) ? converted : amount;
+}
+
+export function formatDisplayCurrency(amountInNGN, currency = ALL_CURRENCIES[0], options = {}) {
+  const converted = convertFromNGN(amountInNGN, currency);
+  const formatted = converted.toLocaleString(undefined, {
+    minimumFractionDigits: options.minimumFractionDigits ?? 2,
+    maximumFractionDigits: options.maximumFractionDigits ?? 2,
+  });
+  return `${currency?.symbol || "₦"}${formatted}`;
+}
+
+// USD-denominated balances and asset prices use the same shared currency rates.
+export function convertFromUSD(amountInUSD, currency = ALL_CURRENCIES[0]) {
+  const amount = Number(amountInUSD);
+  const targetRate = Number(currency?.rateToUSD);
+  if (!Number.isFinite(amount)) return 0;
+  if (!Number.isFinite(targetRate) || targetRate <= 0) return amount;
+  const converted = amount / targetRate;
+  return Number.isFinite(converted) ? converted : amount;
+}
+
+export function convertToUSD(amount, currency = ALL_CURRENCIES[0]) {
+  const value = Number(amount);
+  const sourceRate = Number(currency?.rateToUSD);
+  if (!Number.isFinite(value)) return 0;
+  if (!Number.isFinite(sourceRate) || sourceRate <= 0) return value;
+  const converted = value * sourceRate;
+  return Number.isFinite(converted) ? converted : value;
+}
+
+export function formatDisplayCurrencyFromUSD(
+  amountInUSD,
+  currency = ALL_CURRENCIES[0],
+  options = {}
+) {
+  const converted = convertFromUSD(amountInUSD, currency);
+  const formatted = converted.toLocaleString(undefined, {
+    minimumFractionDigits: options.minimumFractionDigits ?? 2,
+    maximumFractionDigits: options.maximumFractionDigits ?? 2,
+  });
+  return `${currency?.symbol || "₦"}${formatted}`;
+}
+
+export function getDisplayCurrency() {
+  if (typeof window === "undefined") return ALL_CURRENCIES[0];
+  try {
+    const saved = window.localStorage.getItem(DISPLAY_CURRENCY_STORAGE_KEY);
+    return ALL_CURRENCIES.find((item) => item.currency === saved) || ALL_CURRENCIES[0];
+  } catch {
+    return ALL_CURRENCIES[0];
+  }
+}
+
 const NAV_ITEMS = [
   { key: "Dashboard", label: "Dashboard", icon: LayoutDashboard },
   { key: "Wallet & Cards", label: "Wallet & Cards", icon: Wallet },
@@ -81,35 +153,27 @@ const PAGE_ICONS = NAV_ITEMS.reduce((acc, item) => {
   return acc;
 }, {});
 
+const RAIN_DROPS = [
+  { left: "8%", delay: "0.0s", duration: "1.15s", height: "14px", opacity: 0.42 },
+  { left: "17%", delay: "0.45s", duration: "1.35s", height: "18px", opacity: 0.32 },
+  { left: "26%", delay: "0.2s", duration: "1.05s", height: "12px", opacity: 0.48 },
+  { left: "36%", delay: "0.7s", duration: "1.28s", height: "16px", opacity: 0.35 },
+  { left: "46%", delay: "0.15s", duration: "1.1s", height: "15px", opacity: 0.44 },
+  { left: "56%", delay: "0.6s", duration: "1.4s", height: "18px", opacity: 0.3 },
+  { left: "65%", delay: "0.35s", duration: "1.18s", height: "14px", opacity: 0.45 },
+  { left: "74%", delay: "0.8s", duration: "1.25s", height: "16px", opacity: 0.34 },
+  { left: "83%", delay: "0.25s", duration: "1.12s", height: "13px", opacity: 0.46 },
+  { left: "92%", delay: "0.55s", duration: "1.32s", height: "17px", opacity: 0.32 },
+];
+
 function CardNextBrandLogo({ size = 34 }) {
   return (
-    <span
-      className="cn-brand-mark"
-      style={{ width: `${size}px`, height: `${size}px` }}
-      aria-hidden="true"
-    >
-      <svg
-        width={Math.round(size * 0.58)}
-        height={Math.round(size * 0.58)}
-        viewBox="0 0 24 24"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <path
-          d="M17.5 7.2A7 7 0 1 0 17.5 16.8"
-          stroke="#f3c77c"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
-        <path
-          d="M10.5 15V9L15.5 15V9"
-          stroke="#ffffff"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </span>
+    <img
+      src={cardNextLogo}
+      alt="CardNext"
+      className="mobile-brand-logo"
+      style={{ width: `${size * 4.3}px`, height: `${size}px` }}
+    />
   );
 }
 
@@ -666,6 +730,7 @@ function UserAvatarBadge({ src, initials, alt, className = "avatar-button" }) {
 function Header({
   activePage,
   onAddMoney,
+  onSendMoney,
   currentUser,
   isSignedIn,
   isVerifiedAdmin,
@@ -742,10 +807,6 @@ function Header({
           {isDashboardHome ? (
             <div className="mobile-brand-header mobile-only">
               <CardNextBrandLogo size={32} />
-              <div className="mobile-brand-copy">
-                <strong>CardNext.ng</strong>
-                <span>Pay • Buy • More</span>
-              </div>
             </div>
           ) : (
             <div className="header-title-block mobile-only">
@@ -779,6 +840,10 @@ function Header({
 
           <button type="button" className="header-primary desktop-only" onClick={onAddMoney}>
             <Plus size={16} /> <span>Add money</span>
+          </button>
+
+          <button type="button" className="header-secondary desktop-only" onClick={onSendMoney}>
+            <Send size={14} /> <span>Send</span>
           </button>
 
           {!isSignedIn && (
@@ -973,6 +1038,16 @@ function Header({
                 >
                   <Plus size={15} /> Add Money
                 </button>
+                <button
+                  type="button"
+                  className="mobile-popover-action-item"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onSendMoney();
+                  }}
+                >
+                  <Send size={14} /> Send Money
+                </button>
                 <div className="mobile-popover-notif-header">
                   <span className="mobile-popover-notif-title">
                     <Bell size={14} className={hasUnreadAlert ? "bell-ring-icon" : ""} /> Notifications
@@ -1146,16 +1221,19 @@ function AddMoneyModal({
   currentUser,
   walletBalance,
   onWalletSynced,
+  onNavigatePage,
   close,
 }) {
   const cached = readInitialWalletCache();
   const cachedBal = cached?.balanceData || {};
   const fallbackHolderName = currentUser?.name || currentUser?.fullName || "Account Holder";
 
+  const [mode, setMode] = useState("menu"); // "menu" | "bank"
   const [accountNumber, setAccountNumber] = useState(() => cachedBal.accountNumber || "");
   const [accountName, setAccountName] = useState(() => cachedBal.accountName || fallbackHolderName);
   const [copiedAcc, setCopiedAcc] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [fundedSuccessAmt, setFundedSuccessAmt] = useState(null);
 
   const prevBalanceRef = useRef(
     Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : Number(cachedBal.walletBalance || 0)
@@ -1164,20 +1242,45 @@ function AddMoneyModal({
   accountNameRef.current = accountName;
   const provisioningRef = useRef(false);
   const closeTimerRef = useRef(null);
+  const successAutoCloseRef = useRef(null);
+  const fundingSettledRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      if (successAutoCloseRef.current) clearTimeout(successAutoCloseRef.current);
     };
   }, []);
 
   const handleSleekClose = useCallback(() => {
     setIsClosing(true);
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    if (successAutoCloseRef.current) clearTimeout(successAutoCloseRef.current);
     closeTimerRef.current = setTimeout(() => {
+      setMode("menu");
+      setFundedSuccessAmt(null);
+      fundingSettledRef.current = false;
       close();
-    }, 220);
+    }, 200);
   }, [close]);
+
+  const handleSelectTargetPage = useCallback(
+    (targetPage) => {
+      setIsClosing(true);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      if (successAutoCloseRef.current) clearTimeout(successAutoCloseRef.current);
+      closeTimerRef.current = setTimeout(() => {
+        setMode("menu");
+        setFundedSuccessAmt(null);
+        fundingSettledRef.current = false;
+        close();
+        if (typeof onNavigatePage === "function") {
+          onNavigatePage(targetPage);
+        }
+      }, 150);
+    },
+    [close, onNavigatePage]
+  );
 
   const handleCopyAccount = async () => {
     if (!accountNumber) return;
@@ -1189,8 +1292,9 @@ function AddMoneyModal({
   };
 
   useEffect(() => {
-    if (!userId) return;
+    if (mode !== "bank" || !userId) return;
     let active = true;
+    fundingSettledRef.current = false;
 
     const provisionQuietly = async (baseBalData = {}) => {
       if (provisioningRef.current) return;
@@ -1241,6 +1345,7 @@ function AddMoneyModal({
     };
 
     const syncAndCheckBalance = async () => {
+      if (fundingSettledRef.current) return;
       try {
         try {
           await fetch(`${API_BASE_URL}/wallet/sync-dva`, {
@@ -1252,7 +1357,7 @@ function AddMoneyModal({
 
         const balRes = await fetch(`${API_BASE_URL}/wallet/balance/${encodeURIComponent(userId)}`);
         const balData = await readJsonIfOk(balRes);
-        if (!active || !balData?.success) return;
+        if (!active || !balData?.success || fundingSettledRef.current) return;
 
         if (balData.accountNumber) {
           setAccountNumber(balData.accountNumber);
@@ -1265,9 +1370,24 @@ function AddMoneyModal({
         const prevBalNum = Number(prevBalanceRef.current || 0);
 
         if (Number.isFinite(nextBalNum)) {
+          const delta = nextBalNum - prevBalNum;
           prevBalanceRef.current = nextBalNum;
-          if (typeof onWalletSynced === "function") {
-            onWalletSynced(nextBalNum);
+
+          let nextTxs = Array.isArray(readInitialWalletCache()?.transactions)
+            ? readInitialWalletCache().transactions
+            : [];
+
+          if (delta > 0.01) {
+            fundingSettledRef.current = true;
+            try {
+              const txRes = await fetch(
+                `${API_BASE_URL}/wallet/transactions/${encodeURIComponent(userId)}`
+              );
+              const txData = await readJsonIfOk(txRes);
+              if (txData?.success && Array.isArray(txData.transactions)) {
+                nextTxs = txData.transactions;
+              }
+            } catch {}
           }
 
           const prevCache = readInitialWalletCache() || {};
@@ -1285,23 +1405,32 @@ function AddMoneyModal({
               JSON.stringify({
                 ...prevCache,
                 balanceData: mergedBalData,
+                transactions: nextTxs,
                 updatedAt: Date.now(),
               })
             );
           } catch {}
 
+          if (typeof onWalletSynced === "function") {
+            onWalletSynced(nextBalNum, nextTxs);
+          }
+
           window.dispatchEvent(
             new CustomEvent(WALLET_UPDATED_EVENT, {
               detail: {
                 balanceData: mergedBalData,
-                transactions: Array.isArray(prevCache.transactions) ? prevCache.transactions : undefined,
+                transactions: nextTxs,
                 walletBalance: nextBalNum,
               },
             })
           );
 
-          if (nextBalNum > prevBalNum && prevBalNum >= 0) {
-            handleSleekClose();
+          if (delta > 0.01) {
+            setFundedSuccessAmt(delta);
+            if (successAutoCloseRef.current) clearTimeout(successAutoCloseRef.current);
+            successAutoCloseRef.current = setTimeout(() => {
+              handleSleekClose();
+            }, 950);
             return;
           }
         }
@@ -1315,13 +1444,15 @@ function AddMoneyModal({
     };
 
     syncAndCheckBalance();
-    const interval = setInterval(syncAndCheckBalance, 6000);
+    const interval = setInterval(syncAndCheckBalance, 2000);
 
     return () => {
       active = false;
       clearInterval(interval);
     };
-  }, [userId, onWalletSynced, handleSleekClose]);
+  }, [mode, userId, onWalletSynced, handleSleekClose]);
+
+  const isBankActive = mode === "bank";
 
   return (
     <div
@@ -1331,42 +1462,777 @@ function AddMoneyModal({
       }}
       role="presentation"
     >
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="fund-wallet-title">
-        <div className="modal-header">
-          <div>
-            <span className="modal-kicker">WALLET FUNDING</span>
-            <h2 id="fund-wallet-title">Fund Your Wallet</h2>
-            <p>Instant automated deposit via your dedicated account</p>
+      <section
+        className={`modal add-money-modal ${isBankActive ? "green-glow-pane" : ""} ${
+          fundedSuccessAmt !== null ? "funded-celebrate" : ""
+        }`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="fund-wallet-title"
+      >
+        <div className="modal-header" style={{ marginBottom: "14px" }}>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", minWidth: 0 }}>
+            {isBankActive && fundedSuccessAmt === null && (
+              <button
+                type="button"
+                className="add-money-back-btn"
+                aria-label="Back to funding methods"
+                onClick={() => setMode("menu")}
+              >
+                <ArrowLeft size={15} />
+              </button>
+            )}
+            <div>
+              <span className={`modal-kicker ${isBankActive ? "green-kicker" : ""}`}>
+                {isBankActive ? "LIVE TRANSFER DETECTOR" : "ADD MONEY"}
+              </span>
+              <h2 id="fund-wallet-title">
+                {fundedSuccessAmt !== null
+                  ? "Money Received!"
+                  : isBankActive
+                    ? "Bank Transfer"
+                    : "Choose funding method"}
+              </h2>
+              <p>
+                {fundedSuccessAmt !== null
+                  ? "Your wallet and dashboard balance have been updated"
+                  : isBankActive
+                    ? "Send to your dedicated account below — auto-closes on credit"
+                    : "Fund via bank transfer, crypto, or gift card"}
+              </p>
+            </div>
           </div>
           <button type="button" className="modal-close" aria-label="Close modal" onClick={handleSleekClose}>
             <X size={18} />
           </button>
         </div>
 
-        <div className="fund-modal-body">
-          <p className="fund-modal-helper">
-            Transfer any amount from your mobile banking app to your permanent account below. Once funds land, this
-            panel will close automatically and update your balance:
-          </p>
+        {mode === "menu" ? (
+          <div className="add-money-options-list">
+            <button
+              type="button"
+              className="add-money-option-card"
+              onClick={() => setMode("bank")}
+            >
+              <span className="add-money-option-icon bank">
+                <Landmark size={17} />
+              </span>
+              <span className="add-money-option-copy">
+                <strong>Bank Transfer</strong>
+                <small>{accountNumber ? `Kuda · ${accountNumber}` : "Instant dedicated account deposit"}</small>
+              </span>
+              <ArrowRight size={15} className="add-money-option-arrow" />
+            </button>
 
-          <div className="fund-account-box">
-            <span className="fund-account-kicker">DEDICATED ACCOUNT NUMBER</span>
-            <strong className="fund-account-number">{accountNumber || "Provisioning..."}</strong>
-            <span className="fund-account-meta">
-              Kuda Bank · {accountName || fallbackHolderName}
-            </span>
+            <button
+              type="button"
+              className="add-money-option-card"
+              onClick={() => handleSelectTargetPage("Crypto & RWA")}
+            >
+              <span className="add-money-option-icon crypto">
+                <Bitcoin size={17} />
+              </span>
+              <span className="add-money-option-copy">
+                <strong>Add Money via Crypto</strong>
+                <small>Deposit BTC, ETH, USDT &amp; digital assets</small>
+              </span>
+              <ArrowRight size={15} className="add-money-option-arrow" />
+            </button>
+
+            <button
+              type="button"
+              className="add-money-option-card"
+              onClick={() => handleSelectTargetPage("Sell Gift Cards")}
+            >
+              <span className="add-money-option-icon gift">
+                <Gift size={17} />
+              </span>
+              <span className="add-money-option-copy">
+                <strong>Add Money via Gift Card</strong>
+                <small>Trade gift cards directly into your wallet</small>
+              </span>
+              <ArrowRight size={15} className="add-money-option-arrow" />
+            </button>
           </div>
+        ) : fundedSuccessAmt !== null ? (
+          <div className="fund-success-banner">
+            <div className="fund-success-ring">
+              <Check size={26} strokeWidth={3} />
+            </div>
+            <span className="fund-success-label">CREDITED TO WALLET</span>
+            <strong className="fund-success-amount tabular-nums">
+              +₦{Number(fundedSuccessAmt).toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </strong>
+            <span className="fund-success-closing">Closing window...</span>
+          </div>
+        ) : (
+          <div className="fund-modal-body green-rain-stage">
+            <div className="green-rain-layer" aria-hidden="true">
+              {RAIN_DROPS.map((drop, i) => (
+                <span
+                  key={i}
+                  className="green-rain-drop"
+                  style={{
+                    left: drop.left,
+                    animationDelay: drop.delay,
+                    animationDuration: drop.duration,
+                    height: drop.height,
+                    opacity: drop.opacity,
+                  }}
+                />
+              ))}
+            </div>
 
-          <button
-            type="button"
-            className="modal-submit"
-            style={{ background: "#713b17" }}
-            onClick={handleCopyAccount}
-            disabled={!accountNumber}
-          >
-            <Copy size={15} /> {copiedAcc ? "Copied Account Number!" : "Copy Account Number"}
-          </button>
-        </div>
+            <div className="fund-account-box green-glow-account-box">
+              <span className="fund-account-kicker green-kicker">DEDICATED ACCOUNT NUMBER</span>
+              <strong className="fund-account-number">{accountNumber || "Provisioning..."}</strong>
+              <span className="fund-account-meta">
+                Kuda Bank · {accountName || fallbackHolderName}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="modal-submit green-glow-btn"
+              onClick={handleCopyAccount}
+              disabled={!accountNumber}
+            >
+              <Copy size={15} /> {copiedAcc ? "Copied Account Number!" : "Copy Account Number"}
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function SendMoneyModal({
+  userId,
+  walletBalance,
+  onTransferCompleted,
+  close,
+}) {
+  const beneficiaryStorageKey = `cardnext_saved_beneficiaries_${userId || "guest"}`;
+
+  const [isClosing, setIsClosing] = useState(false);
+  const [transferSuccessState, setTransferSuccessState] = useState(false);
+  const [transferReceiptDetails, setTransferReceiptDetails] = useState(null);
+  const [banks, setBanks] = useState([]);
+  const [filteredBanks, setFilteredBanks] = useState([]);
+  const [bankSearch, setBankSearch] = useState("");
+  const [selectedBank, setSelectedBank] = useState(null);
+  const [isBankDropdownOpen, setIsBankDropdownOpen] = useState(false);
+  const bankDropdownRef = useRef(null);
+  const closeTimerRef = useRef(null);
+
+  const [transferForm, setTransferForm] = useState({
+    accountNumber: "",
+    amount: "",
+    narration: "",
+  });
+  const [beneficiaryName, setBeneficiaryName] = useState("");
+  const [verifyingName, setVerifyingName] = useState(false);
+  const [transferring, setTransferring] = useState(false);
+  const [transferError, setTransferError] = useState("");
+  const [transferSuccess, setTransferSuccess] = useState("");
+
+  const [savedBeneficiaries, setSavedBeneficiaries] = useState(() => {
+    if (!userId) return [];
+    try {
+      const raw =
+        localStorage.getItem(`cardnext_saved_beneficiaries_${userId}`) ||
+        localStorage.getItem("cardnext_saved_beneficiaries");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch {}
+    return [];
+  });
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  const handleSleekClose = useCallback(() => {
+    if (isClosing) return;
+    setIsClosing(true);
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
+      setIsClosing(false);
+      setTransferSuccessState(false);
+      setTransferReceiptDetails(null);
+      setTransferSuccess("");
+      setTransferForm({ accountNumber: "", amount: "", narration: "" });
+      setSelectedBank(null);
+      setBeneficiaryName("");
+      setTransferError("");
+      close();
+    }, 220);
+  }, [close, isClosing]);
+
+  useEffect(() => {
+    const handleOutside = (event) => {
+      if (bankDropdownRef.current && !bankDropdownRef.current.contains(event.target)) {
+        setIsBankDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    try {
+      const cachedBanks = localStorage.getItem("cardnext_banks_cache");
+      if (cachedBanks) {
+        const parsed = JSON.parse(cachedBanks);
+        if (Array.isArray(parsed) && parsed.length > 0 && active) {
+          setBanks(parsed);
+          setFilteredBanks(parsed);
+        }
+      }
+    } catch {}
+
+    fetch(`${API_BASE_URL}/wallet/banks`)
+      .then((res) => readJsonIfOk(res))
+      .then((data) => {
+        if (!active || !data?.success) return;
+        const list =
+          data.banks ||
+          data.data?.Banks ||
+          data.data?.banks ||
+          data.data ||
+          [];
+        if (Array.isArray(list) && list.length > 0) {
+          const formatted = list
+            .map((b) => ({
+              bankName:
+                b.bankName ||
+                b.BankName ||
+                b.name ||
+                b.bank_name ||
+                b.Bank ||
+                "Unknown Bank",
+              bankCode:
+                b.bankCode ||
+                b.BankCode ||
+                b.code ||
+                b.bank_code ||
+                b.Code ||
+                "",
+            }))
+            .filter((b) => b.bankCode);
+          setBanks(formatted);
+          setFilteredBanks(formatted);
+          try {
+            localStorage.setItem("cardnext_banks_cache", JSON.stringify(formatted));
+          } catch {}
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to load banks:", err);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleBankSearch = (query) => {
+    setBankSearch(query);
+    if (!query.trim()) {
+      setFilteredBanks(banks);
+    } else {
+      const filtered = banks.filter((b) =>
+        (b.bankName || "").toLowerCase().includes(query.toLowerCase())
+      );
+      setFilteredBanks(filtered);
+    }
+  };
+
+  const verifyAccount = async (accNum, bCode) => {
+    setVerifyingName(true);
+    setTransferError("");
+    setBeneficiaryName("");
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/wallet/name-enquiry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountNumber: accNum, bankCode: bCode }),
+      });
+      const data = await readJsonIfOk(res);
+      if (data?.success) {
+        const name =
+          data.beneficiaryName ||
+          data.data?.beneficiaryName ||
+          data.data?.accountName ||
+          data.data?.AccountName ||
+          data.data?.name;
+        if (name) {
+          setBeneficiaryName(name);
+        } else {
+          setTransferError("Could not verify account name.");
+        }
+      } else {
+        setTransferError(data?.message || "Account verification failed.");
+      }
+    } catch {
+      setTransferError("Network error while verifying account.");
+    } finally {
+      setVerifyingName(false);
+    }
+  };
+
+  const selectBank = (bank) => {
+    if (selectedBank?.bankCode !== bank.bankCode) {
+      setBeneficiaryName("");
+    }
+    setSelectedBank(bank);
+    setIsBankDropdownOpen(false);
+    setBankSearch("");
+    setFilteredBanks(banks);
+
+    if (transferForm.accountNumber.length === 10) {
+      verifyAccount(transferForm.accountNumber, bank.bankCode);
+    }
+  };
+
+  const handleAccountNumberChange = async (rawAccNum) => {
+    const accNum = rawAccNum.replace(/\D/g, "").slice(0, 10);
+    setTransferForm((prev) => ({ ...prev, accountNumber: accNum }));
+    setBeneficiaryName("");
+    setTransferError("");
+
+    if (accNum.length === 10) {
+      const matchedBen = savedBeneficiaries.find(
+        (b) =>
+          b.accountNumber === accNum &&
+          (!selectedBank || b.bank?.bankCode === selectedBank.bankCode)
+      );
+
+      if (matchedBen) {
+        setSelectedBank(matchedBen.bank);
+        setBeneficiaryName(matchedBen.beneficiaryName);
+        return;
+      }
+
+      if (selectedBank) {
+        verifyAccount(accNum, selectedBank.bankCode);
+      }
+    }
+  };
+
+  const saveBeneficiaryToList = (accNum, bName, bankObj) => {
+    if (!userId || !accNum || !bName || !bankObj) return;
+    const existing = savedBeneficiaries.filter(
+      (b) => !(b.accountNumber === accNum && b.bank?.bankCode === bankObj.bankCode)
+    );
+    const updated = [
+      {
+        accountNumber: accNum,
+        beneficiaryName: bName,
+        bank: bankObj,
+        lastUsed: Date.now(),
+      },
+      ...existing,
+    ].slice(0, 6);
+    setSavedBeneficiaries(updated);
+    try {
+      localStorage.setItem(beneficiaryStorageKey, JSON.stringify(updated));
+    } catch {}
+  };
+
+  const removeSavedBeneficiary = (e, accNum, bankCode) => {
+    e.stopPropagation();
+    const updated = savedBeneficiaries.filter(
+      (b) => !(b.accountNumber === accNum && b.bank?.bankCode === bankCode)
+    );
+    setSavedBeneficiaries(updated);
+    try {
+      localStorage.setItem(beneficiaryStorageKey, JSON.stringify(updated));
+    } catch {}
+  };
+
+  const handleQuickSelectBeneficiary = (ben) => {
+    setSelectedBank(ben.bank);
+    setTransferForm((prev) => ({ ...prev, accountNumber: ben.accountNumber }));
+    setBeneficiaryName(ben.beneficiaryName);
+    setTransferError("");
+  };
+
+  const handleTransferSubmit = async (e) => {
+    e.preventDefault();
+    setTransferError("");
+    setTransferSuccess("");
+
+    const transferAmt = Number(transferForm.amount);
+    if (!transferForm.accountNumber || !selectedBank || !transferAmt || transferAmt <= 0) {
+      setTransferError("Pick a bank, account number, and amount.");
+      return;
+    }
+
+    if (transferAmt > Number(walletBalance || 0)) {
+      setTransferError("Not enough balance.");
+      return;
+    }
+
+    setTransferring(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/wallet/transfer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: Number(userId),
+          beneficiaryAccount: transferForm.accountNumber,
+          beneficiaryBankCode: selectedBank.bankCode,
+          amountInNaira: transferAmt,
+          beneficiaryName: beneficiaryName || "Verified Recipient",
+          narration: transferForm.narration || "CardNext Payout",
+        }),
+      });
+      const data = await readJsonIfOk(res);
+
+      if (data?.success) {
+        const resolvedRecipient = beneficiaryName || "Verified Recipient";
+        saveBeneficiaryToList(transferForm.accountNumber, resolvedRecipient, selectedBank);
+
+        const txReference = data.requestRef || `tf_${Date.now()}`;
+        const createdAt = new Date().toISOString();
+        const optimisticTx = {
+          id: txReference,
+          reference: txReference,
+          type: "transfer",
+          title: `Transfer to ${resolvedRecipient}`,
+          narration: transferForm.narration || "CardNext Payout",
+          amount: transferAmt,
+          currency: "₦",
+          status: "success",
+          created_at: createdAt,
+        };
+
+        const nextNumericBal =
+          typeof data.newBalance === "number"
+            ? Number(data.newBalance)
+            : Math.max(0, Number(walletBalance || 0) - transferAmt);
+
+        setTransferReceiptDetails({
+          amount: transferAmt,
+          recipientName: resolvedRecipient,
+          bankName: selectedBank.bankName,
+          accountNumber: transferForm.accountNumber,
+          narration: transferForm.narration || "CardNext Payout",
+          reference: txReference,
+          date: createdAt,
+          txRecord: optimisticTx,
+        });
+        setTransferSuccess(`₦${transferAmt.toLocaleString()} sent to ${resolvedRecipient}.`);
+        setTransferSuccessState(true);
+
+        if (typeof onTransferCompleted === "function") {
+          onTransferCompleted(nextNumericBal, optimisticTx);
+        }
+      } else {
+        setTransferError(data?.message || "Transfer failed.");
+      }
+    } catch {
+      setTransferError("Network error during transfer.");
+    } finally {
+      setTransferring(false);
+    }
+  };
+
+  return (
+    <div
+      className={`modal-overlay ${isClosing ? "closing" : ""}`}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) handleSleekClose();
+      }}
+      role="presentation"
+    >
+      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="send-money-title">
+        {transferSuccessState && transferReceiptDetails ? (
+          <div className="send-confirmation-pane">
+            <div className="send-confirm-top-bar">
+              <div className="send-confirm-badge">
+                <CheckCircle2 size={13} />
+                <span>Sent</span>
+              </div>
+              <button type="button" className="modal-close" aria-label="Close modal" onClick={handleSleekClose}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="send-confirm-ring">
+              <Check size={30} strokeWidth={3} />
+            </div>
+
+            <h2 className="send-confirm-title">Transfer Sent</h2>
+            <p className="send-confirm-sub">
+              {transferSuccess} <strong style={{ color: "#111827" }}>{transferReceiptDetails.recipientName}</strong>
+            </p>
+
+            <div className="send-confirm-amount-box">
+              <span>AMOUNT SENT</span>
+              <strong>
+                ₦{Number(transferReceiptDetails.amount).toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </strong>
+            </div>
+
+            <div className="send-confirm-details">
+              <div>
+                <span>Recipient</span>
+                <strong>{transferReceiptDetails.recipientName}</strong>
+              </div>
+              <div>
+                <span>Bank</span>
+                <strong>{transferReceiptDetails.bankName}</strong>
+              </div>
+              <div>
+                <span>Account</span>
+                <strong style={{ fontFamily: "monospace" }}>{transferReceiptDetails.accountNumber}</strong>
+              </div>
+              <div>
+                <span>Reference</span>
+                <strong style={{ fontFamily: "monospace", fontSize: "10.5px" }}>
+                  {transferReceiptDetails.reference}
+                </strong>
+              </div>
+            </div>
+
+            <div className="send-confirm-actions">
+              <button
+                type="button"
+                className="balance-button"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  const txObj = transferReceiptDetails.txRecord;
+                  handleSleekClose();
+                  if (txObj && typeof onTransferCompleted === "function") {
+                    setTimeout(() => onTransferCompleted(null, txObj, true), 240);
+                  }
+                }}
+              >
+                <FileText size={14} /> Receipt
+              </button>
+              <button type="button" className="modal-submit" style={{ flex: 1 }} onClick={handleSleekClose}>
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="modal-header">
+              <div>
+                <span className="modal-kicker">BANK TRANSFER</span>
+                <h2 id="send-money-title">Send Money</h2>
+                <p>Select a bank, enter a 10-digit account number, and send</p>
+              </div>
+              <button type="button" className="modal-close" aria-label="Close modal" onClick={handleSleekClose}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleTransferSubmit} className="send-form-stack">
+              {savedBeneficiaries.length > 0 && (
+                <div className="send-ben-section">
+                  <span className="send-ben-label">Saved Beneficiaries</span>
+                  <div className="send-ben-chips no-scrollbar">
+                    {savedBeneficiaries.map((ben, idx) => {
+                      const isSelected =
+                        transferForm.accountNumber === ben.accountNumber &&
+                        selectedBank?.bankCode === ben.bank?.bankCode;
+                      return (
+                        <div
+                          key={`${ben.accountNumber}-${ben.bank?.bankCode || idx}-${idx}`}
+                          onClick={() => handleQuickSelectBeneficiary(ben)}
+                          className={`send-ben-chip ${isSelected ? "active" : ""}`}
+                        >
+                          <UserCheck size={12} style={{ color: "#059669" }} />
+                          <span>{String(ben.beneficiaryName || "Recipient").split(" ")[0]}</span>
+                          <span
+                            className="send-ben-remove"
+                            onClick={(e) =>
+                              removeSavedBeneficiary(e, ben.accountNumber, ben.bank?.bankCode)
+                            }
+                          >
+                            <X size={10} />
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="send-field-group" style={{ position: "relative" }} ref={bankDropdownRef}>
+                <label className="send-field-label">Bank</label>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setIsBankDropdownOpen((v) => !v)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setIsBankDropdownOpen((v) => !v);
+                    }
+                  }}
+                  className={`send-select-trigger ${isBankDropdownOpen ? "open" : ""}`}
+                >
+                  <span style={{ color: selectedBank ? "#111827" : "#9ca3af", fontWeight: selectedBank ? 750 : 500 }}>
+                    {selectedBank ? selectedBank.bankName : "Choose bank"}
+                  </span>
+                  <ChevronDown size={15} className={`tx-chevron-icon ${isBankDropdownOpen ? "is-rotated" : ""}`} />
+                </div>
+
+                {isBankDropdownOpen && (
+                  <div className="send-bank-menu">
+                    <div className="send-bank-search">
+                      <Search size={14} style={{ color: "#713b17", flexShrink: 0 }} />
+                      <input
+                        type="text"
+                        placeholder="Search bank name"
+                        value={bankSearch}
+                        onChange={(e) => handleBankSearch(e.target.value)}
+                        autoFocus
+                      />
+                    </div>
+                    <div className="send-bank-list no-scrollbar">
+                      {filteredBanks.length === 0 ? (
+                        <div className="send-bank-empty">No banks found</div>
+                      ) : (
+                        filteredBanks.map((b, i) => {
+                          const isBankSelected = selectedBank?.bankCode === b.bankCode;
+                          return (
+                            <div
+                              key={`${b.bankCode}-${i}`}
+                              onClick={() => selectBank(b)}
+                              className={`send-bank-option ${isBankSelected ? "selected" : ""}`}
+                            >
+                              <span>{b.bankName}</span>
+                              {isBankSelected && <Check size={13} strokeWidth={2.6} />}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="send-field-group">
+                <label className="send-field-label">Account Number</label>
+                <input
+                  type="text"
+                  maxLength="10"
+                  placeholder="10-digit account number"
+                  className="send-input"
+                  value={transferForm.accountNumber}
+                  onChange={(e) => handleAccountNumberChange(e.target.value)}
+                  required
+                />
+              </div>
+
+              {verifyingName && (
+                <div className="send-status-row">
+                  <RefreshCcw size={13} className="spin-icon" />
+                  <span>Verifying account name...</span>
+                </div>
+              )}
+
+              {beneficiaryName && (
+                <div className="send-beneficiary-verified">
+                  <Check size={14} />
+                  <span>{beneficiaryName}</span>
+                </div>
+              )}
+
+              <div className="send-field-group">
+                <div className="send-label-row">
+                  <label className="send-field-label">Amount (₦)</label>
+                  <span className="send-bal-hint tabular-nums">
+                    Bal: ₦{Number(walletBalance || 0).toLocaleString()}
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  placeholder="0.00"
+                  className="send-input"
+                  value={transferForm.amount}
+                  onChange={(e) =>
+                    setTransferForm((prev) => ({ ...prev, amount: e.target.value }))
+                  }
+                  required
+                />
+                <div className="send-quick-amounts">
+                  {[5000, 10000, 25000, 50000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      className="send-amt-chip"
+                      onClick={() =>
+                        setTransferForm((prev) => ({ ...prev, amount: String(amt) }))
+                      }
+                    >
+                      ₦{amt.toLocaleString()}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="send-amt-max"
+                    onClick={() =>
+                      setTransferForm((prev) => ({
+                        ...prev,
+                        amount: String(walletBalance || 0),
+                      }))
+                    }
+                  >
+                    Max
+                  </button>
+                </div>
+              </div>
+
+              <div className="send-field-group">
+                <label className="send-field-label">Narration (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="What is this for?"
+                  className="send-input"
+                  value={transferForm.narration}
+                  onChange={(e) =>
+                    setTransferForm((prev) => ({ ...prev, narration: e.target.value }))
+                  }
+                />
+              </div>
+
+              {transferError && (
+                <div className="send-error-banner">
+                  <ShieldAlert size={15} />
+                  <span>{transferError}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="modal-submit"
+                disabled={transferring || !beneficiaryName}
+              >
+                {transferring ? "Sending..." : "Send Money"}
+              </button>
+            </form>
+          </>
+        )}
       </section>
     </div>
   );
@@ -1637,6 +2503,8 @@ function BalanceCard({
   globalCurrency,
   setGlobalCurrency,
   isSignedIn,
+  onAddMoney,
+  onSendMoney,
 }) {
   const safeWallet = isSignedIn && Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : 0;
   const safeCrypto = isSignedIn && Number.isFinite(Number(cryptoBalance)) ? Number(cryptoBalance) : 0;
@@ -1644,6 +2512,7 @@ function BalanceCard({
   const activeCurrency = globalCurrency || ALL_CURRENCIES[0];
 
   const [currencyDropdownOpen, setCurrencyDropdownOpen] = useState(false);
+  const [walletPaneOpen, setWalletPaneOpen] = useState(false);
   const dropdownRef = useRef(null);
 
   useEffect(() => {
@@ -1654,21 +2523,7 @@ function BalanceCard({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const toGlobal = (amountInNGN) => {
-    if (!activeCurrency || activeCurrency.currency === "NGN") return amountInNGN;
-    const baseRate = Number(ALL_CURRENCIES[0]?.rateToUSD) || 1 / 1500;
-    const targetRate = Number(activeCurrency.rateToUSD);
-    if (!Number.isFinite(targetRate) || targetRate <= 0) return amountInNGN;
-    const inUSD = amountInNGN * baseRate;
-    const converted = inUSD / targetRate;
-    return Number.isFinite(converted) ? converted : amountInNGN;
-  };
-
-  const fmt = (val) =>
-    `${activeCurrency.symbol || "₦"}${toGlobal(val).toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
+  const fmt = (val) => formatDisplayCurrency(val, activeCurrency);
 
   const cryptoSharePct = combinedNGN > 0 ? Math.min(100, Math.max(0, (safeCrypto / combinedNGN) * 100)) : 0;
   const walletSharePct = combinedNGN > 0 ? Math.max(0, 100 - cryptoSharePct) : 100;
@@ -1765,8 +2620,25 @@ function BalanceCard({
         </div>
       </div>
 
+      <div className="vault-cta-row">
+        <button type="button" className="vault-add-btn" onClick={onAddMoney}>
+          <ArrowDownLeft size={15} />
+          <span>Add Money</span>
+        </button>
+        <button type="button" className="vault-send-btn" onClick={onSendMoney}>
+          <Send size={14} />
+          <span>Send</span>
+        </button>
+      </div>
+
       <div className="vault-ledger-grid">
-        <div className="vault-ledger-cell" onClick={() => setActivePage("Wallet & Cards")}>
+        <button
+          type="button"
+          className="vault-ledger-cell wallet-ledger-trigger"
+          onClick={() => setWalletPaneOpen(true)}
+          aria-haspopup="dialog"
+          aria-expanded={walletPaneOpen}
+        >
           <div className="vault-cell-top">
             <span className="vault-cell-icon cash">
               <Wallet size={13} />
@@ -1776,7 +2648,7 @@ function BalanceCard({
           </div>
           <strong className="vault-cell-value tabular-nums">{balanceVisible ? fmt(safeWallet) : "••••••"}</strong>
           <small className="vault-cell-sub">{isSignedIn ? "Kuda · 7006572702" : "Sign in to sync wallet"}</small>
-        </div>
+        </button>
 
         <div className="vault-crypto-cell" onClick={() => setActivePage("Crypto & RWA")}>
           <div className="vault-cell-top">
@@ -1799,17 +2671,107 @@ function BalanceCard({
           </div>
         </div>
       </div>
+
+      {walletPaneOpen && (
+        <div
+          className="wallet-detail-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setWalletPaneOpen(false);
+          }}
+        >
+          <section className="wallet-detail-pane" role="dialog" aria-modal="true" aria-labelledby="wallet-detail-title">
+            <div className="wallet-detail-header">
+              <div className="wallet-detail-heading">
+                <span className="wallet-detail-icon"><Wallet size={19} /></span>
+                <div>
+                  <span className="wallet-detail-eyebrow">Your account</span>
+                  <h3 id="wallet-detail-title">Wallet Balance</h3>
+                </div>
+              </div>
+              <button type="button" className="wallet-detail-close" onClick={() => setWalletPaneOpen(false)} aria-label="Close wallet details">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="wallet-detail-total">
+              <span>Available balance</span>
+              <strong className="tabular-nums">{balanceVisible ? fmt(safeWallet) : `${activeCurrency.symbol || "₦"} ••••••••`}</strong>
+              <small>{isSignedIn ? "Ready to use from your wallet" : "Sign in to view your live wallet balance"}</small>
+            </div>
+
+            <div className="wallet-detail-account">
+              <span className="wallet-detail-account-icon"><Landmark size={16} /></span>
+              <div>
+                <strong>{isSignedIn ? "Kuda Bank" : "Wallet account"}</strong>
+                <small>{isSignedIn ? "Account number · 7006572702" : "Account details appear after sign in"}</small>
+              </div>
+              {isSignedIn && (
+                <button type="button" className="wallet-detail-copy" onClick={() => navigator.clipboard?.writeText("7006572702")} aria-label="Copy account number">
+                  <Copy size={15} />
+                </button>
+              )}
+            </div>
+
+            <div className="wallet-detail-actions">
+              <button type="button" className="vault-add-btn" onClick={() => { setWalletPaneOpen(false); onAddMoney(); }}>
+                <ArrowDownLeft size={15} /> Add Money
+              </button>
+              <button type="button" className="vault-send-btn" onClick={() => { setWalletPaneOpen(false); onSendMoney(); }}>
+                <Send size={14} /> Send
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </section>
   );
 }
 
 function QuickAccess({ setActivePage }) {
-  const actions = [
-    { title: "Gift Cards", icon: Gift, color: "orange", page: "Gift Cards" },
-    { title: "Sell Gift Cards", icon: CreditCardIconFallback, color: "green", page: "Sell Gift Cards" },
-    { title: "Buy eSIM", icon: Smartphone, color: "blue", page: "Global eSIMs" },
+  const [showAllServices, setShowAllServices] = useState(false);
+
+  const services = [
+    { title: "Virtual Cards", icon: CreditCard, color: "green", page: "Wallet & Cards" },
+    { title: "Crypto", icon: Bitcoin, color: "orange", page: "Crypto & RWA" },
+    { title: "eSIM", icon: Smartphone, color: "blue", page: "Global eSIMs" },
     { title: "Pay Bills", icon: ReceiptText, color: "purple", page: "Bills & Utilities" },
+    { title: "Airtime", icon: Zap, color: "orange", page: "Bills & Utilities" },
+    { title: "Gift Cards", icon: Gift, color: "purple", page: "Gift Cards" },
+    { title: "Settings", icon: Settings, color: "neutral", page: "Settings" },
+    { title: "Help & Support", icon: HelpCircle, color: "neutral", page: "Help & Support" },
   ];
+
+  // Keep Settings and Help & Support in the See All panel, not the main shortcuts.
+  const quickServices = services.filter(({ title }) => !["Settings", "Help & Support"].includes(title));
+
+  useEffect(() => {
+    if (!showAllServices) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setShowAllServices(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [showAllServices]);
+
+  const openService = (page) => {
+    setShowAllServices(false);
+    setActivePage(page);
+  };
+
+  const renderService = ({ title, icon: Icon, color, page }) => (
+    <button
+      type="button"
+      className="quick-card"
+      key={title}
+      onClick={() => openService(page)}
+      aria-label={`Open ${title}`}
+    >
+      <span className={`quick-icon ${color}`}><Icon size={19} /></span>
+      <span className="quick-card-label">{title}</span>
+      <ArrowRight className="quick-arrow" size={14} />
+    </button>
+  );
 
   return (
     <section className="quick-section">
@@ -1821,23 +2783,65 @@ function QuickAccess({ setActivePage }) {
         <button
           type="button"
           className="text-button quick-see-all-btn"
-          onClick={() => setActivePage("Tools")}
+          onClick={() => setShowAllServices(true)}
+          aria-haspopup="dialog"
+          aria-expanded={showAllServices}
         >
           <span>See All</span>
           <ArrowRight size={13} />
         </button>
       </div>
       <div className="quick-grid">
-        {actions.map(({ title, icon: Icon, color, page }) => (
-          <button type="button" className="quick-card" key={title} onClick={() => setActivePage(page)}>
-            <span className={`quick-icon ${color}`}>
-              <Icon size={19} />
-            </span>
-            <span className="quick-card-label">{title}</span>
-            <ArrowRight className="quick-arrow" size={14} />
-          </button>
-        ))}
+        {quickServices.map(renderService)}
       </div>
+
+      {showAllServices && createPortal(
+        <div
+          className="quick-services-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowAllServices(false);
+          }}
+        >
+          <section
+            className="quick-services-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quick-services-modal-title"
+          >
+            <div className="quick-services-modal-header">
+              <div>
+                <span className="quick-services-kicker">CARDNEXT</span>
+                <h2 id="quick-services-modal-title">All Services</h2>
+                <p>Choose a service to continue.</p>
+              </div>
+              <button
+                type="button"
+                className="quick-services-close"
+                onClick={() => setShowAllServices(false)}
+                aria-label="Close services"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="quick-services-modal-grid">
+              {services.map(({ title, icon: Icon, color, page }) => (
+                <button
+                  type="button"
+                  className="quick-services-modal-item"
+                  key={title}
+                  onClick={() => openService(page)}
+                >
+                  <span className={`quick-icon ${color}`}><Icon size={21} /></span>
+                  <span>{title}</span>
+                  <ArrowRight size={14} className="quick-services-modal-arrow" />
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>,
+        document.body
+      )}
     </section>
   );
 }
@@ -1999,35 +3003,6 @@ function RecentTransactions({ transactions, isSignedIn, onRequireAuth, onOpenAll
   );
 }
 
-function MobileAccountBanner({ isSignedIn, currentUser, onRequireAuth, onOpenSettings }) {
-  const userName = isSignedIn
-    ? (currentUser?.name || currentUser?.fullName || "Account")
-    : "New sign-in";
-
-  return (
-    <button
-      type="button"
-      className="mobile-signin-banner mobile-only"
-      onClick={isSignedIn ? onOpenSettings : onRequireAuth}
-    >
-      <span className="mobile-signin-left">
-        <span className="mobile-signin-avatar">
-          <Lock size={15} />
-        </span>
-        <span className="mobile-signin-copy">
-          <strong>{isSignedIn ? userName : "New sign-in"}</strong>
-          <span>
-            {isSignedIn
-              ? (currentUser?.email || "Manage your account securely")
-              : "Access your account securely"}
-          </span>
-        </span>
-      </span>
-      <ArrowRight size={17} className="mobile-signin-arrow" />
-    </button>
-  );
-}
-
 export default function Dashboard() {
   const initialCache = readInitialWalletCache();
   const initialUser = readStoredUser();
@@ -2036,13 +3011,70 @@ export default function Dashboard() {
   const [activePage, setActivePage] = useState(() => resolveInitialPage());
   const [isVerifiedAdmin, setIsVerifiedAdmin] = useState(false);
   const [showAddMoney, setShowAddMoney] = useState(false);
+  const [showSendMoney, setShowSendMoney] = useState(false);
+  const [receiptModalTx, setReceiptModalTx] = useState(null);
   const [guestPromptAction, setGuestPromptAction] = useState(null);
   const [comingSoonFeature, setComingSoonFeature] = useState(null);
   const [balanceVisible, setBalanceVisible] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileNavToastLabel, setMobileNavToastLabel] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [globalCurrency, setGlobalCurrency] = useState(ALL_CURRENCIES[0]);
+  const [globalCurrency, setGlobalCurrency] = useState(() => getDisplayCurrency());
+
+  useEffect(() => {
+    if (!globalCurrency?.currency) return;
+    try {
+      window.localStorage.setItem(DISPLAY_CURRENCY_STORAGE_KEY, globalCurrency.currency);
+      window.dispatchEvent(new CustomEvent("cardnext:display-currency-changed", {
+        detail: { currency: globalCurrency.currency },
+      }));
+    } catch {
+      // Currency selection still works for the current session if storage is unavailable.
+    }
+  }, [globalCurrency]);
+
+  // Keep Dashboard state aligned when another page or browser tab changes currency.
+  useEffect(() => {
+    const syncDisplayCurrency = (event) => {
+      let currencyCode = event?.detail?.currency;
+      if (!currencyCode) {
+        try {
+          currencyCode = window.localStorage.getItem(DISPLAY_CURRENCY_STORAGE_KEY);
+        } catch {
+          currencyCode = null;
+        }
+      }
+      if (!currencyCode) return;
+
+      const nextCurrency = ALL_CURRENCIES.find(
+        (item) => item.currency === currencyCode
+      );
+      if (!nextCurrency) return;
+
+      setGlobalCurrency((current) =>
+        current?.currency === nextCurrency.currency ? current : nextCurrency
+      );
+    };
+
+    window.addEventListener("cardnext:display-currency-changed", syncDisplayCurrency);
+    window.addEventListener("storage", syncDisplayCurrency);
+    return () => {
+      window.removeEventListener("cardnext:display-currency-changed", syncDisplayCurrency);
+      window.removeEventListener("storage", syncDisplayCurrency);
+    };
+  }, []);
+
+  // One consistent currency contract for every page rendered by Dashboard.
+  // New pages can receive these props without adding page-specific currency wiring.
+  const sharedCurrencyProps = {
+    globalCurrency,
+    onGlobalCurrencyChange: setGlobalCurrency,
+    convertFromNGN,
+    formatDisplayCurrency,
+    convertFromUSD,
+    convertToUSD,
+    formatDisplayCurrencyFromUSD,
+  };
 
   const isPopstateRef = useRef(false);
   const mobileLabelTimeoutRef = useRef(null);
@@ -2056,7 +3088,9 @@ export default function Dashboard() {
   activePageRef.current = activePage;
 
   const isSignedIn = Boolean(currentUser && (currentUser.id || currentUser.email));
-  const hasAnyModalOrPaneOpen = Boolean(showAddMoney || guestPromptAction || comingSoonFeature);
+  const hasAnyModalOrPaneOpen = Boolean(
+    showAddMoney || showSendMoney || receiptModalTx || guestPromptAction || comingSoonFeature
+  );
 
   const [walletBalance, setWalletBalance] = useState(() => {
     if (!initialUser) return 0;
@@ -2080,6 +3114,11 @@ export default function Dashboard() {
   const [notifications, setNotifications] = useState([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [liveAlertToast, setLiveAlertToast] = useState(null);
+
+  const walletBalanceRef = useRef(walletBalance);
+  walletBalanceRef.current = walletBalance;
+  const transactionsRef = useRef(transactions);
+  transactionsRef.current = transactions;
 
   const loggedInUserId = isSignedIn && currentUser?.id ? Number(currentUser.id) : null;
   const userEmail = isSignedIn ? (currentUser?.email || "") : "";
@@ -2356,6 +3395,86 @@ export default function Dashboard() {
     setShowAddMoney(true);
   }, [handleGuestAction, isSignedIn]);
 
+  const handleSendMoneyClick = useCallback(() => {
+    setMobileOpen(false);
+    if (!isSignedIn) {
+      handleGuestAction("Send money");
+      return;
+    }
+    setShowSendMoney(true);
+  }, [handleGuestAction, isSignedIn]);
+
+  const handleTransferCompleted = useCallback(
+    (nextBal, txRecord, openReceiptOnly = false) => {
+      if (openReceiptOnly && txRecord) {
+        setReceiptModalTx(txRecord);
+        return;
+      }
+
+      const resolvedBal =
+        typeof nextBal === "number" && Number.isFinite(nextBal)
+          ? nextBal
+          : walletBalanceRef.current;
+
+      setWalletBalance(resolvedBal);
+      const nextTxs = txRecord ? [txRecord, ...transactionsRef.current] : transactionsRef.current;
+      if (txRecord) {
+        setTransactions(nextTxs);
+      }
+
+      try {
+        const prevCache = readInitialWalletCache() || {};
+        const nextBalanceData = {
+          ...(prevCache.balanceData || {}),
+          walletBalance: resolvedBal,
+          netWorthUSD: resolvedBal / 1500,
+          liquidity: `₦${resolvedBal.toLocaleString()}`,
+        };
+        const payloadToStore = {
+          ...prevCache,
+          balanceData: nextBalanceData,
+          transactions: nextTxs,
+          updatedAt: Date.now(),
+        };
+        localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(payloadToStore));
+        window.dispatchEvent(
+          new CustomEvent(WALLET_UPDATED_EVENT, {
+            detail: {
+              balanceData: nextBalanceData,
+              transactions: nextTxs,
+              walletBalance: resolvedBal,
+              action: "transfer",
+              amount: txRecord?.amount,
+            },
+          })
+        );
+      } catch {}
+
+      const activeId = loggedInUserId || readStoredUser()?.id;
+      if (activeId) {
+        fetch(`${API_BASE_URL}/wallet/balance/${encodeURIComponent(activeId)}`)
+          .then((r) => readJsonIfOk(r))
+          .then((balData) => {
+            if (balData?.success && balData.walletBalance !== undefined) {
+              const serverBal = parseFloat(balData.walletBalance) || 0;
+              setWalletBalance(serverBal);
+            }
+          })
+          .catch(() => {});
+
+        fetch(`${API_BASE_URL}/wallet/transactions/${encodeURIComponent(activeId)}`)
+          .then((r) => readJsonIfOk(r))
+          .then((txData) => {
+            if (txData?.success && Array.isArray(txData.transactions)) {
+              setTransactions(txData.transactions);
+            }
+          })
+          .catch(() => {});
+      }
+    },
+    [loggedInUserId]
+  );
+
   const revalidateAndEnterDashboard = useCallback(
     async (incomingUser = null) => {
       setMobileOpen(false);
@@ -2512,6 +3631,8 @@ export default function Dashboard() {
     setUnreadNotificationsCount(0);
     setLiveAlertToast(null);
     setShowAddMoney(false);
+    setShowSendMoney(false);
+    setReceiptModalTx(null);
     setGuestPromptAction(null);
     setMobileOpen(false);
     navigateSafe("CardGod", { replace: true });
@@ -2832,6 +3953,7 @@ export default function Dashboard() {
     return (
       <DashboardErrorBoundary onResetPage={(page) => setActivePage(page)}>
         <CardGodPage
+          {...sharedCurrencyProps}
           currentUser={currentUser}
           hasRecentSession={hasRegisteredSession()}
           setActivePage={navigateSafe}
@@ -2847,6 +3969,7 @@ export default function Dashboard() {
     return (
       <DashboardErrorBoundary onResetPage={(page) => setActivePage(page)}>
         <AuthPage
+          {...sharedCurrencyProps}
           currentUser={currentUser}
           hasRecentSession={hasRegisteredSession()}
           onBackToCardGod={handleGoToCardGod}
@@ -2919,6 +4042,31 @@ export default function Dashboard() {
           button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid rgba(145, 91, 46, .25); outline-offset: 2px; }
           button:disabled { opacity: .45; cursor: not-allowed; }
           .tabular-nums { font-variant-numeric: tabular-nums lining-nums; }
+
+          @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+          .spin-icon { animation: spin 1s linear infinite; }
+
+          @keyframes greenRainFall {
+            0% { transform: translateY(-24px); opacity: 0; }
+            20% { opacity: 0.9; }
+            85% { opacity: 0.75; }
+            100% { transform: translateY(155px); opacity: 0; }
+          }
+
+          @keyframes greenPanePulse {
+            0%, 100% {
+              box-shadow:
+                0 24px 72px rgba(20, 14, 8, 0.22),
+                0 12px 32px rgba(19, 151, 104, 0.24),
+                0 0 0 1px rgba(16, 185, 129, 0.34);
+            }
+            50% {
+              box-shadow:
+                0 24px 72px rgba(20, 14, 8, 0.22),
+                0 16px 42px rgba(16, 185, 129, 0.38),
+                0 0 0 1.5px rgba(16, 185, 129, 0.52);
+            }
+          }
 
           .cn-brand-mark {
             display: inline-grid;
@@ -3088,6 +4236,13 @@ export default function Dashboard() {
             gap: 8px;
             min-width: 0;
           }
+          .mobile-brand-logo {
+            display: block;
+            max-width: 138px;
+            object-fit: cover;
+            object-position: center;
+            flex-shrink: 0;
+          }
           .mobile-brand-copy {
             display: flex;
             flex-direction: column;
@@ -3256,6 +4411,356 @@ export default function Dashboard() {
             filter: drop-shadow(0 0 7px rgba(217, 155, 56, 0.28));
           }
 
+          .vault-cta-row {
+            position: relative;
+            z-index: 2;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+            margin-top: 14px;
+          }
+          .vault-add-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            min-height: 40px;
+            padding: 0 14px;
+            border-radius: 11px;
+            background: linear-gradient(135deg, #8c522b 0%, #713b17 65%, #3d1f10 100%);
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 750;
+            box-shadow: 0 6px 16px rgba(113, 59, 23, 0.22);
+            transition: transform 0.16s ease, box-shadow 0.16s ease;
+          }
+          .vault-add-btn:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 10px 22px rgba(113, 59, 23, 0.3);
+          }
+          .vault-send-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            min-height: 40px;
+            padding: 0 14px;
+            border-radius: 11px;
+            background: #faf7f2;
+            border: 1px solid #dfd3c2;
+            color: var(--brown);
+            font-size: 12px;
+            font-weight: 750;
+            box-shadow: 0 4px 12px rgba(37, 30, 22, 0.05);
+            transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+          }
+          .vault-send-btn:hover {
+            transform: translateY(-1px);
+            background: #f4ede2;
+            border-color: #c9b293;
+          }
+
+          .add-money-back-btn {
+            width: 30px;
+            height: 30px;
+            border-radius: 9px;
+            background: #f5f2ec;
+            border: 1px solid #e5ddd0;
+            color: var(--brown);
+            display: grid;
+            place-items: center;
+            flex-shrink: 0;
+            margin-top: 2px;
+            transition: background 0.15s ease;
+          }
+          .add-money-back-btn:hover { background: #ece6dc; }
+
+          .add-money-options-list {
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+          }
+          .add-money-option-card {
+            width: 100%;
+            padding: 12px 13px;
+            border-radius: 13px;
+            background: #faf8f4;
+            border: 1px solid #e8e1d5;
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            text-align: left;
+            transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+          }
+          .add-money-option-card:hover {
+            transform: translateY(-1px);
+            background: #ffffff;
+            border-color: #d2bc9e;
+            box-shadow: 0 8px 20px rgba(61, 31, 16, 0.07);
+          }
+          .add-money-option-icon {
+            width: 38px;
+            height: 38px;
+            border-radius: 11px;
+            display: grid;
+            place-items: center;
+            flex-shrink: 0;
+          }
+          .add-money-option-icon.bank { background: #f5ece2; color: var(--brown); }
+          .add-money-option-icon.crypto { background: #fff1dc; color: #c57c23; }
+          .add-money-option-icon.gift { background: #e8f5ee; color: #139768; }
+          .add-money-option-copy {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+          }
+          .add-money-option-copy strong {
+            font-size: 12.5px;
+            font-weight: 800;
+            color: #2b150b;
+            line-height: 1.2;
+          }
+          .add-money-option-copy small {
+            font-size: 10.5px;
+            font-weight: 500;
+            color: #787e88;
+            line-height: 1.3;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .add-money-option-arrow {
+            color: #9c8874;
+            flex-shrink: 0;
+            transition: transform 0.15s ease, color 0.15s ease;
+          }
+          .add-money-option-card:hover .add-money-option-arrow {
+            transform: translateX(2px);
+            color: var(--brown);
+          }
+
+          .modal.green-glow-pane {
+            border-color: rgba(16, 185, 129, 0.45);
+            animation: greenPanePulse 2.4s ease-in-out infinite;
+          }
+          .modal-kicker.green-kicker {
+            color: #0d8a5e;
+          }
+          .green-rain-stage {
+            position: relative;
+            overflow: hidden;
+            padding: 8px 4px 4px;
+            border-radius: 14px;
+            background: radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.11), rgba(255, 255, 255, 0) 72%);
+          }
+          .green-rain-layer {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            overflow: hidden;
+            z-index: 1;
+          }
+          .green-rain-drop {
+            position: absolute;
+            top: -18px;
+            width: 2px;
+            border-radius: 999px;
+            background: linear-gradient(180deg, rgba(16, 185, 129, 0) 0%, #10b981 55%, #6ee7b7 100%);
+            box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
+            animation-name: greenRainFall;
+            animation-timing-function: linear;
+            animation-iteration-count: infinite;
+          }
+          .green-glow-account-box {
+            position: relative;
+            z-index: 2;
+            background: rgba(244, 252, 248, 0.94);
+            border: 1px solid rgba(16, 185, 129, 0.34);
+            box-shadow: 0 8px 24px rgba(16, 185, 129, 0.14);
+          }
+          .green-glow-btn {
+            position: relative;
+            z-index: 2;
+            background: linear-gradient(135deg, #139768 0%, #0d7a53 100%);
+            box-shadow: 0 8px 20px rgba(19, 151, 104, 0.28);
+          }
+          .green-glow-btn:hover:not(:disabled) {
+            background: linear-gradient(135deg, #0f8259 0%, #096343 100%);
+          }
+
+          .fund-success-banner {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            padding: 14px 12px 6px;
+            gap: 6px;
+          }
+          .fund-success-ring {
+            width: 52px;
+            height: 52px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #10b981 0%, #0d8a5e 100%);
+            color: #ffffff;
+            display: grid;
+            place-items: center;
+            box-shadow: 0 10px 24px rgba(16, 185, 129, 0.34);
+            margin-bottom: 4px;
+          }
+          .fund-success-label {
+            font-size: 9.5px;
+            font-weight: 800;
+            letter-spacing: 1.1px;
+            color: #0d8a5e;
+          }
+          .fund-success-amount {
+            font-size: 24px;
+            font-weight: 900;
+            color: #095c3f;
+          }
+          .fund-success-closing {
+            font-size: 11px;
+            font-weight: 600;
+            color: #6b7280;
+          }
+
+          .header-secondary {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            height: 40px;
+            padding: 0 14px;
+            border-radius: 11px;
+            color: var(--brown);
+            background: #faf7f2;
+            border: 1px solid #dfd3c2;
+            font-size: 12px;
+            font-weight: 750;
+            box-shadow: var(--shadow);
+            transition: background 0.18s, transform 0.18s, border-color 0.18s;
+            cursor: pointer;
+            white-space: nowrap;
+          }
+          .header-secondary:hover {
+            background: #f3ece1;
+            border-color: #cbb495;
+            transform: translateY(-1px);
+          }
+
+          .send-form-stack { display: flex; flex-direction: column; gap: 12px; }
+          .send-ben-section { display: flex; flex-direction: column; gap: 6px; }
+          .send-ben-label { font-size: 9.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.7px; }
+          .send-ben-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+          .send-ben-chip {
+            display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px;
+            background: #faf8f4; border: 1px solid #e4ddd0; border-radius: 999px;
+            font-size: 11px; font-weight: 700; color: #202633; cursor: pointer; white-space: nowrap;
+          }
+          .send-ben-chip.active { background: #d1fae5; border-color: #34d399; color: #065f46; }
+          .send-ben-remove {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 14px; height: 14px; border-radius: 50%; background: rgba(0, 0, 0, 0.08); color: #4b5563;
+          }
+          .send-ben-remove:hover { background: #ef4444; color: #fff; }
+
+          .send-field-group { display: flex; flex-direction: column; gap: 5px; }
+          .send-field-label { font-size: 11px; font-weight: 750; color: #4b5563; }
+          .send-label-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+          .send-bal-hint { font-size: 11px; font-weight: 700; color: #6b7280; }
+
+          .send-select-trigger {
+            width: 100%; padding: 10px 13px; border-radius: 11px;
+            border: 1px solid #e2dbd0; background: #faf9f6;
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            font-size: 12.5px; cursor: pointer;
+          }
+          .send-select-trigger.open { border-color: var(--brown); background: #fff; }
+
+          .send-bank-menu {
+            position: absolute; top: calc(100% + 6px); left: 0; right: 0;
+            background: #ffffff; border: 1px solid #dfd6c7; border-radius: 14px;
+            box-shadow: 0 20px 44px rgba(24, 18, 12, 0.18); z-index: 80;
+            max-height: 235px; display: flex; flex-direction: column; overflow: hidden;
+          }
+          .send-bank-search {
+            padding: 8px 11px; border-bottom: 1px solid #ece6dc;
+            display: flex; align-items: center; gap: 8px; background: #faf8f4;
+          }
+          .send-bank-search input {
+            border: 0; outline: 0; background: transparent; width: 100%;
+            font-size: 12.5px; color: #111827; font-weight: 600;
+          }
+          .send-bank-list { overflow-y: auto; max-height: 185px; padding: 5px; display: flex; flex-direction: column; gap: 2px; }
+          .send-bank-empty { padding: 12px; text-align: center; font-size: 11.5px; color: var(--muted); }
+          .send-bank-option {
+            padding: 8px 10px; border-radius: 9px; font-size: 12px; font-weight: 600;
+            color: #202633; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer;
+          }
+          .send-bank-option:hover { background: #faf5ec; }
+          .send-bank-option.selected { background: #3d1f10; color: #ffffff; font-weight: 750; }
+
+          .send-input {
+            width: 100%; padding: 10px 13px; border-radius: 11px;
+            border: 1px solid #e2dbd0; background: #faf9f6; color: #111827;
+            font-size: 12.5px; font-weight: 600; outline: none;
+          }
+          .send-input:focus { border-color: var(--brown); background: #ffffff; box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.12); }
+
+          .send-quick-amounts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+          .send-amt-chip {
+            padding: 5px 9px; background: #f5f2ec; border: 1px solid #e4ddd0;
+            border-radius: 8px; font-size: 10.5px; font-weight: 700; color: #374151;
+          }
+          .send-amt-max {
+            padding: 5px 10px; background: #202633; border-radius: 8px;
+            font-size: 10.5px; font-weight: 750; color: #ffffff;
+          }
+
+          .send-status-row {
+            font-size: 11.5px; color: #6b7280; display: flex; align-items: center; gap: 6px;
+          }
+          .send-beneficiary-verified {
+            padding: 8px 11px; background: #d1fae5; border-radius: 10px;
+            color: #065f46; font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 6px;
+          }
+          .send-error-banner {
+            padding: 9px 12px; background: #fee2e2; color: #991b1b;
+            border-radius: 10px; font-size: 11.5px; font-weight: 650; display: flex; align-items: center; gap: 7px;
+          }
+
+          .send-confirmation-pane { display: flex; flex-direction: column; align-items: center; text-align: center; }
+          .send-confirm-top-bar { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+          .send-confirm-badge {
+            display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+            border-radius: 999px; background: #ecfdf5; border: 1px solid #a7f3d0;
+            color: #065f46; font-size: 10px; font-weight: 800; text-transform: uppercase;
+          }
+          .send-confirm-ring {
+            width: 58px; height: 58px; border-radius: 50%;
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            display: grid; place-items: center; color: #fff; margin-bottom: 12px;
+            box-shadow: 0 10px 22px rgba(5, 150, 105, 0.24);
+          }
+          .send-confirm-title { margin: 0 0 4px; font-size: 19px; font-weight: 900; color: #111827; }
+          .send-confirm-sub { margin: 0 0 14px; font-size: 12px; color: #6b7280; }
+          .send-confirm-amount-box {
+            width: 100%; padding: 14px; border-radius: 14px; margin-bottom: 12px;
+            background: linear-gradient(145deg, #22140c 0%, #3b2011 60%, #1d110a 100%); color: #fff;
+          }
+          .send-confirm-amount-box span { display: block; font-size: 9.5px; font-weight: 800; letter-spacing: 1px; color: #e6c38d; margin-bottom: 4px; }
+          .send-confirm-amount-box strong { font-size: 25px; font-weight: 900; font-variant-numeric: tabular-nums; }
+          .send-confirm-details {
+            width: 100%; padding: 11px 13px; border-radius: 12px; margin-bottom: 14px;
+            background: #faf8f5; border: 1px solid #ece6dc; display: flex; flex-direction: column; gap: 7px; text-align: left;
+          }
+          .send-confirm-details > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 11.5px; }
+          .send-confirm-details span { color: #6b7280; font-weight: 600; }
+          .send-confirm-details strong { color: #111827; font-weight: 750; text-align: right; word-break: break-word; }
+          .send-confirm-actions { width: 100%; display: flex; gap: 8px; }
+
           @media (max-width: 900px) {
             .app.pane-or-modal-open .sidebar.mobile-rail-active {
               transform: translateX(-120%) !important;
@@ -3333,6 +4838,9 @@ export default function Dashboard() {
             .balance-eye-btn { width: 28px !important; height: 28px !important; border-radius: 50% !important; background: rgba(255, 255, 255, 0.72) !important; border: 1px solid rgba(113, 59, 23, 0.14) !important; color: #4a3525 !important; }
             .balance-change { padding: 4px 8px !important; font-size: 10.5px !important; border-radius: 8px !important; background: rgba(233, 248, 240, 0.9) !important; }
 
+            .vault-cta-row { gap: 8px !important; margin-top: 10px !important; }
+            .vault-add-btn, .vault-send-btn { min-height: 36px !important; font-size: 11px !important; border-radius: 10px !important; }
+
             .vault-ledger-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px !important; margin-top: 11px !important; }
             .vault-ledger-cell, .vault-crypto-cell {
               padding: 10px 11px !important;
@@ -3352,10 +4860,11 @@ export default function Dashboard() {
             .quick-section .section-heading h3 { font-size: 14px !important; font-weight: 800 !important; color: #713b17 !important; }
             .quick-section .section-heading p { display: none !important; }
             .quick-see-all-btn { font-size: 11px !important; font-weight: 700 !important; color: #713b17 !important; gap: 3px !important; }
-            .quick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 7px !important; }
+            .quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 7px !important; }
             .quick-card {
-              min-height: 76px !important;
-              padding: 9px 5px !important;
+              min-height: 0 !important;
+              aspect-ratio: 1 / 1 !important;
+              padding: 8px 5px !important;
               border-radius: 13px !important;
               gap: 6px !important;
               flex-direction: column !important;
@@ -3405,7 +4914,7 @@ export default function Dashboard() {
               padding: 8px 8px 24px 4px !important;
             }
             .textured-balance-num { font-size: 26px !important; }
-            .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+            .quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 5px !important; }
           }
 
           @media (min-width: 901px) {
@@ -3631,6 +5140,47 @@ export default function Dashboard() {
             background: #faf9f6; border: 1px solid var(--border);
           }
           .vault-ledger-cell:hover { background: #f6f2ea; border-color: #d7c8b6; }
+          .wallet-ledger-trigger {
+            display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+          }
+          .wallet-ledger-trigger:focus-visible { outline: 3px solid rgba(141, 82, 38, 0.24); outline-offset: 3px; }
+          .wallet-detail-backdrop {
+            position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center;
+            padding: 20px; background: rgba(25, 19, 14, 0.48); backdrop-filter: blur(7px);
+            animation: walletPaneFade 180ms ease-out;
+          }
+          .wallet-detail-pane {
+            width: min(460px, 100%); padding: 24px; border: 1px solid rgba(255,255,255,.75);
+            border-radius: 22px; background: linear-gradient(145deg, #fffefa 0%, #f8f3ea 100%);
+            box-shadow: 0 24px 80px rgba(35, 22, 12, .24); animation: walletPanePop 220ms cubic-bezier(.2,.8,.2,1);
+          }
+          .wallet-detail-header, .wallet-detail-heading, .wallet-detail-account, .wallet-detail-actions { display: flex; align-items: center; }
+          .wallet-detail-header { justify-content: space-between; gap: 14px; margin-bottom: 20px; }
+          .wallet-detail-heading { gap: 12px; }
+          .wallet-detail-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 13px; color: #80502c; background: #f1e6d8; }
+          .wallet-detail-eyebrow { display: block; color: #8b7867; font-size: 10px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+          .wallet-detail-heading h3 { margin: 3px 0 0; color: #3d1f10; font-size: 18px; font-weight: 850; }
+          .wallet-detail-close { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #e9dfd2; border-radius: 10px; background: #fff; color: #6b5848; cursor: pointer; }
+          .wallet-detail-total { padding: 20px; border-radius: 16px; color: #fff; background: linear-gradient(120deg, #89512b, #4c2814); box-shadow: 0 10px 22px rgba(91, 48, 22, .18); }
+          .wallet-detail-total span, .wallet-detail-total small { display: block; color: rgba(255,255,255,.76); font-size: 11px; }
+          .wallet-detail-total strong { display: block; margin: 8px 0 5px; font-size: clamp(26px, 6vw, 34px); font-weight: 900; letter-spacing: -.8px; }
+          .wallet-detail-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+          .wallet-detail-stat { min-width: 0; padding: 14px; border: 1px solid #ece3d8; border-radius: 13px; background: rgba(255,255,255,.8); }
+          .wallet-detail-stat span { display: block; margin-bottom: 6px; color: #817365; font-size: 10px; font-weight: 700; }
+          .wallet-detail-stat strong { display: block; overflow-wrap: anywhere; color: #3d1f10; font-size: 16px; font-weight: 850; }
+          .wallet-detail-account { gap: 11px; padding: 14px 2px; }
+          .wallet-detail-account-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: #f0eee8; color: #80502c; }
+          .wallet-detail-account div { flex: 1; min-width: 0; }
+          .wallet-detail-account strong, .wallet-detail-account small { display: block; }
+          .wallet-detail-account strong { color: #3d1f10; font-size: 12px; }
+          .wallet-detail-account small { margin-top: 3px; color: #817365; font-size: 10px; }
+          .wallet-detail-copy { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #e9dfd2; border-radius: 9px; background: #fff; color: #80502c; cursor: pointer; }
+          .wallet-detail-actions { gap: 10px; }
+          .wallet-detail-actions button { flex: 1; min-height: 42px; justify-content: center; }
+          @keyframes walletPaneFade { from { opacity: 0; } to { opacity: 1; } }
+          @keyframes walletPanePop { from { opacity: 0; transform: translateY(10px) scale(.975); } to { opacity: 1; transform: translateY(0) scale(1); } }
+          @media (max-width: 520px) { .wallet-detail-pane { padding: 18px; border-radius: 18px; } .wallet-detail-total { padding: 17px; } }
+          @media (prefers-reduced-motion: reduce) { .wallet-detail-backdrop, .wallet-detail-pane { animation: none !important; } }
 
           .vault-crypto-cell {
             background: #fcfaf6; border: 1px solid #e7dfd1;
@@ -3668,17 +5218,106 @@ export default function Dashboard() {
 
           .quick-section { min-width: 0; width: 100%; max-width: 100%; }
           .quick-section .section-heading { margin-bottom: 14px; }
-          .quick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; width: 100%; }
-          .quick-card { position: relative; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 11px; min-width: 0; min-height: 122px; padding: 16px 12px; border: 1px solid var(--border); border-radius: 14px; color: #3d1f10; background: white; box-shadow: var(--shadow); transition: transform .18s, box-shadow .18s, border-color .18s; width: 100%; cursor: pointer; }
+          .quick-grid { display: grid; grid-template-columns: repeat(3, minmax(150px, 1fr)); gap: 20px; width: 100%; max-width: 900px; margin: 0; align-items: stretch; justify-content: start; }\n          @media (max-width: 520px) { .quick-grid { max-width: 100%; gap: 10px; } .quick-card { border-radius: 12px; } .quick-icon { width: 36px; height: 36px; } .quick-card-label { font-size: 11px; } }
+          .quick-card { position: relative; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; min-height: 0; aspect-ratio: 1 / 1; padding: 12px 9px; border: 1px solid var(--border); border-radius: 15px; color: #3d1f10; background: white; box-shadow: var(--shadow); transition: transform .18s, box-shadow .18s, border-color .18s; width: 100%; cursor: pointer; }
           .quick-card:hover { transform: translateY(-2px); border-color: #d7c1a8; box-shadow: 0 10px 22px #2d21140c; }
           .quick-card-label { font-size: 12px; font-weight: 700; text-align: center; color: #3d1f10; }
-          .quick-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; }
+          .quick-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; }
           .quick-icon.blue { color: #3b82f6; background: #e8f1ff; }
           .quick-icon.green { color: #169b6b; background: #e6f7ef; }
           .quick-icon.orange { color: #c57c23; background: #fff1dc; }
           .quick-icon.purple { color: #8160c7; background: #f0eaff; }
           .quick-arrow { position: absolute; top: 10px; right: 10px; color: #b9b6b0; opacity: 0; transition: opacity .18s; }
           .quick-card:hover .quick-arrow { opacity: 1; }
+
+          @media (min-width: 901px) {
+            .quick-section { width: 100%; }
+            .quick-grid {
+              display: grid;
+              grid-template-columns: repeat(7, minmax(0, 112px));
+              justify-content: space-between;
+              align-items: start;
+              column-gap: 12px;
+              row-gap: 0;
+              width: 100%;
+              max-width: none;
+              margin: 0;
+            }
+            .quick-card {
+              width: 100%;
+              max-width: 112px;
+              aspect-ratio: 1 / 1;
+              justify-self: center;
+            }
+          }
+
+          .quick-card {
+            transform: translateY(0) scale(1);
+            transform-origin: center;
+            transition:
+              transform 220ms cubic-bezier(0.2, 0.75, 0.25, 1),
+              box-shadow 220ms ease,
+              border-color 220ms ease,
+              background-color 220ms ease;
+            will-change: transform;
+          }
+          .quick-card:hover {
+            transform: translateY(-5px) scale(1.025);
+            border-color: #cda982;
+            box-shadow: 0 12px 26px rgba(61, 31, 16, 0.12);
+            background-color: #fffefd;
+            z-index: 1;
+          }
+          .quick-card:focus-visible {
+            outline: 3px solid rgba(141, 82, 38, 0.28);
+            outline-offset: 3px;
+          }
+          .quick-card:hover .quick-icon {
+            transform: translateY(-1px) scale(1.06);
+          }
+          .quick-icon {
+            transition: transform 220ms cubic-bezier(0.2, 0.75, 0.25, 1);
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .quick-card, .quick-icon {
+              transition: none !important;
+              transform: none !important;
+            }
+          }
+
+          .quick-icon.neutral { color: #8b542c; background: #f8efe5; }
+          .quick-services-backdrop {
+            position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center;
+            justify-content: center; padding: 22px; background: rgba(25, 20, 15, .48);
+            backdrop-filter: blur(5px); animation: quickServicesFade .18s ease-out;
+          }
+          .quick-services-modal {
+            position: relative; z-index: 1; width: min(620px, 100%); max-height: 88vh; overflow-y: auto;
+            padding: 25px; border: 1px solid #eadfd1; border-radius: 20px;
+            background: #fffdfa; box-shadow: 0 24px 80px rgba(25, 20, 15, .24);
+            animation: quickServicesPop .2s ease-out;
+          }
+          .quick-services-modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+          .quick-services-kicker { color: #a16b3d; font-size: 9px; font-weight: 850; letter-spacing: 1.5px; }
+          .quick-services-modal-header h2 { margin: 5px 0 4px; color: #3d1f10; font-size: 23px; font-weight: 850; letter-spacing: -.6px; }
+          .quick-services-modal-header p { margin: 0; color: #858078; font-size: 12px; }
+          .quick-services-close { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 auto; border: 1px solid #eee7de; border-radius: 11px; color: #65594d; background: #fff; cursor: pointer; }
+          .quick-services-close:hover { color: #3d1f10; background: #f7f1e9; }
+          .quick-services-modal-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+          .quick-services-modal-item { position: relative; display: flex; min-width: 0; min-height: 120px; flex-direction: column; align-items: center; justify-content: center; gap: 11px; padding: 15px 9px; border: 1px solid #eee7de; border-radius: 14px; color: #3d1f10; background: #fff; font-size: 11px; font-weight: 750; cursor: pointer; transition: transform .18s, border-color .18s, box-shadow .18s; }
+          .quick-services-modal-item:hover { transform: translateY(-2px); border-color: #d7c1a8; box-shadow: 0 9px 22px rgba(61,31,16,.08); }
+          .quick-services-modal-item .quick-icon { width: 48px; height: 48px; }
+          .quick-services-modal-arrow { position: absolute; top: 10px; right: 10px; color: #b9b6b0; opacity: 0; }
+          .quick-services-modal-item:hover .quick-services-modal-arrow { opacity: 1; }
+          @keyframes quickServicesFade { from { opacity: 0; } to { opacity: 1; } }
+          @keyframes quickServicesPop { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+          @media (max-width: 560px) {
+            .quick-services-backdrop { padding: 13px; align-items: center; }
+            .quick-services-modal { padding: 19px 15px; border-radius: 17px; }
+            .quick-services-modal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+            .quick-services-modal-item { min-height: 105px; }
+          }
+          @media (prefers-reduced-motion: reduce) { .quick-services-backdrop, .quick-services-modal { animation: none; } }
 
           .transactions-card {
             padding: 20px 24px;
@@ -3819,7 +5458,6 @@ export default function Dashboard() {
           .modal-submit:hover:not(:disabled) { background: #582d11; }
 
           .fund-modal-body { display: flex; flex-direction: column; gap: 14px; text-align: center; }
-          .fund-modal-helper { font-size: 11.5px; color: #5b626d; line-height: 1.5; margin: 0; }
           .fund-account-box { padding: 16px; background: #fdfbf7; border-radius: 14px; border: 1px solid #eae5de; }
           .fund-account-kicker { font-size: 9.5px; color: #8c522b; font-weight: 800; letter-spacing: 1px; display: block; margin-bottom: 6px; }
           .fund-account-number { font-size: 21px; font-family: monospace; color: #3d1f10; font-weight: 800; letter-spacing: 0.5px; }
@@ -3839,11 +5477,8 @@ export default function Dashboard() {
           .notify-form input:focus { border-color: var(--brown); box-shadow: 0 0 0 3px rgba(113, 59, 23, 0.12); }
           .success-notify-box { display: flex; align-items: center; gap: 10px; padding: 13px 14px; background: #e9f8f0; color: #139768; border-radius: 11px; font-size: 11.5px; font-weight: 650; text-align: left; line-height: 1.45; }
 
-          .placeholder-page { display: flex; align-items: flex-start; flex-direction: column; max-width: 640px; margin: 20px 0; padding: clamp(24px, 3.5vw, 38px); border: 1px solid var(--border); border-radius: 18px; background: white; box-shadow: var(--shadow); }
-          .placeholder-icon { display: grid; place-items: center; width: 54px; height: 54px; margin-bottom: 20px; border-radius: 15px; color: var(--brown); background: #f7eee3; }
-          .placeholder-page .section-kicker { margin-bottom: 8px; }
-          .placeholder-page h2 { margin: 0 0 10px; font-size: 24px; font-weight: 800; letter-spacing: -.5px; color: #713b17; }
-          .placeholder-page p { max-width: 480px; margin: 0 0 22px; color: #858b95; font-size: 12.5px; line-height: 1.7; }
+
+
         `}</style>
 
         <div
@@ -3874,6 +5509,7 @@ export default function Dashboard() {
             <Header
               activePage={activePage}
               onAddMoney={handleAddMoneyClick}
+              onSendMoney={handleSendMoneyClick}
               currentUser={currentUser}
               isSignedIn={isSignedIn}
               isVerifiedAdmin={isVerifiedAdmin}
@@ -3916,28 +5552,19 @@ export default function Dashboard() {
                       globalCurrency={globalCurrency}
                       setGlobalCurrency={setGlobalCurrency}
                       isSignedIn={isSignedIn}
+                      onAddMoney={handleAddMoneyClick}
+                      onSendMoney={handleSendMoneyClick}
                     />
                   </div>
                   <div className="dashboard-sub-grid">
                     <QuickAccess setActivePage={navigateSafe} />
-                    <RecentTransactions
-                      transactions={transactions}
-                      isSignedIn={isSignedIn}
-                      onRequireAuth={handleGoToAuth}
-                      onOpenAll={() => navigateSafe("Wallet & Cards")}
-                    />
-                    <MobileAccountBanner
-                      isSignedIn={isSignedIn}
-                      currentUser={currentUser}
-                      onRequireAuth={handleGoToAuth}
-                      onOpenSettings={() => navigateSafe("Settings")}
-                    />
                   </div>
                 </div>
               )}
 
               {activePage === "Wallet & Cards" && (
                 <WalletPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -3947,6 +5574,7 @@ export default function Dashboard() {
               )}
               {activePage === "Travel & Flights" && (
                 <TravelPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -3958,6 +5586,7 @@ export default function Dashboard() {
               )}
               {activePage === "Global eSIMs" && (
                 <EsimPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -3968,6 +5597,7 @@ export default function Dashboard() {
               )}
               {activePage === "Bills & Utilities" && (
                 <BillsPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -3976,6 +5606,7 @@ export default function Dashboard() {
               )}
               {activePage === "Gift Cards" && (
                 <GiftCardsPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -3984,6 +5615,7 @@ export default function Dashboard() {
               )}
               {activePage === "Sell Gift Cards" && (
                 <GiftCardSellPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -3994,6 +5626,7 @@ export default function Dashboard() {
               )}
               {activePage === "Crypto & RWA" && (
                 <CryptoRwaPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -4002,6 +5635,7 @@ export default function Dashboard() {
               )}
               {activePage === "Tools" && (
                 <ToolsPage
+                  {...sharedCurrencyProps}
                   setActivePage={navigateSafe}
                   userId={loggedInUserId}
                   isGuestPreview={!isSignedIn}
@@ -4015,6 +5649,7 @@ export default function Dashboard() {
               )}
               {activePage === "Settings" && (
                 <SettingsPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -4023,6 +5658,7 @@ export default function Dashboard() {
               )}
               {activePage === "Help & Support" && (
                 <HelpAndSupportPage
+                  {...sharedCurrencyProps}
                   currentUser={currentUser}
                   isGuestPreview={!isSignedIn}
                   onGuestAction={handleGuestAction}
@@ -4030,32 +5666,7 @@ export default function Dashboard() {
                 />
               )}
 
-              {activePage !== "Dashboard" &&
-                activePage !== "Wallet & Cards" &&
-                activePage !== "Travel & Flights" &&
-                activePage !== "Global eSIMs" &&
-                activePage !== "Bills & Utilities" &&
-                activePage !== "Gift Cards" &&
-                activePage !== "Sell Gift Cards" &&
-                activePage !== "Crypto & RWA" &&
-                activePage !== "Tools" &&
-                activePage !== "Settings" &&
-                activePage !== "Help & Support" && (
-                  <section className="placeholder-page">
-                    <div className="placeholder-icon">
-                      <Sparkles size={26} />
-                    </div>
-                    <span className="section-kicker">CARDNEXT WORKSPACE</span>
-                    <h2>{activePage}</h2>
-                    <p>
-                      This standalone workspace view is ready for its dedicated component. The sidebar remains constant while you
-                      build this out!
-                    </p>
-                    <button type="button" className="header-primary" onClick={() => navigateSafe("Dashboard")}>
-                      <LayoutDashboard size={16} /> Back to dashboard
-                    </button>
-                  </section>
-                )}
+
             </div>
 
             <footer className="app-footer">
@@ -4110,8 +5721,31 @@ export default function Dashboard() {
               userId={loggedInUserId}
               currentUser={currentUser}
               walletBalance={walletBalance}
-              onWalletSynced={(nextBal) => setWalletBalance(nextBal)}
+              onWalletSynced={(nextBal, nextTxs) => {
+                setWalletBalance(nextBal);
+                if (Array.isArray(nextTxs)) {
+                  setTransactions(nextTxs);
+                }
+              }}
+              onNavigatePage={(page) => {
+                navigateSafe(page);
+                triggerMobileFunctionLabel(page);
+              }}
               close={() => setShowAddMoney(false)}
+            />
+          )}
+          {showSendMoney && isSignedIn && (
+            <SendMoneyModal
+              userId={loggedInUserId}
+              walletBalance={walletBalance}
+              onTransferCompleted={handleTransferCompleted}
+              close={() => setShowSendMoney(false)}
+            />
+          )}
+          {receiptModalTx && (
+            <TransactionDetailModal
+              transaction={receiptModalTx}
+              close={() => setReceiptModalTx(null)}
             />
           )}
           {comingSoonFeature && <ComingSoonModal featureName={comingSoonFeature} close={() => setComingSoonFeature(null)} />}

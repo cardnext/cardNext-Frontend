@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Smartphone, Globe2, Signal, Search, ShieldCheck,
   Check, Download, X, Loader2, AlertCircle, History, Wallet,
-  ChevronDown, ChevronUp, Coins, PlusCircle, RefreshCw, Copy, ArrowUp, FileText, ExternalLink
+  ChevronDown, ChevronUp, PlusCircle, RefreshCw, Copy, ArrowUp, FileText, ExternalLink
 } from "lucide-react";
 
 const API_BASE =
@@ -14,12 +14,9 @@ const CATALOG_CACHE_TTL_MS = 15 * 60 * 1000;
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 
-const CURRENCIES = {
-  NGN: { symbol: "₦", rate: 1500, label: "NGN (₦)", name: "Naira" },
-  USD: { symbol: "$", rate: 1, label: "USD ($)", name: "US Dollar" },
-  EUR: { symbol: "€", rate: 0.92, label: "EUR (€)", name: "Euro" },
-  GBP: { symbol: "£", rate: 0.79, label: "GBP (£)", name: "Pound" }
-};
+// Backend purchase/debit amounts are denominated in NGN. Keep this base
+// conversion separate from the user's display currency.
+const NGN_PER_USD = 1500;
 
 const RAIN_DROPS = Array.from({ length: 42 }, (_, idx) => ({
   id: idx,
@@ -123,7 +120,7 @@ function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null) {
   const nextBalObj = {
     ...prevBalObj,
     walletBalance: numericBal,
-    netWorthUSD: numericBal / CURRENCIES.NGN.rate,
+    netWorthUSD: numericBal / NGN_PER_USD,
     liquidity: `₦${numericBal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   };
 
@@ -212,7 +209,12 @@ export default function EsimPage({
   isGuestPreview = false,
   onGuestAction,
   onRequireAuth,
-  onWalletSync
+  onWalletSync,
+  globalCurrency,
+  convertFromNGN,
+  formatDisplayCurrency,
+  convertFromUSD,
+  formatDisplayCurrencyFromUSD
 }) {
   const isGuest = Boolean(isGuestPreview || !currentUser);
   const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
@@ -223,8 +225,23 @@ export default function EsimPage({
   const [activeTab, setActiveTab] = useState("Store");
   const [catalogScope, setCatalogScope] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [currentCurrency, setCurrentCurrency] = useState("NGN");
-  const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
+  // Dashboard owns display currency; this page only consumes its shared helpers.
+  const activeCurrency = globalCurrency || { currency: "NGN", symbol: "₦", rateToUSD: 1 / NGN_PER_USD };
+  const currentCurrency = activeCurrency.currency || "NGN";
+  const formatUsd = useCallback((amount) => {
+    if (typeof formatDisplayCurrencyFromUSD === "function") {
+      return formatDisplayCurrencyFromUSD(amount, activeCurrency);
+    }
+    const converted = typeof convertFromUSD === "function"
+      ? convertFromUSD(amount, activeCurrency)
+      : Number(amount || 0) * NGN_PER_USD;
+    return `${activeCurrency.symbol || "₦"}${Number(converted || 0).toLocaleString(undefined, { minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2, maximumFractionDigits: 2 })}`;
+  }, [formatDisplayCurrencyFromUSD, convertFromUSD, activeCurrency, currentCurrency]);
+  const formatNgn = useCallback((amount) => {
+    if (typeof formatDisplayCurrency === "function") return formatDisplayCurrency(Number(amount) || 0, activeCurrency);
+    const converted = typeof convertFromNGN === "function" ? convertFromNGN(Number(amount) || 0, activeCurrency) : Number(amount) || 0;
+    return `${activeCurrency.symbol || "₦"}${Number(converted || 0).toLocaleString(undefined, { minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2, maximumFractionDigits: 2 })}`;
+  }, [formatDisplayCurrency, convertFromNGN, activeCurrency, currentCurrency]);
 
   const [showScrollTop, setShowScrollTop] = useState(false);
 
@@ -232,7 +249,6 @@ export default function EsimPage({
   const rainTimerRef = useRef(null);
   const isMountedRef = useRef(true);
 
-  const currencyDropdownRef = useRef(null);
 
   const [rawApiPackages, setRawApiPackages] = useState([]);
   const [esimPackages, setEsimPackages] = useState([]);
@@ -347,16 +363,6 @@ export default function EsimPage({
     };
   }, []);
 
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (currencyDropdownRef.current && !currencyDropdownRef.current.contains(event.target)) {
-        setIsCurrencyDropdownOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
   const fetchSimInstructions = useCallback(async (iccid, lang = "en", signal = undefined) => {
     if (!iccid) return;
     if (isMountedRef.current) {
@@ -430,14 +436,7 @@ export default function EsimPage({
     return "🌐";
   }, []);
 
-  const formatCurrencyValue = useCallback((usdAmount, currencyCode) => {
-    const currConfig = CURRENCIES[currencyCode] || CURRENCIES.NGN;
-    const converted = usdAmount * currConfig.rate;
-    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
-      minimumFractionDigits: currencyCode === "NGN" ? 0 : 2,
-      maximumFractionDigits: 2
-    })}`;
-  }, []);
+  const formatCurrencyValue = formatUsd;
 
   const transformAiraloPackages = useCallback(
     (data, currencyCode) => {
@@ -512,7 +511,7 @@ export default function EsimPage({
               : "7 Days";
 
           const rawPriceUSD = resolveUsdPrice(pkg, item);
-          const rawPriceNgn = Math.round(rawPriceUSD * CURRENCIES.NGN.rate);
+          const rawPriceNgn = Math.round(rawPriceUSD * NGN_PER_USD);
           const planId =
             pkg.id ||
             pkg.slug ||
@@ -781,34 +780,9 @@ export default function EsimPage({
     }
   }, [currentCurrency, rawApiPackages, transformAiraloPackages]);
 
-  const formatPriceFromUsd = (usdAmount, currencyCode = currentCurrency) => {
-    return formatCurrencyValue(usdAmount, currencyCode);
-  };
-
-  const formatConvertedFromNgn = (ngnAmount, currencyCode = currentCurrency) => {
-    const parsedNgn = parseFloat(ngnAmount) || 0;
-    if (currencyCode === "NGN") {
-      return `₦${parsedNgn.toLocaleString()}`;
-    }
-    const currConfig = CURRENCIES[currencyCode] || CURRENCIES.NGN;
-    const converted = (parsedNgn / CURRENCIES.NGN.rate) * currConfig.rate;
-    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    })}`;
-  };
-
-  const formatWalletBalance = () => {
-    const effectiveBalanceNgn = isGuest ? 0 : userBalanceNgn;
-    const currConfig = CURRENCIES[currentCurrency] || CURRENCIES.NGN;
-    const balanceInUsd = effectiveBalanceNgn / CURRENCIES.NGN.rate;
-    const converted =
-      currentCurrency === "NGN" ? effectiveBalanceNgn : balanceInUsd * currConfig.rate;
-    return `${currConfig.symbol}${converted.toLocaleString(undefined, {
-      minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2,
-      maximumFractionDigits: 2
-    })}`;
-  };
+  const formatPriceFromUsd = (usdAmount) => formatUsd(usdAmount);
+  const formatConvertedFromNgn = (ngnAmount) => formatNgn(ngnAmount);
+  const formatWalletBalance = () => formatNgn(isGuest ? 0 : userBalanceNgn);
 
   const handleTopRefresh = async () => {
     if (isGuest) {
@@ -1002,7 +976,7 @@ export default function EsimPage({
             data: t.data || "1 GB",
             validity: t.day ? `${t.day} Days` : "7 Days",
             rawPriceUsd: usd,
-            rawPriceNgn: Math.round(usd * CURRENCIES.NGN.rate)
+            rawPriceNgn: Math.round(usd * NGN_PER_USD)
           };
         });
         setTopupPackages(formattedTopups);
@@ -1351,47 +1325,6 @@ export default function EsimPage({
             <span className="pill-label-desktop">Sync</span>
           </button>
 
-          <div className="custom-dropdown-container" ref={currencyDropdownRef}>
-            <button
-              type="button"
-              className={`currency-dropdown-toggle ${isCurrencyDropdownOpen ? "open" : ""}`}
-              onClick={() => setIsCurrencyDropdownOpen(!isCurrencyDropdownOpen)}
-            >
-              <Coins size={12.5} />
-              <span>{currentCurrency}</span>
-              <ChevronDown
-                size={12}
-                className={`chevron-icon ${isCurrencyDropdownOpen ? "rotate" : ""}`}
-              />
-            </button>
-
-            {isCurrencyDropdownOpen && (
-              <div className="currency-dropdown-menu">
-                <div className="dropdown-menu-header">Currency</div>
-                {Object.keys(CURRENCIES).map(code => {
-                  const curr = CURRENCIES[code];
-                  const isSelected = currentCurrency === code;
-                  return (
-                    <div
-                      key={code}
-                      className={`currency-dropdown-item ${isSelected ? "selected" : ""}`}
-                      onClick={() => {
-                        setCurrentCurrency(code);
-                        setIsCurrencyDropdownOpen(false);
-                      }}
-                    >
-                      <div className="currency-info-meta">
-                        <strong>{code}</strong>
-                        <span>{curr.name}</span>
-                      </div>
-                      <span className="currency-symbol-tag">{curr.symbol}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           <div className="wallet-compact-pill" title="Wallet">
             <Wallet size={12.5} />
             <b>{formatWalletBalance()}</b>
@@ -1479,7 +1412,7 @@ export default function EsimPage({
                 const startingPrice =
                   pkg.startingPrice ||
                   pkg.plans?.[0]?.price ||
-                  `${CURRENCIES[currentCurrency].symbol}5,000`;
+                  `${activeCurrency.symbol || "₦"}5,000`;
                 const hasMultiplePlans = (pkg.plans?.length || 0) > 3;
 
                 return (

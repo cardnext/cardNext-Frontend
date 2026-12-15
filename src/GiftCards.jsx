@@ -9,7 +9,6 @@ import {
   AlertCircle,
   ChevronDown,
   Wallet,
-  Coins,
   Download,
   Copy,
   ExternalLink,
@@ -568,7 +567,10 @@ export default function GiftCardsPage({
   onGuestAction,
   onRequireAuth,
   onWalletSync,
-  allowUserConfigEdit = true
+  allowUserConfigEdit = true,
+  globalCurrency,
+  convertFromNGN,
+  formatDisplayCurrency
 }) {
   const isGuest = Boolean(isGuestPreview || !currentUser);
 
@@ -598,10 +600,6 @@ export default function GiftCardsPage({
     isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)
   );
   const [showScrollTop, setShowScrollTop] = useState(false);
-
-  const [currentCurrency, setCurrentCurrency] = useState("NGN");
-  const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false);
-  const currencyDropdownRef = useRef(null);
 
   // Step 1: Select Country
   const [selectedCountryCode, setSelectedCountryCode] = useState("");
@@ -845,12 +843,6 @@ export default function GiftCardsPage({
 
   useEffect(() => {
     const onOutsideClick = (e) => {
-      if (
-        currencyDropdownRef.current &&
-        !currencyDropdownRef.current.contains(e.target)
-      ) {
-        setIsCurrencyDropdownOpen(false);
-      }
       if (countryRef.current && !countryRef.current.contains(e.target)) {
         setIsCountryOpen(false);
       }
@@ -891,20 +883,30 @@ export default function GiftCardsPage({
   const feeMultiplier =
     1 + Math.max(0, Number(buyConfig.feePercent || 0)) / 100;
 
+  const displayCurrencyCode = String(
+    globalCurrency?.currency || globalCurrency?.code || "NGN"
+  ).toUpperCase();
+  const displayCurrencySymbol = globalCurrency?.symbol || "₦";
+
   const formatFromNGN = useCallback(
     (amountInNGN) => {
       const numericNGN = Number(amountInNGN || 0);
-      const curr = activeCurrencies[currentCurrency] || DEFAULT_CURRENCIES.NGN;
-      const inUSD =
-        numericNGN /
-        (activeCurrencies.NGN?.rate || DEFAULT_CURRENCIES.NGN.rate);
-      const converted = inUSD * (curr.rate || 1);
-      return `${curr.symbol}${converted.toLocaleString(undefined, {
+      if (typeof formatDisplayCurrency === "function") {
+        return formatDisplayCurrency(numericNGN, globalCurrency);
+      }
+      if (typeof convertFromNGN === "function") {
+        const converted = convertFromNGN(numericNGN, globalCurrency);
+        return `${displayCurrencySymbol}${Number(converted || 0).toLocaleString(
+          undefined,
+          { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        )}`;
+      }
+      return `₦${numericNGN.toLocaleString(undefined, {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
       })}`;
     },
-    [activeCurrencies, currentCurrency]
+    [formatDisplayCurrency, convertFromNGN, globalCurrency, displayCurrencySymbol]
   );
 
   const fetchCatalog = useCallback(
@@ -1214,7 +1216,6 @@ export default function GiftCardsPage({
     setIsCountryOpen(false);
     setIsCardOpen(false);
     setIsAmountOpen(false);
-    setIsCurrencyDropdownOpen(false);
   };
 
   const handleSelectBuyProduct = (product) => {
@@ -1224,7 +1225,6 @@ export default function GiftCardsPage({
     setSettledPriceSummary(null);
     setIsCardOpen(false);
     setIsAmountOpen(false);
-    setIsCurrencyDropdownOpen(false);
     if (
       Array.isArray(product.fixedDenominations) &&
       product.fixedDenominations.length > 0
@@ -1335,10 +1335,6 @@ export default function GiftCardsPage({
     const saved = saveGiftCardBuyConfig(draftConfig);
     setBuyConfig(saved);
 
-    setCurrentCurrency((prevCurr) =>
-      saved.currencies[prevCurr] ? prevCurr : "NGN"
-    );
-
     try {
       await fetch(`${API_BASE}/api/gift-cards/buy-config`, {
         method: "PUT",
@@ -1361,7 +1357,6 @@ export default function GiftCardsPage({
     const reset = saveGiftCardBuyConfig(DEFAULT_BUY_CONFIG);
     setDraftConfig(reset);
     setBuyConfig(reset);
-    setCurrentCurrency("NGN");
     setEditorStatusMsg(
       "Reset dropdowns, rates, and buy page details to defaults."
     );
@@ -1616,7 +1611,7 @@ export default function GiftCardsPage({
     </div>
     <div class="invoice-body">
       <div class="amount-banner">
-        <div class="amount-label">Amount (${escapeHtml(currentCurrency)})</div>
+        <div class="amount-label">Amount (${escapeHtml(displayCurrencyCode)})</div>
         <div class="amount-value">${escapeHtml(settledAmountFormatted)}</div>
         <div class="status-pill">${escapeHtml(statusText)}</div>
       </div>
@@ -1681,74 +1676,19 @@ export default function GiftCardsPage({
     numericBuyAmount >= (selectedProduct?.min ?? 0) &&
     numericBuyAmount <= (selectedProduct?.max ?? Infinity);
 
-  const activeCurrObj =
-    activeCurrencies[currentCurrency] || DEFAULT_CURRENCIES.NGN;
-
   return (
     <div className="gc-compact-page gc-enter-stagger">
       {/* Neat Responsive Top Status Bar */}
       <div
         className="gc-top-bar gc-delay-1"
-        style={{ zIndex: isCurrencyDropdownOpen ? 500 : 30 }}
+        style={{ zIndex: 30 }}
       >
         <div className="gc-status-bar">
-          <div
-            className="gc-curr-wrap"
-            ref={currencyDropdownRef}
-            style={{ zIndex: isCurrencyDropdownOpen ? 520 : 35 }}
-          >
-            <button
-              type="button"
-              className={`gc-pill curr-btn ${
-                isCurrencyDropdownOpen ? "open" : ""
-              }`}
-              onClick={() => {
-                setIsCurrencyDropdownOpen((v) => !v);
-                setIsCountryOpen(false);
-                setIsCardOpen(false);
-                setIsAmountOpen(false);
-              }}
-              aria-label="Select display currency"
-            >
-              <span className="gc-pill-icon">
-                <Coins size={13} />
-              </span>
-              <span className="gc-pill-label">{activeCurrObj.label}</span>
-              <ChevronDown
-                size={13}
-                className={`gc-pill-caret ${
-                  isCurrencyDropdownOpen ? "rot-180" : ""
-                }`}
-              />
-            </button>
-
-            {isCurrencyDropdownOpen && (
-              <div className="gc-dd-menu right-align top-layer gcs-delay-pop">
-                <div className="gc-dd-title">Display Currency</div>
-                {Object.keys(activeCurrencies).map((curr) => {
-                  const active = currentCurrency === curr;
-                  return (
-                    <button
-                      key={curr}
-                      type="button"
-                      className={`gc-dd-opt ${active ? "active" : ""}`}
-                      onClick={() => {
-                        setCurrentCurrency(curr);
-                        setIsCurrencyDropdownOpen(false);
-                      }}
-                    >
-                      <span>
-                        {activeCurrencies[curr].symbol} · {curr}
-                      </span>
-                      <span className="gc-dd-meta-right">
-                        <small>{activeCurrencies[curr].name}</small>
-                        {active && <Check size={13} />}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+          <div className="gc-pill curr-btn" aria-label="Dashboard display currency">
+            <span className="gc-pill-icon">
+              <span>{displayCurrencySymbol}</span>
+            </span>
+            <span className="gc-pill-label">{displayCurrencyCode}</span>
           </div>
 
           <div className="gc-pill wallet">
@@ -1804,8 +1744,7 @@ export default function GiftCardsPage({
                 setIsCountryOpen((v) => !v);
                 setIsCardOpen(false);
                 setIsAmountOpen(false);
-                setIsCurrencyDropdownOpen(false);
-              }}
+                          }}
             >
               {selectedCountry ? (
                 <span className="gc-dd-selected">
@@ -1879,8 +1818,7 @@ export default function GiftCardsPage({
                 setIsCardOpen((v) => !v);
                 setIsCountryOpen(false);
                 setIsAmountOpen(false);
-                setIsCurrencyDropdownOpen(false);
-              }}
+                          }}
             >
               {!selectedCountryCode ? (
                 <span className="gc-dd-placeholder">
@@ -2087,8 +2025,7 @@ export default function GiftCardsPage({
                           setIsAmountOpen((v) => !v);
                           setIsCountryOpen(false);
                           setIsCardOpen(false);
-                          setIsCurrencyDropdownOpen(false);
-                        }}
+                                              }}
                       >
                         {customAmount ? (
                           <span className="gc-dd-selected">
@@ -2175,7 +2112,7 @@ export default function GiftCardsPage({
                 {numericBuyAmount > 0 && (
                   <div className="gc-price-strip highlight gcs-stagger-b">
                     <div className="gc-pay-meta">
-                      <span>Total Price ({currentCurrency})</span>
+                      <span>Total Price ({displayCurrencyCode})</span>
                       <small>
                         {buyConfig.deliverySubtitle}
                         {buyConfig.feePercent > 0
@@ -2742,7 +2679,7 @@ export default function GiftCardsPage({
                 </strong>
               </div>
               <div>
-                <span>Total ({currentCurrency})</span>
+                <span>Total ({displayCurrencyCode})</span>
                 <strong className="gc-brown-val">
                   {formatFromNGN(selectedHistoryItem.priceNGN)}
                 </strong>
