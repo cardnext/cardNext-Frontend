@@ -1,7 +1,6 @@
 // Tools.jsx
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
-  Smartphone,
   Bitcoin,
   ArrowRight,
   ChevronDown,
@@ -16,7 +15,6 @@ const RAW_API_BASE =
   "http://localhost:5000";
 const API_BASE = RAW_API_BASE.replace(/\/+$/, "");
 const API_BASE_URL = `${API_BASE}/api`;
-const ESIM_API_BASE_URL = API_BASE;
 
 const MARKET_SESSION_CACHE_KEY = "cardnext_market_rates_v1";
 const MARKET_SESSION_TTL = 5 * 60 * 1000;
@@ -53,62 +51,6 @@ function getCardMeta(name) {
   if (lower.includes("walmart")) return { slug: "walmart", emoji: "🛒", priority: 55 };
   if (lower.includes("ebay")) return { slug: "ebay", emoji: "🏷️", priority: 50 };
   return { slug: "giftcard", emoji: "🎁", priority: 10 };
-}
-
-function getFlagFromCountryName(name = "") {
-  const lower = String(name).toLowerCase();
-  if (lower.includes("united states") || lower === "usa") return "🇺🇸";
-  if (lower.includes("united kingdom") || lower === "uk") return "🇬🇧";
-  if (lower.includes("emirates") || lower === "uae") return "🇦🇪";
-  if (lower.includes("canada")) return "🇨🇦";
-  if (lower.includes("france")) return "🇫🇷";
-  if (lower.includes("germany")) return "🇩🇪";
-  if (lower.includes("nigeria")) return "🇳🇬";
-  return "🌐";
-}
-
-function parsePlanSizeToGb(planSizeStr = "", fallbackGb = 1.0) {
-  const match = String(planSizeStr).match(/(\d+(?:\.\d+)?)\s*(MB|GB)/i);
-  if (!match) {
-    const numOnly = parseFloat(planSizeStr);
-    return Number.isFinite(numOnly) && numOnly > 0 ? numOnly : fallbackGb;
-  }
-  const value = parseFloat(match[1]);
-  const unit = match[2].toUpperCase();
-  if (!Number.isFinite(value) || value <= 0) return fallbackGb;
-  return unit === "MB" ? value / 1024 : value;
-}
-
-function mapOrdersToActiveSims(history = []) {
-  if (!Array.isArray(history) || history.length === 0) return [];
-
-  const topupBonusByIccid = {};
-  history.forEach((order) => {
-    if (order?.status === "TOPUP_SUCCESS" && order?.iccid) {
-      const addedGb = parsePlanSizeToGb(order.plan_size, 0);
-      topupBonusByIccid[order.iccid] = (topupBonusByIccid[order.iccid] || 0) + addedGb;
-    }
-  });
-
-  const primaryOrders = history.filter((order) => order?.status !== "TOPUP_SUCCESS");
-  return primaryOrders.map((order, idx) => {
-    const baseGb = parsePlanSizeToGb(order.plan_size, 1.0);
-    const extraGb = order.iccid ? topupBonusByIccid[order.iccid] || 0 : 0;
-    const expiryMatch = String(order.plan_size || "").match(/(\d+\s*Days?)/i);
-
-    return {
-      id: order.id ? `sim-${order.id}` : `sim-idx-${idx}`,
-      orderId: order.id,
-      country: order.country_name || "International",
-      flag: getFlagFromCountryName(order.country_name),
-      plan: order.plan_size || "1 GB",
-      status: "Active",
-      dataUsed: 0.0,
-      dataTotal: Number((baseGb + extraGb).toFixed(2)),
-      expiry: expiryMatch ? expiryMatch[1] : "30 Days",
-      iccid: order.iccid || ""
-    };
-  });
 }
 
 function readWalletCache() {
@@ -296,100 +238,6 @@ function GiftCardIcon({ name }) {
   );
 }
 
-export function ActiveEsimWidget({ activeEsims, isLoadingEsims, setActivePage }) {
-  const simsArray = Array.isArray(activeEsims) ? activeEsims : [];
-
-  return (
-    <section className="card widget-card compact-widget-card stretch-widget">
-      <div className="section-heading compact-section-heading">
-        <div>
-          <span className="section-kicker compact-kicker">
-            <Smartphone size={11} /> CONNECTIVITY
-          </span>
-          <h3>Active eSIM Data Passes</h3>
-          <p>Ongoing roaming packages</p>
-        </div>
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => setActivePage && setActivePage("Global eSIMs")}
-        >
-          {simsArray.length > 0 ? "View All" : "Buy eSIM"} <ArrowRight size={13} />
-        </button>
-      </div>
-
-      {isLoadingEsims && simsArray.length === 0 ? (
-        <div className="empty-state compact-empty">Loading active eSIMs...</div>
-      ) : simsArray.length > 0 ? (
-        <div className="esim-widget-list stretch-esim-list">
-          {simsArray.slice(0, 2).map((sim, idx) => {
-            const safeTotal = Number(sim.dataTotal) || 0;
-            const safeUsed = Number(sim.dataUsed) || 0;
-            const usagePercent =
-              safeTotal > 0
-                ? Math.min(100, Math.max(0, Math.round((safeUsed / safeTotal) * 100)))
-                : 0;
-            const statusClass = String(sim.status || "Active").toLowerCase();
-
-            return (
-              <div
-                className="esim-pass-item compact-esim-item stretch-esim-item"
-                key={sim.id || sim.iccid || idx}
-                onClick={() => setActivePage && setActivePage("Global eSIMs")}
-                style={{ cursor: "pointer" }}
-              >
-                <div className="esim-pass-header">
-                  <div className="esim-country-info">
-                    <span className="esim-flag">{sim.flag || "🌐"}</span>
-                    <strong>{sim.country || "International"} eSIM</strong>
-                  </div>
-                  <span
-                    className={`esim-status-pill ${statusClass === "expired" ? "expired" : ""}`}
-                  >
-                    {sim.status || "Active"}
-                  </span>
-                </div>
-                <div className="esim-progress-info">
-                  <span>
-                    Plan: <strong>{sim.plan || `${safeTotal} GB`}</strong> · {safeUsed} /{" "}
-                    {safeTotal} GB
-                  </span>
-                  <span>
-                    Valid: <strong>{sim.expiry || "30 Days"}</strong>
-                  </span>
-                </div>
-                <div className="esim-progress-bar-bg">
-                  <div
-                    className="esim-progress-bar-fill"
-                    style={{ width: `${usagePercent}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="empty-esim-state compact-empty-esim">
-          <div className="empty-esim-icon">
-            <Smartphone size={15} />
-          </div>
-          <div>
-            <strong>No active eSIM passes</strong>
-            <p>Purchase a global data plan to track live usage.</p>
-          </div>
-          <button
-            type="button"
-            className="compact-inline-cta"
-            onClick={() => setActivePage && setActivePage("Global eSIMs")}
-          >
-            Buy eSIM <ArrowRight size={12} />
-          </button>
-        </div>
-      )}
-    </section>
-  );
-}
-
 export function WealthAndAssetsMarketWidget({
   setActivePage,
   cryptoRates,
@@ -416,130 +264,133 @@ export function WealthAndAssetsMarketWidget({
   )}`;
 
   return (
-    <section className="card widget-card executive-market-card compact-widget-card stretch-widget">
-      <div className="section-heading market-heading-wrap compact-section-heading">
-        <div>
-          <span className="section-kicker compact-kicker">
-            <Bitcoin size={11} /> WEALTH &amp; ASSETS
-          </span>
-          <h3>Live Market Rates</h3>
-          <p>Real-time feeds in {activeCurrency.currency}</p>
-        </div>
-        <div className="calc-mode-switch compact-switch">
-          <button
-            type="button"
-            className={marketTab === "crypto" ? "active" : ""}
-            onClick={() => setMarketTab("crypto")}
-          >
-            Crypto
-          </button>
-          <button
-            type="button"
-            className={marketTab === "giftcards" ? "active" : ""}
-            onClick={() => setMarketTab("giftcards")}
-          >
-            Gift Cards
-          </button>
-        </div>
-      </div>
-
-      {marketTab === "crypto" && (
-        <div className="crypto-vault-banner compact-vault-banner">
-          <div className="crypto-banner-left">
-            <span className="crypto-banner-badge">
-              <Bitcoin size={13} />
+    <section className="card widget-card executive-market-card compact-widget-card stretch-widget is-glow-widget">
+      <div className="cg-calc-glow-halo" aria-hidden="true" />
+      <div className="cg-glow-card-inner">
+        <div className="section-heading market-heading-wrap compact-section-heading">
+          <div>
+            <span className="section-kicker compact-kicker">
+              <Bitcoin size={11} /> WEALTH &amp; ASSETS
             </span>
-            <div>
-              <small>YOUR CRYPTO VAULT</small>
-              <strong className="tabular-nums">
-                {balanceVisible ? formattedCryptoVault : `${activeCurrency.symbol} ••••••`}
-              </strong>
-            </div>
+            <h3>Live Market Rates</h3>
+            <p>Real-time feeds in {activeCurrency.currency}</p>
           </div>
-          <span className="crypto-banner-pill">{cryptoRates.length} Pairs</span>
+          <div className="calc-mode-switch compact-switch">
+            <button
+              type="button"
+              className={marketTab === "crypto" ? "active" : ""}
+              onClick={() => setMarketTab("crypto")}
+            >
+              Crypto
+            </button>
+            <button
+              type="button"
+              className={marketTab === "giftcards" ? "active" : ""}
+              onClick={() => setMarketTab("giftcards")}
+            >
+              Gift Cards
+            </button>
+          </div>
         </div>
-      )}
 
-      <div className="pane-animated-wrap stretch-pane-wrap">
-        {marketTab === "crypto" ? (
-          <div
-            key="crypto"
-            className="market-list-container compact-market-list stretch-market-list no-scrollbar pane-fade-in"
-          >
-            <div className="rates-sleek-list compact-rates-list">
-              {cryptoRates.map((c) => (
-                <div className="rate-sleek-row crypto-rate-row compact-rate-row" key={c.symbol}>
-                  <div className="rate-currency">
-                    <CoinsIcon symbol={c.symbol} size={22} />
-                    <div className="rate-asset-stack">
-                      <strong>{c.name}</strong>
-                      <small>
-                        {c.symbol} · {c.defaultNetwork || "Spot"}
-                      </small>
-                    </div>
-                  </div>
-                  <div className="rate-price-col">
-                    <span className="tabular-nums">
-                      {activeCurrency.symbol}
-                      {convertRate(Number(c.displayRateForUser) || 0).toLocaleString(undefined, {
-                        maximumFractionDigits: 2
-                      })}
-                    </span>
-                    <small>/ $100</small>
-                  </div>
-                  <small className="live-tag">Live</small>
-                </div>
-              ))}
-              {cryptoRates.length === 0 && !loadingMarket && (
-                <div className="empty-state compact-empty">No crypto rates available right now.</div>
-              )}
-              {loadingMarket && cryptoRates.length === 0 && (
-                <div className="empty-state compact-empty">Loading live crypto feeds...</div>
-              )}
+        {marketTab === "crypto" && (
+          <div className="crypto-vault-banner compact-vault-banner">
+            <div className="crypto-banner-left">
+              <span className="crypto-banner-badge">
+                <Bitcoin size={13} />
+              </span>
+              <div>
+                <small>YOUR CRYPTO VAULT</small>
+                <strong className="tabular-nums">
+                  {balanceVisible ? formattedCryptoVault : `${activeCurrency.symbol} ••••••`}
+                </strong>
+              </div>
             </div>
-          </div>
-        ) : (
-          <div
-            key="giftcards"
-            className="market-list-container compact-market-list stretch-market-list no-scrollbar pane-fade-in"
-          >
-            <div className="rates-sleek-list compact-rates-list">
-              {giftCardRates.map((b) => (
-                <div className="rate-sleek-row compact-rate-row" key={b.id || b.slug || b.name}>
-                  <div className="rate-currency">
-                    <GiftCardIcon name={b.name} />
-                    <strong>{b.name}</strong>
-                  </div>
-                  <span className="tabular-nums">
-                    {activeCurrency.symbol}
-                    {convertRate(Number(b.rate) || 0).toLocaleString(undefined, {
-                      maximumFractionDigits: 2
-                    })}
-                    /$
-                  </span>
-                  <small className="live-tag">Top Traded</small>
-                </div>
-              ))}
-              {giftCardRates.length === 0 && !loadingMarket && (
-                <div className="empty-state compact-empty">No gift card rates available right now.</div>
-              )}
-              {loadingMarket && giftCardRates.length === 0 && (
-                <div className="empty-state compact-empty">Loading top traded gift card feeds...</div>
-              )}
-            </div>
+            <span className="crypto-banner-pill">{cryptoRates.length} Pairs</span>
           </div>
         )}
-      </div>
 
-      <button
-        type="button"
-        className="text-button compact-market-footer-btn"
-        onClick={() =>
-          setActivePage && setActivePage(marketTab === "crypto" ? "Crypto & RWA" : "Gift Cards")
-        }
-      >
-        View full exchange marketplace <ArrowRight size={13} />
-      </button>
+        <div className="pane-animated-wrap stretch-pane-wrap">
+          {marketTab === "crypto" ? (
+            <div
+              key="crypto"
+              className="market-list-container compact-market-list stretch-market-list no-scrollbar pane-fade-in"
+            >
+              <div className="rates-sleek-list compact-rates-list">
+                {cryptoRates.map((c) => (
+                  <div className="rate-sleek-row crypto-rate-row compact-rate-row" key={c.symbol}>
+                    <div className="rate-currency">
+                      <CoinsIcon symbol={c.symbol} size={22} />
+                      <div className="rate-asset-stack">
+                        <strong>{c.name}</strong>
+                        <small>
+                          {c.symbol} · {c.defaultNetwork || "Spot"}
+                        </small>
+                      </div>
+                    </div>
+                    <div className="rate-price-col">
+                      <span className="tabular-nums">
+                        {activeCurrency.symbol}
+                        {convertRate(Number(c.displayRateForUser) || 0).toLocaleString(undefined, {
+                          maximumFractionDigits: 2
+                        })}
+                      </span>
+                      <small>/ $100</small>
+                    </div>
+                    <small className="live-tag">Live</small>
+                  </div>
+                ))}
+                {cryptoRates.length === 0 && !loadingMarket && (
+                  <div className="empty-state compact-empty">No crypto rates available right now.</div>
+                )}
+                {loadingMarket && cryptoRates.length === 0 && (
+                  <div className="empty-state compact-empty">Loading live crypto feeds...</div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div
+              key="giftcards"
+              className="market-list-container compact-market-list stretch-market-list no-scrollbar pane-fade-in"
+            >
+              <div className="rates-sleek-list compact-rates-list">
+                {giftCardRates.map((b) => (
+                  <div className="rate-sleek-row compact-rate-row" key={b.id || b.slug || b.name}>
+                    <div className="rate-currency">
+                      <GiftCardIcon name={b.name} />
+                      <strong>{b.name}</strong>
+                    </div>
+                    <span className="tabular-nums">
+                      {activeCurrency.symbol}
+                      {convertRate(Number(b.rate) || 0).toLocaleString(undefined, {
+                        maximumFractionDigits: 2
+                      })}
+                      /$
+                    </span>
+                    <small className="live-tag">Top Traded</small>
+                  </div>
+                ))}
+                {giftCardRates.length === 0 && !loadingMarket && (
+                  <div className="empty-state compact-empty">No gift card rates available right now.</div>
+                )}
+                {loadingMarket && giftCardRates.length === 0 && (
+                  <div className="empty-state compact-empty">Loading top traded gift card feeds...</div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="text-button compact-market-footer-btn"
+          onClick={() =>
+            setActivePage && setActivePage(marketTab === "crypto" ? "Crypto & RWA" : "Gift Cards")
+          }
+        >
+          View full exchange marketplace <ArrowRight size={13} />
+        </button>
+      </div>
     </section>
   );
 }
@@ -588,7 +439,6 @@ export function AdvancedCalculator({
     });
   }, []);
 
-  // displayRateForUser is payout per $100 in NGN; convert into per-unit USD for CryptoGiftCalculator
   const normalizedCryptoRates = useMemo(() => {
     if (!Array.isArray(cryptoRates) || cryptoRates.length === 0) return null;
     const ngnPerUsd = CALC_CURRENCIES?.NGN?.fromUsd || 1620;
@@ -694,7 +544,6 @@ export default function ToolsPage({
   globalCurrency: propCurrency,
   cryptoBalance: propCryptoBalance,
   balanceVisible: propBalanceVisible = true,
-  activeEsims: propActiveEsims,
   cryptoRates: propCryptoRates,
   giftCardRates: propGiftCardRates
 }) {
@@ -714,17 +563,6 @@ export default function ToolsPage({
     return parseFloat(cached) || 0;
   });
 
-  const [activeEsims, setActiveEsims] = useState(() =>
-    isGuest
-      ? []
-      : Array.isArray(propActiveEsims)
-      ? propActiveEsims
-      : Array.isArray(initialCache?.activeEsims)
-      ? initialCache.activeEsims
-      : []
-  );
-  const [isLoadingEsims, setIsLoadingEsims] = useState(false);
-
   const [cryptoRates, setCryptoRates] = useState(() =>
     Array.isArray(propCryptoRates) ? propCryptoRates : []
   );
@@ -739,21 +577,12 @@ export default function ToolsPage({
   useEffect(() => {
     if (isGuest) {
       setCryptoBalance(0);
-      setActiveEsims([]);
       return;
     }
     if (propCryptoBalance !== undefined) {
       setCryptoBalance(Number(propCryptoBalance) || 0);
     }
   }, [isGuest, propCryptoBalance]);
-
-  useEffect(() => {
-    if (isGuest) {
-      setActiveEsims([]);
-      return;
-    }
-    if (Array.isArray(propActiveEsims)) setActiveEsims(propActiveEsims);
-  }, [isGuest, propActiveEsims]);
 
   useEffect(() => {
     if (Array.isArray(propCryptoRates) && propCryptoRates.length > 0) {
@@ -767,42 +596,6 @@ export default function ToolsPage({
       setGiftCardRates(propGiftCardRates);
     }
   }, [propGiftCardRates]);
-
-  const fetchActiveEsims = useCallback(
-    async (targetUserId, signal = undefined) => {
-      if (isGuest) return;
-      const numericId = Number(targetUserId);
-      if (!Number.isInteger(numericId) || numericId <= 0) return;
-
-      setIsLoadingEsims(true);
-      try {
-        const res = await fetch(`${ESIM_API_BASE_URL}/api/esim/history/${numericId}`, {
-          signal
-        });
-        const data = await readJsonIfOk(res);
-        if (signal?.aborted) return;
-
-        if (data?.success && Array.isArray(data.history)) {
-          const mapped = mapOrdersToActiveSims(data.history);
-          setActiveEsims(mapped);
-          try {
-            const prev = readWalletCache() || {};
-            localStorage.setItem(
-              WALLET_CACHE_KEY,
-              JSON.stringify({ ...prev, activeEsims: mapped, updatedAt: Date.now() })
-            );
-          } catch {}
-        }
-      } catch (err) {
-        if (err?.name !== "AbortError") {
-          console.error("Tools active eSIMs fetch error:", err);
-        }
-      } finally {
-        if (!signal?.aborted) setIsLoadingEsims(false);
-      }
-    },
-    [isGuest]
-  );
 
   const loadMarketFeeds = useCallback(
     async ({ forceRefresh = false, signal = undefined } = {}) => {
@@ -911,11 +704,10 @@ export default function ToolsPage({
 
     if (!isGuest && resolvedUserId) {
       syncCryptoVault(resolvedUserId, signal);
-      fetchActiveEsims(resolvedUserId, signal);
     }
 
     return () => controller.abort();
-  }, [isGuest, resolvedUserId, loadMarketFeeds, syncCryptoVault, fetchActiveEsims]);
+  }, [isGuest, resolvedUserId, loadMarketFeeds, syncCryptoVault]);
 
   useEffect(() => {
     if (isGuest) return;
@@ -931,17 +723,11 @@ export default function ToolsPage({
         const parsed = parseFloat(rawCrypto);
         if (Number.isFinite(parsed)) setCryptoBalance(parsed);
       }
-      if (Array.isArray(detail?.activeEsims)) {
-        setActiveEsims(detail.activeEsims);
-      }
-      if (resolvedUserId) {
-        fetchActiveEsims(resolvedUserId);
-      }
     };
 
     window.addEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
     return () => window.removeEventListener(WALLET_UPDATED_EVENT, onWalletUpdated);
-  }, [isGuest, fetchActiveEsims, resolvedUserId]);
+  }, [isGuest]);
 
   const handleManualRefresh = () => {
     if (isGuest && typeof onGuestAction === "function") {
@@ -950,15 +736,12 @@ export default function ToolsPage({
     loadMarketFeeds({ forceRefresh: true });
     if (!isGuest && resolvedUserId) {
       syncCryptoVault(resolvedUserId);
-      fetchActiveEsims(resolvedUserId);
     } else if (isGuest && typeof onRequireAuth === "function") {
       // Keep public feeds active without blocking
     }
   };
 
   const displayedCryptoBalance = isGuest ? 0 : cryptoBalance;
-  const displayedEsims = isGuest ? [] : activeEsims;
-  const displayedLoadingEsims = isGuest ? false : isLoadingEsims;
 
   return (
     <div className="tools-page-wrap pane-fade-in">
@@ -1011,11 +794,6 @@ export default function ToolsPage({
             globalCurrency={activeCurrency}
             cryptoBalance={displayedCryptoBalance}
             balanceVisible={isGuest ? true : propBalanceVisible}
-          />
-          <ActiveEsimWidget
-            activeEsims={displayedEsims}
-            isLoadingEsims={displayedLoadingEsims}
-            setActivePage={setActivePage}
           />
         </div>
       </div>
@@ -1230,6 +1008,22 @@ export default function ToolsPage({
           overflow: visible !important;
         }
 
+        .compact-widget-card.is-glow-widget {
+          position: relative;
+          background: linear-gradient(180deg, #ffffff 0%, #fffdf8 100%) !important;
+          border-color: rgba(243, 199, 124, 0.78) !important;
+          animation: cgPaneGlowAura 3.8s ease-in-out infinite;
+        }
+
+        .cg-glow-card-inner {
+          position: relative;
+          z-index: 2;
+          display: flex;
+          flex-direction: column;
+          flex: 1;
+          width: 100%;
+        }
+
         .stretch-calc-card {
           display: flex;
           flex-direction: column;
@@ -1297,7 +1091,6 @@ export default function ToolsPage({
           z-index: 120 !important;
         }
 
-        /* Calculator styling imported for ToolsPage when CardGod isn't mounted */
         .cg-calc-box {
           position: relative;
           z-index: 2;
@@ -1765,7 +1558,7 @@ export default function ToolsPage({
         }
 
         .stretch-market-list {
-          max-height: 250px !important;
+          max-height: 280px !important;
         }
 
         .rates-sleek-list {
@@ -1850,138 +1643,9 @@ export default function ToolsPage({
           justify-content: center;
         }
 
-        .esim-widget-list {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-
-        .stretch-esim-list {
-          flex: 1;
-          justify-content: center;
-        }
-
-        .esim-pass-item {
-          background: #faf9f6;
-          border: 1px solid #ece8e0;
-          display: flex;
-          flex-direction: column;
-        }
-
-        .esim-pass-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-        }
-
-        .esim-country-info {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          font-size: 11.5px;
-        }
-
-        .esim-status-pill {
-          padding: 2px 7px;
-          border-radius: 999px;
-          background: #e9f8f0;
-          color: var(--green);
-          font-size: 9px;
-          font-weight: 750;
-        }
-
-        .esim-status-pill.expired {
-          background: #fff0ed;
-          color: var(--red);
-        }
-
-        .esim-progress-info {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          font-size: 10px;
-          color: var(--muted);
-        }
-
-        .esim-progress-bar-bg {
-          width: 100%;
-          height: 5px;
-          border-radius: 999px;
-          background: #eae5dc;
-          overflow: hidden;
-        }
-
-        .esim-progress-bar-fill {
-          height: 100%;
-          background: var(--brown);
-          border-radius: 999px;
-        }
-
-        .compact-esim-item {
-          padding: 10px 12px !important;
-          border-radius: 10px !important;
-          gap: 6px !important;
-        }
-
         .compact-empty {
           padding: 12px 6px !important;
           font-size: 11px !important;
-        }
-
-        .compact-empty-esim {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          padding: 10px 12px;
-          border-radius: 10px;
-          background: #faf9f6;
-          border: 1px dashed #e3ddd2;
-          margin-top: auto;
-        }
-
-        .compact-empty-esim > div:nth-child(2) {
-          flex: 1;
-          min-width: 0;
-        }
-
-        .compact-empty-esim strong {
-          display: block;
-          font-size: 11px;
-          color: #2d323b;
-        }
-
-        .compact-empty-esim p {
-          margin: 1px 0 0;
-          font-size: 10px;
-          color: var(--muted);
-        }
-
-        .empty-esim-icon {
-          width: 30px;
-          height: 30px;
-          border-radius: 8px;
-          background: #f3ece2;
-          color: var(--brown);
-          display: grid;
-          place-items: center;
-          flex-shrink: 0;
-        }
-
-        .compact-inline-cta {
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-          padding: 6px 10px;
-          border-radius: 8px;
-          background: var(--brown);
-          color: #fff;
-          font-size: 10.5px;
-          font-weight: 700;
-          white-space: nowrap;
-          flex-shrink: 0;
         }
 
         @media (max-width: 900px) {
@@ -2010,10 +1674,6 @@ export default function ToolsPage({
           .compact-calc-card {
             padding: 10px !important;
             border-radius: 11px !important;
-          }
-          .compact-empty-esim {
-            flex-direction: column;
-            align-items: flex-start;
           }
         }
       `}</style>

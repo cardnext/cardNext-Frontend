@@ -11,6 +11,8 @@ import {
   Coins,
   Package,
   Mail,
+  Ticket,
+  Lock,
   RefreshCw,
   ExternalLink,
   LogOut,
@@ -476,11 +478,17 @@ function formatClockTime(dateInput = Date.now()) {
   });
 }
 
+function formatShortTime(dateInput = Date.now()) {
+  const parsed = new Date(dateInput);
+  if (Number.isNaN(parsed.getTime())) return 'Just now';
+  return parsed.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function buildProductDefinitions() {
   const storedUserId = readStoredUserId();
-  const walletBalanceRoute = storedUserId
-    ? `/api/wallet/balance/${encodeURIComponent(storedUserId)}`
-    : null;
   const ziiropayCardsRoute = storedUserId
     ? `/api/wallet/ziiropay/cards/${encodeURIComponent(storedUserId)}`
     : null;
@@ -515,7 +523,6 @@ function buildProductDefinitions() {
       candidateRoutes: [
         '/api/wallet/fx-rate',
         '/api/wallet/banks',
-        ...(walletBalanceRoute ? [walletBalanceRoute] : []),
         '/api/kuda/banks',
         '/api/wallet',
       ],
@@ -587,9 +594,54 @@ function createInitialProductState() {
   }));
 }
 
+function normalizeTicketMessages(ticket) {
+  if (!ticket) return [];
+  const rawList = Array.isArray(ticket.replies) ? ticket.replies : [];
+  if (rawList.length > 0) {
+    return rawList.map((entry, idx) => ({
+      id: entry.id || `tmsg-${ticket.id}-${idx}`,
+      sender: entry.sender === 'support' || entry.sender === 'admin' ? 'admin' : 'user',
+      senderLabel:
+        entry.senderName ||
+        (entry.sender === 'support' || entry.sender === 'admin'
+          ? 'CardNext Support'
+          : ticket.fullName || ticket.email || 'User'),
+      text: entry.text || entry.message || '',
+      timestamp: formatShortTime(entry.createdAt || ticket.updatedAt || Date.now()),
+    }));
+  }
+
+  const fallback = [];
+  if (ticket.message) {
+    fallback.push({
+      id: `tinit-${ticket.id}`,
+      sender: 'user',
+      senderLabel: ticket.fullName || ticket.email || 'User',
+      text: ticket.message,
+      timestamp: formatShortTime(ticket.createdAt || Date.now()),
+    });
+  }
+  const latestReply = ticket.adminReply || ticket.admin_reply;
+  if (latestReply) {
+    fallback.push({
+      id: `treply-${ticket.id}`,
+      sender: 'admin',
+      senderLabel: 'CardNext Support',
+      text: latestReply,
+      timestamp: formatShortTime(ticket.updatedAt || Date.now()),
+    });
+  }
+  return fallback;
+}
+
 export default function AdminDashboard({ onLogout, onNavigateStore }) {
   const initialView = useMemo(() => readPersistedAdminView(), []);
   const [contacts, setContacts] = useState([]);
+  const [tickets, setTickets] = useState([]);
+  const [inboxSection, setInboxSection] = useState('all'); // 'all' | 'tickets' | 'chats'
+  const [ticketStatusFilter, setTicketStatusFilter] = useState('active'); // 'active' | 'all' | 'open' | 'in_progress' | 'resolved' | 'closed'
+  const [loadingTickets, setLoadingTickets] = useState(false);
+
   // Tabs: 'overview' | 'products' | 'giftcard-sell-config' | 'messages'
   const [activeTab, setActiveTab] = useState(initialView.activeTab);
   const [selectedProductView, setSelectedProductView] = useState(
@@ -627,8 +679,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
   const [fileName, setFileName] = useState('');
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
-  // Inline edit target on the exact giftcard sell view
-  // e.g. 'brand:apple', 'country:US', 'tier:r1', 'format:E-Code', 'method:code', 'rate:US'
   const [editingKey, setEditingKey] = useState(null);
   const [showAddBrandRow, setShowAddBrandRow] = useState(false);
   const [newBrandName, setNewBrandName] = useState('');
@@ -656,12 +706,16 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
   const [selectedChatIds, setSelectedChatIds] = useState([]);
   const [bulkActionMessage, setBulkActionMessage] = useState('');
 
-  // Interactive Chat Modal State & Lightbox
+  // Interactive Chat / Ticket Attention Modal State & Lightbox
+  // activeChatModalUser can be a visitor contact OR a support ticket object with _kind: 'ticket'
   const [activeChatModalUser, setActiveChatModalUser] = useState(null);
   const [modalMessages, setModalMessages] = useState([]);
   const [modalInputText, setModalInputText] = useState('');
   const [modalMediaFile, setModalMediaFile] = useState(null);
   const [modalMediaType, setModalMediaType] = useState(null);
+  const [modalTicketStatus, setModalTicketStatus] = useState('in_progress');
+  const [closeAfterSend, setCloseAfterSend] = useState(false);
+  const [isUpdatingTicketStatus, setIsUpdatingTicketStatus] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [isSendingModalMsg, setIsSendingModalMsg] = useState(false);
   const [replyingTo, setReplyingTo] = useState(null);
@@ -900,6 +954,45 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
     await Promise.all(PRODUCT_DEFINITIONS.map((p) => verifyProductApi(p.id)));
   }, [verifyProductApi]);
 
+  const fetchSupportTickets = useCallback(async (isPolling = false) => {
+    try {
+      if (!isPolling) setLoadingTickets(true);
+      const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`${API_BASE_URL}/api/support/tickets?all=true`, {
+        headers: authHeaders,
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      const list = Array.isArray(data?.tickets)
+        ? data.tickets
+        : Array.isArray(data)
+        ? data
+        : [];
+      setTickets(list);
+      setActiveChatModalUser((prev) => {
+        if (!prev || prev._kind !== 'ticket') return prev;
+        const fresh = list.find((t) => String(t.id) === String(prev.id));
+        if (!fresh) return prev;
+        const nextTicketModal = {
+          ...fresh,
+          _kind: 'ticket',
+          name: fresh.fullName || fresh.email || 'CardNext User',
+        };
+        setModalTicketStatus(
+          String(fresh.status || 'open').toLowerCase() === 'closed'
+            ? 'closed'
+            : String(fresh.status || 'in_progress').toLowerCase()
+        );
+        setModalMessages(normalizeTicketMessages(fresh));
+        return nextTicketModal;
+      });
+    } catch (err) {
+      if (!isPolling) console.error('Failed to load support tickets', err);
+    } finally {
+      if (!isPolling) setLoadingTickets(false);
+    }
+  }, [token]);
+
   const fetchContacts = useCallback(async () => {
     try {
       setLoadingInbox(true);
@@ -924,8 +1017,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
   useEffect(() => {
     fetchContacts();
+    fetchSupportTickets();
     verifyAllProducts();
-  }, [fetchContacts, verifyAllProducts]);
+  }, [fetchContacts, fetchSupportTickets, verifyAllProducts]);
 
   // Fetch remote sell config if available
   useEffect(() => {
@@ -977,7 +1071,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
     if (messageText) setConfigFeedback(messageText);
   };
 
-  // Calculations mirroring giftcardsell_2.jsx
   const activeBrand = useMemo(
     () => sellConfig.brands.find((b) => b.id === brandId) || null,
     [sellConfig.brands, brandId]
@@ -1034,7 +1127,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
     [currentCurrency]
   );
 
-  // Direct inline mutations on sellConfig
   const handleUpdateBrand = (id, patch) => {
     const nextBrands = sellConfig.brands.map((b) =>
       b.id === id ? { ...b, ...patch } : b
@@ -1157,10 +1249,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
   };
 
   const fetchModalChatHistory = useCallback(
-    async (contact, isPolling = false) => {
-      if (!contact) return;
+    async (target, isPolling = false) => {
+      if (!target || target._kind === 'ticket') return;
       const sessionId =
-        extractSessionId(contact.message) || `cn_user_${contact.id}`;
+        extractSessionId(target.message) || `cn_user_${target.id}`;
       try {
         const res = await fetch(
           `${API_BASE_URL}/api/messages/${encodeURIComponent(sessionId)}`
@@ -1198,31 +1290,53 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
   useEffect(() => {
     let interval = null;
     if (activeChatModalUser) {
-      fetchModalChatHistory(activeChatModalUser);
-      interval = setInterval(() => {
-        fetchModalChatHistory(activeChatModalUser, true);
-      }, 1500);
+      if (activeChatModalUser._kind === 'ticket') {
+        fetchSupportTickets(true);
+        interval = setInterval(() => {
+          fetchSupportTickets(true);
+        }, 2500);
+      } else {
+        fetchModalChatHistory(activeChatModalUser);
+        interval = setInterval(() => {
+          fetchModalChatHistory(activeChatModalUser, true);
+        }, 1500);
+      }
     }
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [activeChatModalUser, fetchModalChatHistory]);
+  }, [activeChatModalUser, fetchModalChatHistory, fetchSupportTickets]);
 
   useEffect(() => {
     if (activeTab !== 'messages') return undefined;
     let cancelled = false;
-    const refreshContacts = async () => {
+    const refreshInboxData = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/admin/contacts`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!cancelled && Array.isArray(data)) setContacts(data);
+        const [contRes, tickRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/admin/contacts`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          }),
+          fetch(`${API_BASE_URL}/api/support/tickets?all=true`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          }),
+        ]);
+        if (contRes.ok) {
+          const data = await contRes.json();
+          if (!cancelled && Array.isArray(data)) setContacts(data);
+        }
+        if (tickRes.ok) {
+          const tData = await tickRes.json().catch(() => null);
+          const list = Array.isArray(tData?.tickets)
+            ? tData.tickets
+            : Array.isArray(tData)
+            ? tData
+            : [];
+          if (!cancelled) setTickets(list);
+        }
       } catch {}
     };
-    refreshContacts();
-    const interval = setInterval(refreshContacts, 3000);
+    refreshInboxData();
+    const interval = setInterval(refreshInboxData, 3000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -1234,7 +1348,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
   }, [modalMessages]);
 
   const handleOpenChatModal = (contact) => {
-    setActiveChatModalUser(contact);
+    setActiveChatModalUser({ ...contact, _kind: 'visitor' });
+    setCloseAfterSend(false);
     setModalMessages([
       {
         id: 1,
@@ -1257,33 +1372,113 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
     fetchModalChatHistory(contact);
   };
 
+  const handleOpenTicketModal = async (ticket) => {
+    const currentStatus = String(ticket.status || 'open').toLowerCase();
+    const nextStatus = currentStatus === 'open' ? 'in_progress' : currentStatus;
+
+    setActiveChatModalUser({
+      ...ticket,
+      _kind: 'ticket',
+      name: ticket.fullName || ticket.email || 'CardNext User',
+      status: nextStatus,
+    });
+    setModalTicketStatus(nextStatus);
+    setCloseAfterSend(currentStatus === 'closed');
+    setModalMessages(normalizeTicketMessages(ticket));
+    setModalInputText('');
+    setModalMediaFile(null);
+    setModalMediaType(null);
+    setReplyingTo(null);
+    setShowEmojiPicker(false);
+
+    // Automatically mark an 'open' ticket as 'in_progress' when attended
+    if (currentStatus === 'open' && ticket.id) {
+      try {
+        await fetch(
+          `${API_BASE_URL}/api/support/tickets/${encodeURIComponent(ticket.id)}/status`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              status: 'in_progress',
+              senderName: adminName,
+            }),
+          }
+        );
+        fetchSupportTickets(true);
+      } catch {}
+    }
+  };
+
   const handleCloseChatModal = () => {
     setActiveChatModalUser(null);
     setModalMessages([]);
     setReplyingTo(null);
     setLightboxImg(null);
+    setCloseAfterSend(false);
+  };
+
+  const handleUpdateModalTicketStatus = async (targetStatus) => {
+    if (!activeChatModalUser || activeChatModalUser._kind !== 'ticket' || !activeChatModalUser.id) {
+      return;
+    }
+    setIsUpdatingTicketStatus(true);
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/support/tickets/${encodeURIComponent(activeChatModalUser.id)}/status`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            status: targetStatus,
+            senderName: adminName,
+          }),
+        }
+      );
+      if (res.ok) {
+        setModalTicketStatus(targetStatus);
+        setCloseAfterSend(targetStatus === 'closed');
+        setActiveChatModalUser((prev) =>
+          prev ? { ...prev, status: targetStatus } : prev
+        );
+        setTickets((prev) =>
+          prev.map((item) =>
+            String(item.id) === String(activeChatModalUser.id)
+              ? { ...item, status: targetStatus }
+              : item
+          )
+        );
+      }
+    } catch (err) {
+      console.error('Failed to update ticket status', err);
+    } finally {
+      setIsUpdatingTicketStatus(false);
+    }
   };
 
   const handleSendModalMessage = async () => {
-    if ((!modalInputText.trim() && !modalMediaFile) || !activeChatModalUser)
+    if ((!modalInputText.trim() && !modalMediaFile && !closeAfterSend) || !activeChatModalUser)
       return;
 
     setIsSendingModalMsg(true);
-    const sessionId =
-      extractSessionId(activeChatModalUser.message) ||
-      `cn_user_${activeChatModalUser.id}`;
 
-    let messageContent = modalInputText;
+    let messageContent = modalInputText.trim();
 
-    if (replyingTo) {
+    if (replyingTo && messageContent) {
       const snippet =
         replyingTo.text.length > 60
           ? `${replyingTo.text.substring(0, 60)}...`
           : replyingTo.text;
       const replyAuthor =
         replyingTo.sender === 'admin'
-          ? 'CardNext Admin'
-          : activeChatModalUser.name || 'Visitor';
+          ? adminName || 'CardNext Support'
+          : activeChatModalUser.name || activeChatModalUser.email || 'User';
       messageContent = `[QUOTED_REPLY(${replyAuthor})]: ${snippet}\n${messageContent}`;
       setReplyingTo(null);
     }
@@ -1293,8 +1488,77 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         modalMediaType === 'video'
           ? '[VIDEO_ATTACHMENT]: '
           : '[IMAGE_ATTACHMENT]: ';
-      messageContent = `${prefix}${modalMediaFile.url}\n${messageContent}`;
+      messageContent = `${prefix}${modalMediaFile.url}${
+        messageContent ? `\n${messageContent}` : ''
+      }`;
     }
+
+    const finalStatus = closeAfterSend
+      ? 'closed'
+      : modalTicketStatus === 'open'
+      ? 'in_progress'
+      : modalTicketStatus;
+
+    if (activeChatModalUser._kind === 'ticket') {
+      const optimisticMsg = {
+        id: `t-optimistic-${Date.now()}`,
+        sender: 'admin',
+        senderLabel: adminName || 'CardNext Support',
+        text: messageContent || 'Ticket status updated.',
+        timestamp: formatShortTime(Date.now()),
+      };
+      if (messageContent) {
+        setModalMessages((prev) => [...prev, optimisticMsg]);
+      }
+      setModalInputText('');
+      setModalMediaFile(null);
+      setModalMediaType(null);
+      setShowEmojiPicker(false);
+
+      try {
+        const res = await fetch(
+          `${API_BASE_URL}/api/support/tickets/${encodeURIComponent(activeChatModalUser.id)}/reply`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              reply: messageContent,
+              status: finalStatus,
+              closeTicket: closeAfterSend,
+              senderName: adminName || 'CardNext Support',
+            }),
+          }
+        );
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          const updatedTicket = data?.ticket;
+          setModalTicketStatus(updatedTicket?.status || finalStatus);
+          setActiveChatModalUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: updatedTicket?.status || finalStatus,
+                  adminReply: messageContent || prev.adminReply,
+                  replies: updatedTicket?.replies || prev.replies,
+                }
+              : prev
+          );
+          await fetchSupportTickets(true);
+        }
+      } catch (err) {
+        console.error('Failed to send ticket reply', err);
+      } finally {
+        setIsSendingModalMsg(false);
+      }
+      return;
+    }
+
+    const sessionId =
+      extractSessionId(activeChatModalUser.message) ||
+      `cn_user_${activeChatModalUser.id}`;
 
     const newMsg = {
       id: Date.now(),
@@ -1393,6 +1657,26 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
     if (selectedProductView === 'all') return products;
     return products.filter((p) => p.id === selectedProductView);
   }, [products, selectedProductView]);
+
+  const openTicketCount = useMemo(
+    () =>
+      tickets.filter(
+        (t) => String(t.status || 'open').toLowerCase() !== 'closed'
+      ).length,
+    [tickets]
+  );
+
+  const filteredTickets = useMemo(() => {
+    if (ticketStatusFilter === 'all') return tickets;
+    if (ticketStatusFilter === 'active') {
+      return tickets.filter(
+        (t) => String(t.status || 'open').toLowerCase() !== 'closed'
+      );
+    }
+    return tickets.filter(
+      (t) => String(t.status || 'open').toLowerCase() === ticketStatusFilter
+    );
+  }, [ticketStatusFilter, tickets]);
 
   const chatContacts = useMemo(() => {
     const groups = new Map();
@@ -1525,14 +1809,16 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
       ? 'Gift Card Sell · Live UI Editor'
       : activeTab === 'products'
       ? 'Travel · eSIM · Wallet · Cards · Gift Cards · Bills · Crypto'
-      : 'Inbox';
+      : 'Inbox & Support Tickets';
 
   const pageSubtitle =
     activeTab === 'messages'
-      ? 'Conversations grouped by visitor or session. New messages refresh automatically.'
+      ? 'Attend support tickets, reply in-thread, close tickets, and chat with visitors in real time.'
       : activeTab === 'giftcard-sell-config'
       ? 'Exact replica of Gift Card Sell UI — open any dropdown or click an edit pencil to modify cards, countries, rates, tiers, or options directly on the view.'
       : 'Separate product views with accurate live API connection checks and loading telemetry.';
+
+  const isTicketModal = activeChatModalUser?._kind === 'ticket';
 
   return (
     <div className="cn-admin-shell">
@@ -1635,7 +1921,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           font-variant-numeric: tabular-nums lining-nums;
         }
 
-        /* Sidebar */
         .cn-sidebar-desktop {
           width: 254px;
           flex-shrink: 0;
@@ -1826,7 +2111,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           background: #ffe4e2;
         }
 
-        /* Mobile Drawer */
         .cn-mobile-drawer-backdrop {
           position: fixed;
           inset: 0;
@@ -1850,7 +2134,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2);
         }
 
-        /* Main Area */
         .cn-main {
           flex: 1;
           min-width: 0;
@@ -1998,6 +2281,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           background: #f3efe8;
         }
 
+        .cn-secondary-btn.is-selected {
+          background: #3d1f10;
+          color: #f3c77c;
+          border-color: #3d1f10;
+        }
+
         .cn-danger-btn {
           height: 34px;
           padding: 0 11px;
@@ -2053,7 +2342,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           background: #ffe4e2;
         }
 
-        /* Banner & Product API Grid */
         .cn-banner {
           background: linear-gradient(135deg, #3d1f10 0%, #713b17 58%, #8c522b 100%);
           color: #ffffff;
@@ -2195,7 +2483,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           border: 1px solid #e2ddd4;
         }
 
-        /* Exact GiftCardSell UI Replica Styles (gcs-*) */
+        /* GiftCardSell UI Replica Styles */
         .gcs-compact-page {
           display: flex;
           flex-direction: column;
@@ -2277,15 +2565,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         .gcs-pill-icon.wallet-ic { color: #f3c77c; }
-
         .gcs-pill-label { font-weight: 900; color: #3d1f10; }
-
-        .gcs-pill-caret {
-          color: #3d1f10;
-          flex-shrink: 0;
-          transition: transform 0.2s ease;
-        }
-
+        .gcs-pill-caret { color: #3d1f10; flex-shrink: 0; transition: transform 0.2s ease; }
         .gcs-pill-caret.rot-180 { transform: rotate(180deg); }
 
         .gcs-wallet-copy {
@@ -2297,13 +2578,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           overflow: hidden;
         }
 
-        .gcs-wallet-prefix {
-          font-size: 10.5px;
-          font-weight: 750;
-          color: #f3e2c8;
-          flex-shrink: 0;
-        }
-
+        .gcs-wallet-prefix { font-size: 10.5px; font-weight: 750; color: #f3e2c8; flex-shrink: 0; }
         .gcs-pill.wallet strong {
           font-size: 12.5px;
           font-weight: 950;
@@ -2313,12 +2588,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         .gcs-flow-col { display: flex; flex-direction: column; gap: 11px; }
-
-        .gcs-centered-flow {
-          width: 100%;
-          max-width: 540px;
-          margin: 0 auto;
-        }
+        .gcs-centered-flow { width: 100%; max-width: 540px; margin: 0 auto; }
 
         .gcs-step-box {
           padding: 15px 16px;
@@ -2354,13 +2624,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           letter-spacing: 0.4px;
         }
 
-        .gcs-step-title {
-          font-size: 12.5px;
-          font-weight: 900;
-          color: #3d1f10;
-          margin: 0;
-        }
-
+        .gcs-step-title { font-size: 12.5px; font-weight: 900; color: #3d1f10; margin: 0; }
         .gcs-step-title span { color: #713b17; }
 
         .gcs-dd-wrap { position: relative; width: 100%; }
@@ -2383,16 +2647,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           transition: all 0.18s ease;
         }
 
-        .gcs-dd-trigger:hover {
-          border-color: #713b17;
-          background: #fff;
-        }
-
-        .gcs-dd-trigger.filled {
-          background: #fff;
-          border-color: #8c522b;
-        }
-
+        .gcs-dd-trigger:hover { border-color: #713b17; background: #fff; }
+        .gcs-dd-trigger.filled { background: #fff; border-color: #8c522b; }
         .gcs-dd-trigger.open {
           border-color: #3d1f10;
           background: #fff;
@@ -2433,12 +2689,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           white-space: nowrap;
         }
 
-        .gcs-dd-caret {
-          color: #3d1f10;
-          flex-shrink: 0;
-          transition: transform 0.2s ease;
-        }
-
+        .gcs-dd-caret { color: #3d1f10; flex-shrink: 0; transition: transform 0.2s ease; }
         .gcs-dd-caret.rot-180 { transform: rotate(180deg); }
 
         .gcs-dd-menu {
@@ -2490,9 +2741,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         .gcs-dd-opt-row:hover,
-        .gcs-dd-opt-row.active {
-          background: #f5ece0;
-        }
+        .gcs-dd-opt-row.active { background: #f5ece0; }
 
         .gcs-dd-opt-pick {
           flex: 1;
@@ -2509,14 +2758,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           padding: 2px 0;
         }
 
-        .gcs-dd-row-left {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          min-width: 0;
-          flex: 1;
-        }
-
+        .gcs-dd-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
         .gcs-dd-row-left strong {
           overflow: hidden;
           text-overflow: ellipsis;
@@ -2773,12 +3015,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           color: #fff4e4;
         }
 
-        .gcs-history-toggle-left {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          min-width: 0;
-        }
+        .gcs-history-toggle-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 
         .gcs-history-icon-badge {
           width: 32px;
@@ -2797,37 +3034,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           color: #f3c77c;
         }
 
-        .gcs-history-title-group {
-          display: flex;
-          flex-direction: column;
-          gap: 1px;
-          min-width: 0;
-        }
+        .gcs-history-title-group { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+        .gcs-history-title-group strong { font-size: 12px; font-weight: 950; color: inherit; line-height: 1.2; }
+        .gcs-history-title-group small { font-size: 10px; font-weight: 750; color: #713b17; line-height: 1.2; }
+        .gcs-history-toggle.open .gcs-history-title-group small { color: #f3c77c; }
 
-        .gcs-history-title-group strong {
-          font-size: 12px;
-          font-weight: 950;
-          color: inherit;
-          line-height: 1.2;
-        }
-
-        .gcs-history-title-group small {
-          font-size: 10px;
-          font-weight: 750;
-          color: #713b17;
-          line-height: 1.2;
-        }
-
-        .gcs-history-toggle.open .gcs-history-title-group small {
-          color: #f3c77c;
-        }
-
-        .gcs-history-toggle-right {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          flex-shrink: 0;
-        }
+        .gcs-history-toggle-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
         .gcs-count-pill {
           padding: 3px 9px;
@@ -2864,11 +3076,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           transform: rotate(180deg);
         }
 
-        .gcs-history-drawer {
-          margin-top: 10px;
-          padding-top: 10px;
-          border-top: 1px dashed #d8c3a8;
-        }
+        .gcs-history-drawer { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #d8c3a8; }
 
         .gcs-empty-state {
           padding: 14px 8px;
@@ -2879,13 +3087,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         @media (max-width: 600px) {
-          .gcs-status-bar {
-            max-width: 100%;
-            flex-wrap: wrap;
-            gap: 6px;
-            padding: 6px 7px;
-            border-radius: 12px;
-          }
+          .gcs-status-bar { max-width: 100%; flex-wrap: wrap; gap: 6px; padding: 6px 7px; border-radius: 12px; }
           .gcs-centered-flow { max-width: 100%; }
           .gcs-step-box { padding: 11px 12px; border-radius: 12px; }
           .gcs-dd-trigger { height: 40px; font-size: 11.5px; }
@@ -2893,7 +3095,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           .gcs-tier-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
 
-        /* Inbox & Chat Modal */
+        /* Inbox, Tickets & Chat Modal */
         .cn-inbox-card {
           background: var(--cn-card);
           border: 1px solid var(--cn-border);
@@ -2911,6 +3113,20 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: space-between;
           gap: 12px;
+        }
+
+        .cn-section-label-bar {
+          padding: 10px 18px;
+          background: #faf7f2;
+          border-bottom: 1px solid var(--cn-border);
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 11px;
+          font-weight: 800;
+          color: #3d1f10;
         }
 
         .cn-chat-row {
@@ -2945,6 +3161,40 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           flex-shrink: 0;
         }
 
+        .cn-avatar-circle.ticket-av {
+          border-radius: 13px;
+          background: linear-gradient(145deg, #713b17, #2b150b);
+          color: #f3c77c;
+        }
+
+        .cn-status-chip {
+          font-size: 9.5px;
+          font-weight: 800;
+          text-transform: uppercase;
+          padding: 2px 8px;
+          border-radius: 999px;
+          letter-spacing: 0.4px;
+        }
+
+        .cn-status-chip.open {
+          background: #fff2d6;
+          color: #8c522b;
+          border: 1px solid #edd39c;
+        }
+
+        .cn-status-chip.in_progress {
+          background: #e6f0ff;
+          color: #1d4ed8;
+          border: 1px solid #bfd7fe;
+        }
+
+        .cn-status-chip.resolved,
+        .cn-status-chip.closed {
+          background: #e9f8f0;
+          color: #139768;
+          border: 1px solid #bcead3;
+        }
+
         .cn-modal-backdrop {
           position: fixed;
           inset: 0;
@@ -2959,9 +3209,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
         .cn-chat-modal {
           width: 100%;
-          max-width: 760px;
-          height: 86vh;
-          min-height: 500px;
+          max-width: 780px;
+          height: 88vh;
+          min-height: 520px;
           background: #ffffff;
           border: 1px solid var(--cn-border);
           border-radius: 18px;
@@ -2969,6 +3219,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           flex-direction: column;
           overflow: hidden;
           box-shadow: 0 24px 72px rgba(20, 14, 8, 0.28);
+          position: relative;
         }
 
         @media (max-width: 639px) {
@@ -3150,7 +3401,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         </div>
       )}
 
-      {/* Interactive Chat Modal */}
+      {/* Interactive Chat & Ticket Attention Modal */}
       {activeChatModalUser && (
         <div className="cn-modal-backdrop">
           <div className="cn-chat-modal">
@@ -3160,9 +3411,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 background: 'var(--cn-surface-warm)',
                 borderBottom: '1px solid var(--cn-border)',
                 display: 'flex',
+                flexWrap: 'wrap',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 12,
+                gap: 10,
               }}
             >
               <div
@@ -3171,81 +3423,150 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   alignItems: 'center',
                   gap: 12,
                   minWidth: 0,
+                  flex: 1,
                 }}
               >
-                <div className="cn-avatar-circle">
-                  {(activeChatModalUser.name ||
-                    activeChatModalUser.email ||
-                    'V')
-                    .trim()
-                    .split(/\s+/)
-                    .slice(0, 2)
-                    .map((p) => p.charAt(0))
-                    .join('')
-                    .toUpperCase()}
+                <div
+                  className={`cn-avatar-circle ${
+                    isTicketModal ? 'ticket-av' : ''
+                  }`}
+                >
+                  {isTicketModal ? (
+                    <Ticket size={18} />
+                  ) : (
+                    (activeChatModalUser.name ||
+                      activeChatModalUser.email ||
+                      'V')
+                      .trim()
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((p) => p.charAt(0))
+                      .join('')
+                      .toUpperCase()
+                  )}
                 </div>
                 <div style={{ minWidth: 0 }}>
-                  <h3
+                  <div
                     style={{
-                      margin: 0,
-                      fontSize: 14,
-                      fontWeight: 800,
                       display: 'flex',
                       alignItems: 'center',
                       gap: 8,
+                      flexWrap: 'wrap',
                     }}
                   >
-                    <span
+                    <h3
                       style={{
+                        margin: 0,
+                        fontSize: 14,
+                        fontWeight: 850,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {activeChatModalUser.name ||
-                        activeChatModalUser.email ||
-                        'Site Visitor'}
-                    </span>
-                    <span
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: '50%',
-                        background: 'var(--cn-green)',
-                        display: 'inline-block',
-                      }}
-                    />
-                  </h3>
+                      {isTicketModal
+                        ? `${
+                            activeChatModalUser.ticketCode ||
+                            activeChatModalUser.ticket_code ||
+                            `#CN-${activeChatModalUser.id}`
+                          } · ${activeChatModalUser.subject || 'Support Ticket'}`
+                        : activeChatModalUser.name ||
+                          activeChatModalUser.email ||
+                          'Site Visitor'}
+                    </h3>
+                    {isTicketModal && (
+                      <span
+                        className={`cn-status-chip ${String(
+                          modalTicketStatus || 'open'
+                        ).toLowerCase()}`}
+                      >
+                        {String(modalTicketStatus || 'open').replace('_', ' ')}
+                      </span>
+                    )}
+                  </div>
                   <p
                     style={{
                       margin: '2px 0 0',
                       fontSize: 11,
                       color: '#8c522b',
-                      fontWeight: 600,
+                      fontWeight: 650,
                     }}
                   >
-                    {activeChatModalUser.email || 'Website visitor'} · Client
-                    inquiry
+                    {isTicketModal
+                      ? `${
+                          activeChatModalUser.fullName || 'CardNext User'
+                        } (${activeChatModalUser.email || 'No email'}) · ${
+                          activeChatModalUser.category || 'General'
+                        }`
+                      : `${
+                          activeChatModalUser.email || 'Website visitor'
+                        } · Client inquiry`}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleCloseChatModal}
-                aria-label="Close conversation"
+
+              <div
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: '#ffffff',
-                  border: '1px solid var(--cn-border)',
-                  color: '#202633',
-                  display: 'grid',
-                  placeItems: 'center',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
                 }}
               >
-                <X size={16} />
-              </button>
+                {isTicketModal && (
+                  <>
+                    <select
+                      aria-label="Ticket status"
+                      value={modalTicketStatus}
+                      disabled={isUpdatingTicketStatus}
+                      onChange={(e) =>
+                        handleUpdateModalTicketStatus(e.target.value)
+                      }
+                      style={{
+                        height: 34,
+                        padding: '0 10px',
+                        fontSize: 11.5,
+                        fontWeight: 750,
+                      }}
+                    >
+                      <option value="open">Open</option>
+                      <option value="in_progress">In Progress</option>
+                      <option value="resolved">Resolved</option>
+                      <option value="closed">Closed</option>
+                    </select>
+
+                    {modalTicketStatus !== 'closed' && (
+                      <button
+                        type="button"
+                        disabled={isUpdatingTicketStatus}
+                        onClick={() => handleUpdateModalTicketStatus('closed')}
+                        className="cn-secondary-btn"
+                      >
+                        <Lock size={12} />
+                        <span>Close Ticket</span>
+                      </button>
+                    )}
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleCloseChatModal}
+                  aria-label="Close conversation"
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    background: '#ffffff',
+                    border: '1px solid var(--cn-border)',
+                    color: '#202633',
+                    display: 'grid',
+                    placeItems: 'center',
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
             <div
@@ -3289,12 +3610,18 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       <div
                         style={{
                           fontSize: 10,
-                          opacity: 0.75,
+                          opacity: 0.78,
                           marginBottom: 4,
-                          textAlign: 'right',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 10,
                         }}
                       >
-                        {msg.timestamp || 'Just now'}
+                        <span>
+                          {msg.senderLabel ||
+                            (isAdmin ? 'CardNext Admin' : 'User')}
+                        </span>
+                        <span>{msg.timestamp || 'Just now'}</span>
                       </div>
                       <p
                         style={{
@@ -3330,21 +3657,23 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                         >
                           <CornerUpLeft size={11} /> Reply
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMessage(msg.id)}
-                          style={{
-                            background: 'transparent',
-                            color: isAdmin ? '#ffd4d1' : '#c53030',
-                            fontWeight: 700,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 3,
-                            padding: 0,
-                          }}
-                        >
-                          <Trash2 size={11} /> Delete
-                        </button>
+                        {!isTicketModal && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMessage(msg.id)}
+                            style={{
+                              background: 'transparent',
+                              color: isAdmin ? '#ffd4d1' : '#c53030',
+                              fontWeight: 700,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                              padding: 0,
+                            }}
+                          >
+                            <Trash2 size={11} /> Delete
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -3474,6 +3803,42 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
               </div>
             )}
 
+            {isTicketModal && (
+              <div
+                style={{
+                  padding: '7px 16px',
+                  background: '#faf7f2',
+                  borderTop: '1px solid var(--cn-border)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  fontSize: 11,
+                }}
+              >
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontWeight: 750,
+                    color: '#3d1f10',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={closeAfterSend}
+                    onChange={(e) => setCloseAfterSend(e.target.checked)}
+                  />
+                  <span>Close ticket after sending response</span>
+                </label>
+                <span style={{ color: '#858b95' }}>
+                  Replies sync to ticket thread &amp; user notifications
+                </span>
+              </div>
+            )}
+
             <div
               style={{
                 padding: '12px 16px',
@@ -3546,11 +3911,19 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleSendModalMessage();
                 }}
-                placeholder={`Message ${
-                  activeChatModalUser.name ||
-                  activeChatModalUser.email ||
-                  'Site Visitor'
-                }...`}
+                placeholder={
+                  isTicketModal
+                    ? `Reply to ${
+                        activeChatModalUser.fullName ||
+                        activeChatModalUser.email ||
+                        'user'
+                      }'s ticket...`
+                    : `Message ${
+                        activeChatModalUser.name ||
+                        activeChatModalUser.email ||
+                        'Site Visitor'
+                      }...`
+                }
                 style={{
                   flex: 1,
                   height: 40,
@@ -3564,13 +3937,21 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 onClick={handleSendModalMessage}
                 disabled={
                   isSendingModalMsg ||
-                  (!modalInputText.trim() && !modalMediaFile)
+                  (!modalInputText.trim() &&
+                    !modalMediaFile &&
+                    !(isTicketModal && closeAfterSend))
                 }
                 className="cn-primary-btn"
                 style={{ height: 40 }}
               >
                 <Send size={14} />
-                <span>{isSendingModalMsg ? 'Sending...' : 'Send'}</span>
+                <span>
+                  {isSendingModalMsg
+                    ? 'Sending...'
+                    : isTicketModal && closeAfterSend && !modalInputText.trim()
+                    ? 'Close Ticket'
+                    : 'Send'}
+                </span>
               </button>
             </div>
           </div>
@@ -3695,11 +4076,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
             >
               <span className="cn-nav-left">
                 <Mail size={16} />
-                <span>Inbox</span>
+                <span>Inbox &amp; Tickets</span>
               </span>
-              {contacts.length > 0 && (
+              {(openTicketCount > 0 || chatContacts.length > 0) && (
                 <span className="cn-nav-pill tabular-nums">
-                  {contacts.length}
+                  {openTicketCount + chatContacts.length}
                 </span>
               )}
             </button>
@@ -3855,11 +4236,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 >
                   <span className="cn-nav-left">
                     <Mail size={16} />
-                    <span>Inbox</span>
+                    <span>Inbox &amp; Tickets</span>
                   </span>
-                  {contacts.length > 0 && (
+                  {(openTicketCount > 0 || chatContacts.length > 0) && (
                     <span className="cn-nav-pill tabular-nums">
-                      {contacts.length}
+                      {openTicketCount + chatContacts.length}
                     </span>
                   )}
                 </button>
@@ -3928,13 +4309,17 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 type="button"
                 onClick={() => setActiveTab('messages')}
                 className="cn-icon-btn"
-                aria-label={`Open messages, ${chatContacts.length} conversations`}
+                aria-label={`Open messages and tickets, ${
+                  openTicketCount + chatContacts.length
+                } active items`}
               >
                 <Mail size={15} />
                 <span>Inbox</span>
-                {chatContacts.length > 0 && (
+                {openTicketCount + chatContacts.length > 0 && (
                   <span className="cn-badge-dot tabular-nums">
-                    {chatContacts.length > 99 ? '99+' : chatContacts.length}
+                    {openTicketCount + chatContacts.length > 99
+                      ? '99+'
+                      : openTicketCount + chatContacts.length}
                   </span>
                 )}
               </button>
@@ -3943,6 +4328,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 type="button"
                 onClick={() => {
                   fetchContacts();
+                  fetchSupportTickets();
                   verifyAllProducts();
                 }}
                 disabled={anyLoading}
@@ -4334,7 +4720,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 </div>
               )}
 
-              {/* Top Status Bar: Display Currency Pill + Wallet Pill + Reset */}
               <div
                 className="gcs-top-bar"
                 style={{ zIndex: isCurrencyDropdownOpen ? 500 : 30 }}
@@ -4584,7 +4969,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                               <button
                                 type="submit"
                                 className="cn-primary-btn"
-                                style={{ height: 28, padding: '0 10px', fontSize: 11 }}
+                                style={{
+                                  height: 28,
+                                  padding: '0 10px',
+                                  fontSize: 11,
+                                }}
                               >
                                 Add
                               </button>
@@ -4916,7 +5305,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                               <button
                                 type="submit"
                                 className="cn-primary-btn"
-                                style={{ height: 28, padding: '0 10px', fontSize: 11 }}
+                                style={{
+                                  height: 28,
+                                  padding: '0 10px',
+                                  fontSize: 11,
+                                }}
                               >
                                 Add
                               </button>
@@ -5107,7 +5500,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   </div>
                 </section>
 
-                {/* STEP 03 · Card & Submission Details (Rendered directly on view with inline edit controls) */}
+                {/* STEP 03 · Card & Submission Details */}
                 <div className="gcs-step-box" style={{ zIndex: 10 }}>
                   <div className="gcs-step-header">
                     <span className="gcs-step-num">03</span>
@@ -5189,7 +5582,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       </div>
 
                       <div>
-                        <label htmlFor="admin-gcs-amount" className="gcs-sub-label">
+                        <label
+                          htmlFor="admin-gcs-amount"
+                          className="gcs-sub-label"
+                        >
                           <span>
                             Amount ({activeCountry?.currency || 'USD'}) <span>*</span>
                           </span>
@@ -5346,7 +5742,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
                     {method === 'code' && (
                       <div className="gcs-field-block">
-                        <label htmlFor="admin-gcs-code" className="gcs-sub-label">
+                        <label
+                          htmlFor="admin-gcs-code"
+                          className="gcs-sub-label"
+                        >
                           <span>Gift Card Code</span>
                         </label>
                         <input
@@ -5363,7 +5762,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                     <div className="gcs-field-block">
                       <label className="gcs-sub-label">
                         <span>
-                          Upload File {method === 'upload' ? '(Required)' : '(Optional)'}
+                          Upload File{' '}
+                          {method === 'upload' ? '(Required)' : '(Optional)'}
                         </span>
                       </label>
                       <button
@@ -5447,13 +5847,13 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
             </div>
           )}
 
-          {/* Inbox Tab */}
+          {/* Inbox & Support Tickets Tab */}
           {activeTab === 'messages' && (
             <section className="cn-inbox-card">
               <div className="cn-inbox-header">
                 <div>
                   <h2 style={{ margin: 0, fontSize: 16, fontWeight: 850 }}>
-                    Messages
+                    Support Tickets &amp; Visitor Chats
                   </h2>
                   <p
                     style={{
@@ -5462,8 +5862,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       color: '#858b95',
                     }}
                   >
-                    Conversations grouped by visitor or session. New messages
-                    refresh automatically.
+                    Click any ticket or visitor chat to open the conversation,
+                    reply to users, change status, or close tickets.
                   </p>
                 </div>
 
@@ -5477,263 +5877,545 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 >
                   <button
                     type="button"
-                    onClick={() =>
-                      setSelectedChatIds(
+                    onClick={() => setInboxSection('all')}
+                    className={`cn-secondary-btn ${
+                      inboxSection === 'all' ? 'is-selected' : ''
+                    }`}
+                  >
+                    All ({tickets.length + chatContacts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInboxSection('tickets')}
+                    className={`cn-secondary-btn ${
+                      inboxSection === 'tickets' ? 'is-selected' : ''
+                    }`}
+                  >
+                    <Ticket size={13} />
+                    <span>Tickets ({tickets.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInboxSection('chats')}
+                    className={`cn-secondary-btn ${
+                      inboxSection === 'chats' ? 'is-selected' : ''
+                    }`}
+                  >
+                    <Mail size={13} />
+                    <span>Visitor Chats ({chatContacts.length})</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Support Tickets Queue */}
+              {(inboxSection === 'all' || inboxSection === 'tickets') && (
+                <>
+                  <div className="cn-section-label-bar">
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <Ticket size={14} />
+                      <span>
+                        Support Tickets ({filteredTickets.length} shown ·{' '}
+                        {openTicketCount} open/active)
+                      </span>
+                    </span>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      {[
+                        { id: 'active', label: 'Active' },
+                        { id: 'open', label: 'Open' },
+                        { id: 'in_progress', label: 'In Progress' },
+                        { id: 'resolved', label: 'Resolved' },
+                        { id: 'closed', label: 'Closed' },
+                        { id: 'all', label: 'All' },
+                      ].map((flt) => (
+                        <button
+                          key={flt.id}
+                          type="button"
+                          onClick={() => setTicketStatusFilter(flt.id)}
+                          className={`cn-secondary-btn ${
+                            ticketStatusFilter === flt.id ? 'is-selected' : ''
+                          }`}
+                          style={{ height: 28, padding: '0 9px', fontSize: 10.5 }}
+                        >
+                          {flt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {loadingTickets && tickets.length === 0 ? (
+                    <div
+                      style={{
+                        textAlign: 'center',
+                        padding: '28px 20px',
+                        color: '#858b95',
+                        fontSize: 12.5,
+                        borderBottom: '1px solid var(--cn-border)',
+                      }}
+                    >
+                      Loading support tickets...
+                    </div>
+                  ) : filteredTickets.length === 0 ? (
+                    <div
+                      style={{
+                        textAlign: 'center',
+                        padding: '28px 20px',
+                        color: '#858b95',
+                        fontSize: 12,
+                        borderBottom: '1px solid var(--cn-border)',
+                      }}
+                    >
+                      No tickets match the selected filter.
+                    </div>
+                  ) : (
+                    <div style={{ borderBottom: '1px solid var(--cn-border)' }}>
+                      {filteredTickets.map((t) => {
+                        const code =
+                          t.ticketCode || t.ticket_code || `#CN-${t.id}`;
+                        const status = String(t.status || 'open').toLowerCase();
+                        const replyCount = Array.isArray(t.replies)
+                          ? t.replies.length
+                          : t.adminReply || t.admin_reply
+                          ? 2
+                          : 1;
+                        return (
+                          <div
+                            key={t.id || code}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => handleOpenTicketModal(t)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleOpenTicketModal(t);
+                              }
+                            }}
+                            className="cn-chat-row"
+                          >
+                            <div className="cn-avatar-circle ticket-av">
+                              <Ticket size={18} />
+                            </div>
+
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  flexWrap: 'wrap',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                    minWidth: 0,
+                                  }}
+                                >
+                                  <strong
+                                    style={{
+                                      fontSize: 13.5,
+                                      fontWeight: 850,
+                                      color: '#713b17',
+                                    }}
+                                  >
+                                    {code.startsWith('#') ? code : `#${code}`}
+                                  </strong>
+                                  <strong
+                                    style={{
+                                      fontSize: 13.5,
+                                      fontWeight: 800,
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {t.subject || 'Support Request'}
+                                  </strong>
+                                  <span className={`cn-status-chip ${status}`}>
+                                    {status.replace('_', ' ')}
+                                  </span>
+                                </div>
+
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    color: '#858b95',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {formatShortTime(
+                                    t.updatedAt || t.createdAt || Date.now()
+                                  )}
+                                </span>
+                              </div>
+
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: 10,
+                                  marginTop: 4,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    fontSize: 12,
+                                    color: '#5b626d',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {t.adminReply ||
+                                    t.admin_reply ||
+                                    t.message ||
+                                    'Open ticket to reply'}
+                                </span>
+                                <span className="cn-pill cn-pill-gold tabular-nums">
+                                  {replyCount} msg
+                                </span>
+                              </div>
+
+                              <div
+                                style={{
+                                  fontSize: 10.5,
+                                  color: '#858b95',
+                                  marginTop: 4,
+                                }}
+                              >
+                                {t.fullName || 'CardNext User'} ({t.email}) ·{' '}
+                                {t.category || 'General'}
+                              </div>
+                            </div>
+
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleOpenTicketModal(t)}
+                                className="cn-secondary-btn"
+                              >
+                                <Send size={12} />
+                                <span>Attend</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* Visitor Live Chat Queue */}
+              {(inboxSection === 'all' || inboxSection === 'chats') && (
+                <>
+                  <div className="cn-section-label-bar">
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <Mail size={14} />
+                      <span>Visitor Chat Threads ({chatContacts.length})</span>
+                    </span>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedChatIds(
+                            chatContacts.every((item) =>
+                              selectedChatIds.some(
+                                (id) => String(id) === String(item.id)
+                              )
+                            )
+                              ? selectedChatIds.filter(
+                                  (id) =>
+                                    !chatContacts.some(
+                                      (item) => String(item.id) === String(id)
+                                    )
+                                )
+                              : Array.from(
+                                  new Set([
+                                    ...selectedChatIds,
+                                    ...chatContacts.map((item) => item.id),
+                                  ])
+                                )
+                          )
+                        }
+                        className="cn-secondary-btn"
+                        style={{ height: 28, padding: '0 9px', fontSize: 10.5 }}
+                      >
+                        {chatContacts.length > 0 &&
                         chatContacts.every((item) =>
                           selectedChatIds.some(
                             (id) => String(id) === String(item.id)
                           )
                         )
-                          ? selectedChatIds.filter(
-                              (id) =>
-                                !chatContacts.some(
-                                  (item) => String(item.id) === String(id)
-                                )
-                            )
-                          : Array.from(
-                              new Set([
-                                ...selectedChatIds,
-                                ...chatContacts.map((item) => item.id),
-                              ])
-                            )
-                      )
-                    }
-                    className="cn-secondary-btn"
-                  >
-                    {chatContacts.length > 0 &&
-                    chatContacts.every((item) =>
-                      selectedChatIds.some(
-                        (id) => String(id) === String(item.id)
-                      )
-                    )
-                      ? 'Deselect all'
-                      : 'Select all'}
-                  </button>
+                          ? 'Deselect all'
+                          : 'Select all'}
+                      </button>
 
-                  {selectedChatIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleBulkDeleteContacts}
-                      className="cn-danger-btn"
-                    >
-                      Remove selected ({selectedChatIds.length})
-                    </button>
-                  )}
-
-                  <span className="cn-pill cn-pill-green">
-                    <CheckCircle2 size={12} /> Live inbox
-                  </span>
-                  <span className="cn-pill cn-pill-gold tabular-nums">
-                    {chatContacts.length} chats
-                  </span>
-                </div>
-              </div>
-
-              {bulkActionMessage && (
-                <div
-                  style={{
-                    padding: '10px 18px',
-                    background: '#fcfaf6',
-                    borderBottom: '1px solid var(--cn-border)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: 12,
-                  }}
-                >
-                  <span>{bulkActionMessage}</span>
-                  <button
-                    type="button"
-                    onClick={() => setBulkActionMessage('')}
-                    style={{
-                      background: 'transparent',
-                      color: '#713b17',
-                      fontWeight: 700,
-                    }}
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-
-              {loadingInbox && chatContacts.length === 0 ? (
-                <div
-                  style={{
-                    textAlign: 'center',
-                    padding: '44px 20px',
-                    color: '#858b95',
-                    fontSize: 12.5,
-                  }}
-                >
-                  Loading inbox threads...
-                </div>
-              ) : chatContacts.length === 0 ? (
-                <div
-                  style={{
-                    textAlign: 'center',
-                    padding: '56px 20px',
-                    color: '#858b95',
-                  }}
-                >
-                  <p
-                    style={{
-                      margin: 0,
-                      fontSize: 14,
-                      fontWeight: 800,
-                      color: '#202633',
-                    }}
-                  >
-                    No conversations yet
-                  </p>
-                  <p style={{ margin: '6px 0 0', fontSize: 12 }}>
-                    Visitor inquiries and chat sessions will appear here
-                    automatically.
-                  </p>
-                </div>
-              ) : (
-                <div>
-                  {chatContacts.map((c) => (
-                    <div
-                      key={c._chatKey}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => handleOpenChatModal(c)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleOpenChatModal(c);
-                        }
-                      }}
-                      className="cn-chat-row"
-                    >
-                      <input
-                        type="checkbox"
-                        aria-label={`Select conversation with ${
-                          c.name || c.email || 'Site Visitor'
-                        }`}
-                        checked={selectedChatIds.some(
-                          (id) => String(id) === String(c.id)
-                        )}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) =>
-                          setSelectedChatIds((prev) =>
-                            e.target.checked
-                              ? Array.from(new Set([...prev, c.id]))
-                              : prev.filter(
-                                  (id) => String(id) !== String(c.id)
-                                )
-                          )
-                        }
-                      />
-
-                      <div className="cn-avatar-circle">
-                        {(c.name || c.email || 'V')
-                          .trim()
-                          .split(/\s+/)
-                          .slice(0, 2)
-                          .map((part) => part.charAt(0))
-                          .join('')
-                          .toUpperCase()}
-                      </div>
-
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 10,
-                          }}
-                        >
-                          <strong
-                            style={{
-                              fontSize: 13.5,
-                              fontWeight: 800,
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {c.name || c.email || 'Site Visitor'}
-                          </strong>
-                          <span
-                            style={{
-                              fontSize: 10.5,
-                              color: '#858b95',
-                              flexShrink: 0,
-                            }}
-                          >
-                            {c.created_at
-                              ? new Date(c.created_at).toLocaleDateString() ===
-                                new Date().toLocaleDateString()
-                                ? new Date(c.created_at).toLocaleTimeString(
-                                    [],
-                                    {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    }
-                                  )
-                                : new Date(c.created_at).toLocaleDateString()
-                              : 'Just now'}
-                          </span>
-                        </div>
-
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 10,
-                            marginTop: 3,
-                          }}
-                        >
-                          <span
-                            style={{
-                              fontSize: 12,
-                              color: '#5b626d',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {c._latestMessage ||
-                              c.message ||
-                              'Open conversation to view messages'}
-                          </span>
-                          {c._messageCount > 1 && (
-                            <span className="cn-pill cn-pill-gold tabular-nums">
-                              {c._messageCount}
-                            </span>
-                          )}
-                        </div>
-
-                        <div
-                          style={{
-                            fontSize: 10.5,
-                            color: '#858b95',
-                            marginTop: 4,
-                          }}
-                        >
-                          {c.email || 'Visitor'} ·{' '}
-                          {extractSessionId(c.message) || `cn_user_${c.id}`}
-                        </div>
-                      </div>
-
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        style={{ flexShrink: 0 }}
-                      >
+                      {selectedChatIds.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => handleDeleteContact(c.id)}
+                          onClick={handleBulkDeleteContacts}
                           className="cn-danger-btn"
+                          style={{
+                            height: 28,
+                            padding: '0 9px',
+                            fontSize: 10.5,
+                          }}
                         >
-                          Delete
+                          Remove selected ({selectedChatIds.length})
                         </button>
-                      </div>
+                      )}
                     </div>
-                  ))}
-                </div>
+                  </div>
+
+                  {bulkActionMessage && (
+                    <div
+                      style={{
+                        padding: '10px 18px',
+                        background: '#fcfaf6',
+                        borderBottom: '1px solid var(--cn-border)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: 12,
+                      }}
+                    >
+                      <span>{bulkActionMessage}</span>
+                      <button
+                        type="button"
+                        onClick={() => setBulkActionMessage('')}
+                        style={{
+                          background: 'transparent',
+                          color: '#713b17',
+                          fontWeight: 700,
+                        }}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+
+                  {loadingInbox && chatContacts.length === 0 ? (
+                    <div
+                      style={{
+                        textAlign: 'center',
+                        padding: '36px 20px',
+                        color: '#858b95',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      Loading inbox threads...
+                    </div>
+                  ) : chatContacts.length === 0 ? (
+                    <div
+                      style={{
+                        textAlign: 'center',
+                        padding: '44px 20px',
+                        color: '#858b95',
+                      }}
+                    >
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: 14,
+                          fontWeight: 800,
+                          color: '#202633',
+                        }}
+                      >
+                        No visitor chat conversations yet
+                      </p>
+                      <p style={{ margin: '6px 0 0', fontSize: 12 }}>
+                        Visitor inquiries and chat sessions will appear here
+                        automatically.
+                      </p>
+                    </div>
+                  ) : (
+                    <div>
+                      {chatContacts.map((c) => (
+                        <div
+                          key={c._chatKey}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => handleOpenChatModal(c)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleOpenChatModal(c);
+                            }
+                          }}
+                          className="cn-chat-row"
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`Select conversation with ${
+                              c.name || c.email || 'Site Visitor'
+                            }`}
+                            checked={selectedChatIds.some(
+                              (id) => String(id) === String(c.id)
+                            )}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              setSelectedChatIds((prev) =>
+                                e.target.checked
+                                  ? Array.from(new Set([...prev, c.id]))
+                                  : prev.filter(
+                                      (id) => String(id) !== String(c.id)
+                                    )
+                              )
+                            }
+                          />
+
+                          <div className="cn-avatar-circle">
+                            {(c.name || c.email || 'V')
+                              .trim()
+                              .split(/\s+/)
+                              .slice(0, 2)
+                              .map((part) => part.charAt(0))
+                              .join('')
+                              .toUpperCase()}
+                          </div>
+
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 10,
+                              }}
+                            >
+                              <strong
+                                style={{
+                                  fontSize: 13.5,
+                                  fontWeight: 800,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {c.name || c.email || 'Site Visitor'}
+                              </strong>
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  color: '#858b95',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {c.created_at
+                                  ? new Date(c.created_at).toLocaleDateString() ===
+                                    new Date().toLocaleDateString()
+                                    ? new Date(
+                                        c.created_at
+                                      ).toLocaleTimeString([], {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })
+                                    : new Date(
+                                        c.created_at
+                                      ).toLocaleDateString()
+                                  : 'Just now'}
+                              </span>
+                            </div>
+
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 10,
+                                marginTop: 3,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  color: '#5b626d',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {c._latestMessage ||
+                                  c.message ||
+                                  'Open conversation to view messages'}
+                              </span>
+                              {c._messageCount > 1 && (
+                                <span className="cn-pill cn-pill-gold tabular-nums">
+                                  {c._messageCount}
+                                </span>
+                              )}
+                            </div>
+
+                            <div
+                              style={{
+                                fontSize: 10.5,
+                                color: '#858b95',
+                                marginTop: 4,
+                              }}
+                            >
+                              {c.email || 'Visitor'} ·{' '}
+                              {extractSessionId(c.message) ||
+                                `cn_user_${c.id}`}
+                            </div>
+                          </div>
+
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ flexShrink: 0 }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteContact(c.id)}
+                              className="cn-danger-btn"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           )}
