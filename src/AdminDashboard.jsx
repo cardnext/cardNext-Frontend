@@ -46,6 +46,7 @@ import {
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE ||
   import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
   'http://localhost:5000';
 
 const ADMIN_TOKEN_KEYS = ['cardnext_admin_token', 'ztech_token'];
@@ -707,7 +708,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
   const [bulkActionMessage, setBulkActionMessage] = useState('');
 
   // Interactive Chat / Ticket Attention Modal State & Lightbox
-  // activeChatModalUser can be a visitor contact OR a support ticket object with _kind: 'ticket'
   const [activeChatModalUser, setActiveChatModalUser] = useState(null);
   const [modalMessages, setModalMessages] = useState([]);
   const [modalInputText, setModalInputText] = useState('');
@@ -1391,7 +1391,6 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
     setReplyingTo(null);
     setShowEmojiPicker(false);
 
-    // Automatically mark an 'open' ticket as 'in_progress' when attended
     if (currentStatus === 'open' && ticket.id) {
       try {
         await fetch(
@@ -1846,13 +1845,15 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         .cn-admin-shell {
-          min-height: 100vh;
+          min-height: 100dvh;
           display: flex;
           width: 100%;
           background: var(--cn-bg);
           color: var(--cn-text);
           font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
           position: relative;
+          overscroll-behavior-y: contain;
+          -webkit-text-size-adjust: 100%;
         }
 
         .cn-admin-shell button,
@@ -1872,11 +1873,21 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         .cn-admin-shell select,
         .cn-admin-shell textarea {
           font: inherit;
+          font-size: 16px;
           color: var(--cn-text);
           background: #ffffff;
           border: 1px solid var(--cn-border);
-          border-radius: 10px;
+          border-radius: 12px;
           max-width: 100%;
+        }
+
+        @media (min-width: 768px) {
+          .cn-admin-shell input,
+          .cn-admin-shell select,
+          .cn-admin-shell textarea {
+            font-size: 13px;
+            border-radius: 10px;
+          }
         }
 
         .cn-admin-shell input:focus,
@@ -1932,7 +1943,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           justify-content: space-between;
           position: sticky;
           top: 0;
-          height: 100vh;
+          height: 100dvh;
           z-index: 20;
           overflow-y: auto;
         }
@@ -1987,11 +1998,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: space-between;
           gap: 10px;
-          padding: 10px 12px;
+          padding: 11px 12px;
           border-radius: 12px;
           background: transparent;
           color: #4b5260;
-          font-size: 12.5px;
+          font-size: 13px;
           font-weight: 700;
           text-align: left;
           transition: background 0.16s ease, color 0.16s ease;
@@ -2023,11 +2034,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          padding: 8px 10px;
+          padding: 9px 10px;
           border-radius: 10px;
           background: transparent;
           color: #5b626d;
-          font-size: 11.5px;
+          font-size: 12px;
           font-weight: 700;
           text-align: left;
         }
@@ -2098,12 +2109,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: center;
           gap: 6px;
-          padding: 9px 12px;
+          padding: 10px 12px;
           border-radius: 11px;
           background: #fff3f2;
           border: 1px solid #f7d4d1;
           color: #c53030;
-          font-size: 11.5px;
+          font-size: 12px;
           font-weight: 750;
         }
 
@@ -2123,10 +2134,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         .cn-mobile-drawer {
           width: 280px;
           max-width: 85vw;
-          height: 100%;
+          height: 100dvh;
           background: #ffffff;
           border-right: 1px solid var(--cn-border);
-          padding: 20px 16px;
+          padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
           display: flex;
           flex-direction: column;
           justify-content: space-between;
@@ -2140,9 +2151,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           padding: 24px 28px 40px;
         }
 
-        @media (max-width: 639px) {
+        @media (max-width: 1023px) {
           .cn-main {
-            padding: 12px 12px 28px;
+            padding: 0 12px calc(32px + env(safe-area-inset-bottom));
           }
         }
 
@@ -2151,7 +2162,13 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           margin: 0 auto;
           display: flex;
           flex-direction: column;
-          gap: 20px;
+          gap: 18px;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-container {
+            gap: 12px;
+          }
         }
 
         .cn-header {
@@ -2164,19 +2181,34 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           border-bottom: 1px solid var(--cn-border);
         }
 
+        @media (max-width: 1023px) {
+          .cn-header {
+            position: sticky;
+            top: 0;
+            z-index: 30;
+            margin: 0 -12px;
+            padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+            background: rgba(255, 255, 255, 0.94);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--cn-border);
+            gap: 8px;
+          }
+        }
+
         .cn-header-left {
           display: flex;
           align-items: center;
-          gap: 12px;
+          gap: 10px;
           min-width: 0;
+          flex: 1 1 auto;
         }
 
         .cn-mobile-menu-btn {
-          width: 38px;
-          height: 38px;
-          border-radius: 10px;
-          background: #ffffff;
-          border: 1px solid var(--cn-border);
+          width: 40px;
+          height: 40px;
+          border-radius: 12px;
+          background: #f6efe6;
+          border: 1px solid #e4d4be;
           color: var(--cn-brown);
           display: grid;
           place-items: center;
@@ -2189,18 +2221,44 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           }
         }
 
+        .cn-header-kicker {
+          font-size: 9.5px;
+          font-weight: 800;
+          letter-spacing: 1.1px;
+          text-transform: uppercase;
+          color: #8c522b;
+          display: block;
+        }
+
         .cn-header h1 {
-          margin: 0;
+          margin: 1px 0 0;
           font-size: 21px;
           font-weight: 850;
           letter-spacing: -0.4px;
           color: var(--cn-text);
+          line-height: 1.2;
         }
 
         .cn-header p {
           margin: 3px 0 0;
           font-size: 12px;
           color: var(--cn-muted);
+          line-height: 1.4;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-header-kicker {
+            display: none;
+          }
+          .cn-header h1 {
+            font-size: 16px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .cn-header p {
+            display: none;
+          }
         }
 
         .cn-header-actions {
@@ -2208,6 +2266,16 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           gap: 8px;
           flex-wrap: wrap;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-header-actions {
+            flex-wrap: nowrap;
+            gap: 6px;
+          }
+          .cn-btn-label {
+            display: none;
+          }
         }
 
         .cn-icon-btn {
@@ -2224,6 +2292,18 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           gap: 6px;
           box-shadow: var(--cn-shadow);
+          flex-shrink: 0;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-icon-btn {
+            width: 38px;
+            height: 38px;
+            padding: 0;
+            justify-content: center;
+            border-radius: 12px;
+            box-shadow: none;
+          }
         }
 
         .cn-icon-btn:hover {
@@ -2245,6 +2325,17 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           justify-content: center;
         }
 
+        @media (max-width: 1023px) {
+          .cn-badge-dot {
+            position: absolute;
+            top: -4px;
+            right: -4px;
+            min-width: 16px;
+            height: 16px;
+            font-size: 9px;
+          }
+        }
+
         .cn-primary-btn {
           height: 38px;
           padding: 0 15px;
@@ -2255,8 +2346,20 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           font-weight: 750;
           display: inline-flex;
           align-items: center;
+          justify-content: center;
           gap: 6px;
           box-shadow: 0 4px 12px rgba(113, 59, 23, 0.18);
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-primary-btn {
+            height: 38px;
+            padding: 0 11px;
+            border-radius: 12px;
+            box-shadow: none;
+          }
         }
 
         .cn-primary-btn:hover {
@@ -2270,11 +2373,22 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           background: var(--cn-surface-soft);
           border: 1px solid var(--cn-border);
           color: var(--cn-brown);
-          font-size: 11.5px;
+          font-size: 12px;
           font-weight: 700;
           display: inline-flex;
           align-items: center;
+          justify-content: center;
           gap: 6px;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-secondary-btn {
+            height: 36px;
+            padding: 0 12px;
+            border-radius: 999px;
+          }
         }
 
         .cn-secondary-btn:hover {
@@ -2294,11 +2408,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           background: #fff3f2;
           border: 1px solid #f7d4d1;
           color: #c53030;
-          font-size: 11px;
+          font-size: 11.5px;
           font-weight: 750;
           display: inline-flex;
           align-items: center;
+          justify-content: center;
           gap: 5px;
+          white-space: nowrap;
+          flex-shrink: 0;
         }
 
         .cn-danger-btn:hover {
@@ -2306,9 +2423,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         .cn-edit-pencil {
-          width: 24px;
-          height: 24px;
-          border-radius: 7px;
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
           background: #f5ece0;
           border: 1px solid #d5b998;
           color: #3d1f10;
@@ -2326,9 +2443,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         .cn-mini-del {
-          width: 24px;
-          height: 24px;
-          border-radius: 7px;
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
           background: #fff3f2;
           border: 1px solid #f7d4d1;
           color: #c53030;
@@ -2356,6 +2473,17 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           gap: 16px;
         }
 
+        @media (max-width: 1023px) {
+          .cn-banner {
+            padding: 16px;
+            border-radius: 16px;
+            gap: 12px;
+          }
+          .cn-banner h2 {
+            font-size: 16px !important;
+          }
+        }
+
         .cn-product-switcher {
           display: flex;
           flex-wrap: wrap;
@@ -2365,6 +2493,21 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           border-radius: 14px;
           border: 1px solid var(--cn-border);
           box-shadow: var(--cn-shadow);
+        }
+
+        @media (max-width: 1023px) {
+          .cn-product-switcher {
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            padding: 8px 10px;
+            border-radius: 14px;
+            gap: 6px;
+          }
+          .cn-product-switcher::-webkit-scrollbar {
+            display: none;
+          }
         }
 
         .cn-products-grid {
@@ -2379,6 +2522,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           }
         }
 
+        @media (max-width: 1023px) {
+          .cn-products-grid {
+            gap: 12px;
+          }
+        }
+
         .cn-product-card {
           background: #ffffff;
           border: 1px solid var(--cn-border);
@@ -2389,6 +2538,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           flex-direction: column;
           justify-content: space-between;
           gap: 14px;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-product-card {
+            padding: 15px;
+            border-radius: 16px;
+            gap: 12px;
+          }
         }
 
         .cn-product-icon {
@@ -2527,12 +2684,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           display: inline-flex;
           align-items: center;
           gap: 7px;
-          height: 36px;
+          height: 38px;
           padding: 0 12px;
-          border-radius: 10px;
+          border-radius: 11px;
           background: #ffffff;
           border: 1.5px solid #cbb499;
-          font-size: 11.5px;
+          font-size: 12px;
           font-weight: 850;
           color: #3d1f10;
           white-space: nowrap;
@@ -2578,9 +2735,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           overflow: hidden;
         }
 
-        .gcs-wallet-prefix { font-size: 10.5px; font-weight: 750; color: #f3e2c8; flex-shrink: 0; }
+        .gcs-wallet-prefix { font-size: 11px; font-weight: 750; color: #f3e2c8; flex-shrink: 0; }
         .gcs-pill.wallet strong {
-          font-size: 12.5px;
+          font-size: 13px;
           font-weight: 950;
           color: #f3c77c;
           overflow: hidden;
@@ -2592,7 +2749,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
         .gcs-step-box {
           padding: 15px 16px;
-          border-radius: 14px;
+          border-radius: 16px;
           border: 1.5px solid #d9c7b0;
           background: linear-gradient(180deg, #ffffff 0%, #fcfaf7 100%);
           box-shadow: 0 8px 24px rgba(61, 31, 16, 0.05);
@@ -2610,37 +2767,37 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: center;
           gap: 7px;
-          margin-bottom: 9px;
+          margin-bottom: 10px;
         }
 
         .gcs-step-num {
-          font-size: 9.5px;
+          font-size: 10px;
           font-weight: 950;
           color: #3d1f10;
           background: #f2e4d2;
           border: 1px solid #d5b998;
-          padding: 2px 7px;
+          padding: 2px 8px;
           border-radius: 6px;
           letter-spacing: 0.4px;
         }
 
-        .gcs-step-title { font-size: 12.5px; font-weight: 900; color: #3d1f10; margin: 0; }
+        .gcs-step-title { font-size: 13px; font-weight: 900; color: #3d1f10; margin: 0; }
         .gcs-step-title span { color: #713b17; }
 
         .gcs-dd-wrap { position: relative; width: 100%; }
 
         .gcs-dd-trigger {
           width: 100%;
-          height: 44px;
-          padding: 0 13px;
-          border-radius: 10px;
+          height: 46px;
+          padding: 0 14px;
+          border-radius: 12px;
           background: #faf7f2;
           border: 1.5px solid #cbb499;
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          font-size: 12px;
+          font-size: 12.5px;
           font-weight: 850;
           color: #3d1f10;
           text-align: left;
@@ -2661,7 +2818,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           gap: 6px;
           color: #542c13;
           font-weight: 800;
-          font-size: 11.5px;
+          font-size: 12px;
         }
 
         .gcs-dd-selected {
@@ -2676,14 +2833,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          font-size: 12px;
+          font-size: 12.5px;
           font-weight: 900;
           color: #3d1f10;
         }
 
         .gcs-dd-selected small {
           margin-left: auto;
-          font-size: 10px;
+          font-size: 10.5px;
           font-weight: 850;
           color: #713b17;
           white-space: nowrap;
@@ -2699,18 +2856,18 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           top: calc(100% + 6px);
           background: #fff;
           border: 1.5px solid #cbb499;
-          border-radius: 12px;
-          padding: 6px;
+          border-radius: 14px;
+          padding: 7px;
           box-shadow: 0 18px 42px rgba(61, 31, 16, 0.2);
           z-index: 600;
         }
 
-        .gcs-dd-menu.right-align { left: 0; right: auto; width: 220px; }
+        .gcs-dd-menu.right-align { left: 0; right: auto; width: 230px; }
         .gcs-dd-menu.top-layer { z-index: 900; }
 
         .gcs-dd-title {
-          padding: 5px 8px;
-          font-size: 9px;
+          padding: 6px 8px;
+          font-size: 9.5px;
           font-weight: 900;
           text-transform: uppercase;
           color: #713b17;
@@ -2726,8 +2883,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           overflow-y: auto;
           display: flex;
           flex-direction: column;
-          gap: 3px;
-          margin-top: 4px;
+          gap: 4px;
+          margin-top: 5px;
         }
 
         .gcs-dd-opt-row {
@@ -2735,8 +2892,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: space-between;
           gap: 6px;
-          padding: 6px 8px;
-          border-radius: 8px;
+          padding: 7px 8px;
+          border-radius: 10px;
           transition: background 0.14s ease;
         }
 
@@ -2752,7 +2909,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           gap: 8px;
           background: transparent;
           text-align: left;
-          font-size: 11.5px;
+          font-size: 12px;
           font-weight: 850;
           color: #3d1f10;
           padding: 2px 0;
@@ -2763,7 +2920,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          font-size: 11.5px;
+          font-size: 12px;
           font-weight: 850;
           color: #3d1f10;
         }
@@ -2772,42 +2929,42 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           display: inline-flex;
           align-items: center;
           gap: 5px;
-          font-size: 10px;
+          font-size: 10.5px;
           font-weight: 850;
           color: #713b17;
           white-space: nowrap;
         }
 
-        .gcs-dd-flag { font-size: 14px; line-height: 1; flex-shrink: 0; }
+        .gcs-dd-flag { font-size: 15px; line-height: 1; flex-shrink: 0; }
 
         .gcs-mini-badge {
-          width: 24px;
-          height: 24px;
-          border-radius: 7px;
+          width: 26px;
+          height: 26px;
+          border-radius: 8px;
           display: grid;
           place-items: center;
-          font-size: 8px;
+          font-size: 8.5px;
           font-weight: 950;
           flex-shrink: 0;
           box-shadow: 0 2px 6px rgba(61, 31, 16, 0.18);
         }
 
         .gcs-inline-editor-card {
-          margin: 4px 2px 6px;
-          padding: 9px 10px;
-          border-radius: 9px;
+          margin: 5px 2px 7px;
+          padding: 10px;
+          border-radius: 11px;
           background: #faf7f2;
           border: 1px solid #d5b998;
           display: flex;
           flex-direction: column;
-          gap: 6px;
+          gap: 7px;
         }
 
-        .gcs-details-body { display: flex; flex-direction: column; gap: 11px; }
-        .gcs-field-block { display: flex; flex-direction: column; gap: 5px; }
+        .gcs-details-body { display: flex; flex-direction: column; gap: 12px; }
+        .gcs-field-block { display: flex; flex-direction: column; gap: 6px; }
 
         .gcs-sub-label {
-          font-size: 11px;
+          font-size: 11.5px;
           font-weight: 900;
           color: #3d1f10;
           display: flex;
@@ -2817,29 +2974,29 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
         .gcs-sub-label span { color: #713b17; }
 
-        .gcs-two-compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+        .gcs-two-compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 
         .gcs-seg-compact {
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 3px;
-          padding: 3px;
-          border-radius: 9px;
+          gap: 4px;
+          padding: 4px;
+          border-radius: 11px;
           background: #efe4d6;
           border: 1px solid #d8c3a8;
-          height: 42px;
+          height: 44px;
         }
 
         .gcs-seg-btn {
-          border-radius: 7px;
+          border-radius: 8px;
           background: transparent;
-          font-size: 10.5px;
+          font-size: 11.5px;
           font-weight: 850;
           color: #3d1f10;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          gap: 4px;
+          gap: 5px;
           transition: all 0.16s ease;
         }
 
@@ -2854,41 +3011,41 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           display: flex;
           align-items: center;
           gap: 7px;
-          height: 42px;
-          padding: 0 11px;
-          border-radius: 9px;
+          height: 44px;
+          padding: 0 12px;
+          border-radius: 11px;
           background: #faf7f2;
           border: 1.5px solid #cbb499;
         }
 
-        .gcs-amt-input span { font-size: 12px; font-weight: 950; color: #3d1f10; }
+        .gcs-amt-input span { font-size: 13px; font-weight: 950; color: #3d1f10; }
         .gcs-amt-input input {
           flex: 1;
           min-width: 0;
           border: 0;
           outline: 0;
           background: transparent;
-          font-size: 15px;
           font-weight: 900;
           color: #3d1f10;
           box-shadow: none;
+          padding: 0;
         }
 
-        .gcs-tier-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+        .gcs-tier-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
         .gcs-tier-btn {
-          padding: 7px 4px;
-          border-radius: 9px;
+          padding: 9px 5px;
+          border-radius: 11px;
           background: #faf7f2;
           border: 1.5px solid #d5c1a8;
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 1px;
+          gap: 2px;
           transition: all 0.16s ease;
         }
         .gcs-tier-btn:hover { border-color: #713b17; transform: translateY(-1px); }
-        .gcs-tier-btn strong { font-size: 10px; font-weight: 900; color: #3d1f10; }
-        .gcs-tier-btn small { font-size: 8.5px; font-weight: 850; color: #713b17; }
+        .gcs-tier-btn strong { font-size: 11px; font-weight: 900; color: #3d1f10; }
+        .gcs-tier-btn small { font-size: 9.5px; font-weight: 850; color: #713b17; }
         .gcs-tier-btn.active {
           background: linear-gradient(135deg, #3d1f10 0%, #241007 100%);
           border-color: #3d1f10;
@@ -2902,11 +3059,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: space-between;
           gap: 10px;
-          padding: 11px 13px;
-          border-radius: 11px;
+          padding: 12px 14px;
+          border-radius: 12px;
           background: #f5ece0;
           border: 1.5px solid #d5b998;
-          font-size: 11px;
+          font-size: 11.5px;
         }
 
         .gcs-price-strip.highlight {
@@ -2916,22 +3073,22 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           box-shadow: 0 8px 20px rgba(61, 31, 16, 0.2);
         }
 
-        .gcs-price-strip.highlight span { color: #fff4e4; font-weight: 850; font-size: 11px; }
-        .gcs-price-strip.highlight strong { font-size: 15px; font-weight: 950; color: #f3c77c; white-space: nowrap; }
+        .gcs-price-strip.highlight span { color: #fff4e4; font-weight: 850; font-size: 11.5px; }
+        .gcs-price-strip.highlight strong { font-size: 15.5px; font-weight: 950; color: #f3c77c; white-space: nowrap; }
 
-        .gcs-method-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+        .gcs-method-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
         .gcs-method-row button {
-          height: 36px;
-          border-radius: 9px;
+          height: 40px;
+          border-radius: 10px;
           background: #faf7f2;
           border: 1.5px solid #d5c1a8;
-          font-size: 10.5px;
+          font-size: 11.5px;
           font-weight: 850;
           color: #3d1f10;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          gap: 4px;
+          gap: 5px;
         }
         .gcs-method-row button.active {
           background: linear-gradient(135deg, #713b17 0%, #3d1f10 100%);
@@ -2942,39 +3099,38 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
         .gcs-text-input {
           width: 100%;
-          height: 42px;
-          padding: 0 11px;
-          border-radius: 9px;
+          height: 44px;
+          padding: 0 12px;
+          border-radius: 11px;
           background: #faf7f2;
           border: 1.5px solid #cbb499;
-          font-size: 14px;
           font-weight: 800;
           color: #3d1f10;
         }
 
         .gcs-file-btn {
           width: 100%;
-          height: 40px;
-          padding: 0 11px;
-          border-radius: 9px;
+          height: 42px;
+          padding: 0 12px;
+          border-radius: 11px;
           border: 1.5px dashed #8c522b;
           background: #fcf8f2;
           color: #3d1f10;
           display: flex;
           align-items: center;
           gap: 7px;
-          font-size: 11px;
+          font-size: 11.5px;
           font-weight: 850;
         }
         .gcs-file-btn span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
         .gcs-submit-compact {
-          height: 42px;
-          padding: 0 15px;
-          border-radius: 10px;
+          height: 44px;
+          padding: 0 16px;
+          border-radius: 12px;
           background: linear-gradient(135deg, #8c522b 0%, #713b17 55%, #3d1f10 100%);
           color: #fff;
-          font-size: 12px;
+          font-size: 12.5px;
           font-weight: 900;
           letter-spacing: 0.2px;
           display: inline-flex;
@@ -2990,7 +3146,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: center;
           gap: 5px;
-          font-size: 10px;
+          font-size: 10.5px;
           font-weight: 800;
           color: #542c13;
         }
@@ -3001,8 +3157,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: space-between;
           gap: 10px;
-          padding: 10px 12px;
-          border-radius: 11px;
+          padding: 11px 13px;
+          border-radius: 12px;
           background: linear-gradient(135deg, #faf6f0 0%, #f3e8d8 100%);
           border: 1.5px solid #cbb499;
           color: #3d1f10;
@@ -3018,9 +3174,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         .gcs-history-toggle-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 
         .gcs-history-icon-badge {
-          width: 32px;
-          height: 32px;
-          border-radius: 9px;
+          width: 34px;
+          height: 34px;
+          border-radius: 10px;
           background: #3d1f10;
           color: #f3c77c;
           display: grid;
@@ -3035,8 +3191,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         .gcs-history-title-group { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-        .gcs-history-title-group strong { font-size: 12px; font-weight: 950; color: inherit; line-height: 1.2; }
-        .gcs-history-title-group small { font-size: 10px; font-weight: 750; color: #713b17; line-height: 1.2; }
+        .gcs-history-title-group strong { font-size: 12.5px; font-weight: 950; color: inherit; line-height: 1.2; }
+        .gcs-history-title-group small { font-size: 10.5px; font-weight: 750; color: #713b17; line-height: 1.2; }
         .gcs-history-toggle.open .gcs-history-title-group small { color: #f3c77c; }
 
         .gcs-history-toggle-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -3047,7 +3203,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           background: #f2e4d2;
           border: 1px solid #d5b998;
           color: #3d1f10;
-          font-size: 10px;
+          font-size: 10.5px;
           font-weight: 950;
         }
 
@@ -3058,8 +3214,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         }
 
         .gcs-chevron-badge {
-          width: 26px;
-          height: 26px;
+          width: 28px;
+          height: 28px;
           border-radius: 8px;
           background: #efe2d0;
           border: 1px solid #d4bc9d;
@@ -3081,16 +3237,16 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         .gcs-empty-state {
           padding: 14px 8px;
           text-align: center;
-          font-size: 11px;
+          font-size: 11.5px;
           font-weight: 800;
           color: #713b17;
         }
 
         @media (max-width: 600px) {
-          .gcs-status-bar { max-width: 100%; flex-wrap: wrap; gap: 6px; padding: 6px 7px; border-radius: 12px; }
+          .gcs-status-bar { max-width: 100%; flex-wrap: wrap; gap: 6px; padding: 7px 8px; border-radius: 14px; }
           .gcs-centered-flow { max-width: 100%; }
-          .gcs-step-box { padding: 11px 12px; border-radius: 12px; }
-          .gcs-dd-trigger { height: 40px; font-size: 11.5px; }
+          .gcs-step-box { padding: 12px 13px; border-radius: 14px; }
+          .gcs-dd-trigger { height: 42px; font-size: 12px; }
           .gcs-two-compact { grid-template-columns: 1fr; }
           .gcs-tier-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
@@ -3099,7 +3255,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
         .cn-inbox-card {
           background: var(--cn-card);
           border: 1px solid var(--cn-border);
-          border-radius: 16px;
+          border-radius: 18px;
           overflow: hidden;
           box-shadow: var(--cn-shadow);
         }
@@ -3115,6 +3271,35 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           gap: 12px;
         }
 
+        @media (max-width: 1023px) {
+          .cn-inbox-header {
+            padding: 14px;
+            gap: 10px;
+          }
+        }
+
+        .cn-filter-strip {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-filter-strip {
+            width: 100%;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            padding-bottom: 2px;
+            gap: 6px;
+          }
+          .cn-filter-strip::-webkit-scrollbar {
+            display: none;
+          }
+        }
+
         .cn-section-label-bar {
           padding: 10px 18px;
           background: #faf7f2;
@@ -3124,9 +3309,15 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          font-size: 11px;
+          font-size: 11.5px;
           font-weight: 800;
           color: #3d1f10;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-section-label-bar {
+            padding: 10px 14px;
+          }
         }
 
         .cn-chat-row {
@@ -3138,6 +3329,13 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           background: #ffffff;
           border-bottom: 1px solid #f0ece4;
           text-align: left;
+        }
+
+        @media (max-width: 1023px) {
+          .cn-chat-row {
+            padding: 13px 14px;
+            gap: 10px;
+          }
         }
 
         .cn-chat-row:hover {
@@ -3161,6 +3359,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           flex-shrink: 0;
         }
 
+        @media (max-width: 1023px) {
+          .cn-avatar-circle {
+            width: 40px;
+            height: 40px;
+            font-size: 12px;
+          }
+        }
+
         .cn-avatar-circle.ticket-av {
           border-radius: 13px;
           background: linear-gradient(145deg, #713b17, #2b150b);
@@ -3174,6 +3380,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           padding: 2px 8px;
           border-radius: 999px;
           letter-spacing: 0.4px;
+          white-space: nowrap;
         }
 
         .cn-status-chip.open {
@@ -3222,13 +3429,17 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           position: relative;
         }
 
-        @media (max-width: 639px) {
+        @media (max-width: 767px) {
           .cn-chat-modal {
-            height: 100dvh;
-            border-radius: 0;
+            height: 92dvh;
+            min-height: 0;
+            border-radius: 22px 22px 0 0;
+            align-self: flex-end;
+            padding-bottom: env(safe-area-inset-bottom);
           }
           .cn-modal-backdrop {
             padding: 0;
+            align-items: flex-end;
           }
         }
 
@@ -3247,7 +3458,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
       {confirmDialog && (
         <div
           className="cn-modal-backdrop"
-          style={{ zIndex: 100 }}
+          style={{ zIndex: 100, alignItems: 'center', padding: 16 }}
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeConfirmation(false);
@@ -3267,7 +3478,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 background: 'linear-gradient(90deg, #8c522b, #713b17, #f3c77c)',
               }}
             />
-            <div style={{ padding: 24 }}>
+            <div style={{ padding: 22 }}>
               <div
                 style={{
                   width: 44,
@@ -3296,7 +3507,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
               </span>
               <h2
                 id="cn-admin-confirm-title"
-                style={{ margin: '6px 0 8px', fontSize: 19, fontWeight: 850 }}
+                style={{ margin: '6px 0 8px', fontSize: 18, fontWeight: 850 }}
               >
                 {confirmDialog.title}
               </h2>
@@ -3304,7 +3515,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 id="cn-admin-confirm-desc"
                 style={{
                   margin: 0,
-                  fontSize: 12.5,
+                  fontSize: 13,
                   lineHeight: 1.55,
                   color: '#6b7280',
                 }}
@@ -3313,7 +3524,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
               </p>
               <div
                 style={{
-                  marginTop: 22,
+                  marginTop: 20,
                   display: 'flex',
                   justifyContent: 'flex-end',
                   gap: 10,
@@ -3344,7 +3555,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
       {lightboxImg && (
         <div
           className="cn-modal-backdrop"
-          style={{ zIndex: 90, background: 'rgba(20, 14, 8, 0.9)' }}
+          style={{
+            zIndex: 90,
+            background: 'rgba(20, 14, 8, 0.9)',
+            alignItems: 'center',
+            padding: 16,
+          }}
           onClick={() => setLightboxImg(null)}
         >
           <div
@@ -3407,7 +3623,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           <div className="cn-chat-modal">
             <div
               style={{
-                padding: '14px 18px',
+                padding: '12px 16px',
                 background: 'var(--cn-surface-warm)',
                 borderBottom: '1px solid var(--cn-border)',
                 display: 'flex',
@@ -3421,7 +3637,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 12,
+                  gap: 10,
                   minWidth: 0,
                   flex: 1,
                 }}
@@ -3432,7 +3648,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   }`}
                 >
                   {isTicketModal ? (
-                    <Ticket size={18} />
+                    <Ticket size={17} />
                   ) : (
                     (activeChatModalUser.name ||
                       activeChatModalUser.email ||
@@ -3450,7 +3666,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 8,
+                      gap: 6,
                       flexWrap: 'wrap',
                     }}
                   >
@@ -3490,6 +3706,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       fontSize: 11,
                       color: '#8c522b',
                       fontWeight: 650,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     }}
                   >
                     {isTicketModal
@@ -3509,7 +3728,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 8,
+                  gap: 6,
                   flexWrap: 'wrap',
                 }}
               >
@@ -3523,9 +3742,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                         handleUpdateModalTicketStatus(e.target.value)
                       }
                       style={{
-                        height: 34,
-                        padding: '0 10px',
-                        fontSize: 11.5,
+                        height: 36,
+                        padding: '0 8px',
                         fontWeight: 750,
                       }}
                     >
@@ -3543,7 +3761,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                         className="cn-secondary-btn"
                       >
                         <Lock size={12} />
-                        <span>Close Ticket</span>
+                        <span>Close</span>
                       </button>
                     )}
                   </>
@@ -3554,8 +3772,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   onClick={handleCloseChatModal}
                   aria-label="Close conversation"
                   style={{
-                    width: 34,
-                    height: 34,
+                    width: 36,
+                    height: 36,
                     borderRadius: 10,
                     background: '#ffffff',
                     border: '1px solid var(--cn-border)',
@@ -3573,11 +3791,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
               style={{
                 flex: 1,
                 minHeight: 0,
-                padding: 18,
+                padding: 14,
                 overflowY: 'auto',
+                WebkitOverflowScrolling: 'touch',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 12,
+                gap: 10,
                 background: '#f7f6f3',
               }}
             >
@@ -3594,11 +3813,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   >
                     <div
                       style={{
-                        maxWidth: '78%',
-                        padding: '10px 14px',
-                        borderRadius: 14,
-                        borderBottomRightRadius: isAdmin ? 4 : 14,
-                        borderBottomLeftRadius: isAdmin ? 14 : 4,
+                        maxWidth: '84%',
+                        padding: '10px 13px',
+                        borderRadius: 15,
+                        borderBottomRightRadius: isAdmin ? 4 : 15,
+                        borderBottomLeftRadius: isAdmin ? 15 : 4,
                         background: isAdmin
                           ? 'linear-gradient(145deg, #8c522b 0%, #713b17 75%, #3d1f10 100%)'
                           : '#ffffff',
@@ -3626,9 +3845,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       <p
                         style={{
                           margin: 0,
-                          fontSize: 13,
+                          fontSize: 13.5,
                           lineHeight: 1.5,
                           whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
                         }}
                       >
                         {msg.text}
@@ -3638,8 +3858,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                           marginTop: 6,
                           display: 'flex',
                           justifyContent: 'flex-end',
-                          gap: 8,
-                          fontSize: 10.5,
+                          gap: 10,
+                          fontSize: 11,
                         }}
                       >
                         <button
@@ -3685,14 +3905,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
             {replyingTo && (
               <div
                 style={{
-                  padding: '8px 16px',
+                  padding: '8px 14px',
                   background: '#fcfaf6',
                   borderTop: '1px solid #e7dfd1',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 10,
-                  fontSize: 11.5,
+                  fontSize: 12,
                 }}
               >
                 <div
@@ -3714,7 +3934,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                     fontWeight: 700,
                   }}
                 >
-                  <X size={14} />
+                  <X size={15} />
                 </button>
               </div>
             )}
@@ -3722,14 +3942,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
             {modalMediaFile && (
               <div
                 style={{
-                  padding: '8px 16px',
+                  padding: '8px 14px',
                   background: '#f6efe6',
                   borderTop: '1px solid #e6d8c6',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 10,
-                  fontSize: 11.5,
+                  fontSize: 12,
                   color: '#713b17',
                   fontWeight: 700,
                 }}
@@ -3759,7 +3979,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 style={{
                   position: 'absolute',
                   bottom: 84,
-                  left: 20,
+                  left: 16,
                   background: '#ffffff',
                   border: '1px solid var(--cn-border)',
                   borderRadius: 14,
@@ -3790,11 +4010,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                     key={i}
                     onClick={() => addEmoji(emoji)}
                     style={{
-                      width: 34,
-                      height: 34,
+                      width: 36,
+                      height: 36,
                       borderRadius: 8,
                       background: '#faf9f6',
-                      fontSize: 16,
+                      fontSize: 17,
                     }}
                   >
                     {emoji}
@@ -3806,14 +4026,15 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
             {isTicketModal && (
               <div
                 style={{
-                  padding: '7px 16px',
+                  padding: '8px 14px',
                   background: '#faf7f2',
                   borderTop: '1px solid var(--cn-border)',
                   display: 'flex',
+                  flexWrap: 'wrap',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 10,
-                  fontSize: 11,
+                  gap: 8,
+                  fontSize: 11.5,
                 }}
               >
                 <label
@@ -3833,20 +4054,20 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   />
                   <span>Close ticket after sending response</span>
                 </label>
-                <span style={{ color: '#858b95' }}>
-                  Replies sync to ticket thread &amp; user notifications
+                <span style={{ color: '#858b95', fontSize: 11 }}>
+                  Syncs to ticket thread
                 </span>
               </div>
             )}
 
             <div
               style={{
-                padding: '12px 16px',
+                padding: '10px 12px',
                 background: '#ffffff',
                 borderTop: '1px solid var(--cn-border)',
                 display: 'flex',
                 alignItems: 'center',
-                gap: 8,
+                gap: 6,
               }}
             >
               <button
@@ -3855,8 +4076,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 className="cn-secondary-btn"
                 style={{
                   width: 38,
-                  height: 38,
+                  height: 40,
                   padding: 0,
+                  borderRadius: 11,
                   justifyContent: 'center',
                 }}
                 title="Insert Emoji"
@@ -3868,8 +4090,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 className="cn-secondary-btn"
                 style={{
                   width: 38,
-                  height: 38,
+                  height: 40,
                   padding: 0,
+                  borderRadius: 11,
                   justifyContent: 'center',
                   cursor: 'pointer',
                 }}
@@ -3888,8 +4111,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 className="cn-secondary-btn"
                 style={{
                   width: 38,
-                  height: 38,
+                  height: 40,
                   padding: 0,
+                  borderRadius: 11,
                   justifyContent: 'center',
                   cursor: 'pointer',
                 }}
@@ -3911,24 +4135,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleSendModalMessage();
                 }}
-                placeholder={
-                  isTicketModal
-                    ? `Reply to ${
-                        activeChatModalUser.fullName ||
-                        activeChatModalUser.email ||
-                        'user'
-                      }'s ticket...`
-                    : `Message ${
-                        activeChatModalUser.name ||
-                        activeChatModalUser.email ||
-                        'Site Visitor'
-                      }...`
-                }
+                placeholder="Write a reply..."
                 style={{
                   flex: 1,
-                  height: 40,
+                  minWidth: 0,
+                  height: 42,
                   padding: '0 12px',
-                  fontSize: 12.5,
                 }}
               />
 
@@ -3942,14 +4154,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                     !(isTicketModal && closeAfterSend))
                 }
                 className="cn-primary-btn"
-                style={{ height: 40 }}
+                style={{ height: 42 }}
               >
                 <Send size={14} />
                 <span>
                   {isSendingModalMsg
-                    ? 'Sending...'
+                    ? '...'
                     : isTicketModal && closeAfterSend && !modalInputText.trim()
-                    ? 'Close Ticket'
+                    ? 'Close'
                     : 'Send'}
                 </span>
               </button>
@@ -4147,9 +4359,9 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   onClick={() => setMobileSidebarOpen(false)}
                   aria-label="Close navigation menu"
                   style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 8,
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
                     background: '#f5f3ef',
                     color: '#202633',
                     display: 'grid',
@@ -4277,17 +4489,8 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
               >
                 <Menu size={18} />
               </button>
-              <div>
-                <span
-                  style={{
-                    fontSize: 9.5,
-                    fontWeight: 800,
-                    letterSpacing: 1.1,
-                    textTransform: 'uppercase',
-                    color: '#8c522b',
-                    display: 'block',
-                  }}
-                >
+              <div style={{ minWidth: 0 }}>
+                <span className="cn-header-kicker">
                   CARDNEXT ADMIN WORKSPACE
                 </span>
                 <h1>{pageHeading}</h1>
@@ -4300,9 +4503,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 type="button"
                 onClick={() => setActiveTab('giftcard-sell-config')}
                 className="cn-icon-btn"
+                title="Gift Card Sell"
               >
-                <Gift size={14} />
-                <span>Gift Card Sell</span>
+                <Gift size={15} />
+                <span className="cn-btn-label">Gift Card Sell</span>
               </button>
 
               <button
@@ -4312,9 +4516,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 aria-label={`Open messages and tickets, ${
                   openTicketCount + chatContacts.length
                 } active items`}
+                title="Inbox"
               >
                 <Mail size={15} />
-                <span>Inbox</span>
+                <span className="cn-btn-label">Inbox</span>
                 {openTicketCount + chatContacts.length > 0 && (
                   <span className="cn-badge-dot tabular-nums">
                     {openTicketCount + chatContacts.length > 99
@@ -4333,12 +4538,15 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 }}
                 disabled={anyLoading}
                 className="cn-icon-btn"
+                title="Check All APIs"
               >
                 <RefreshCw
-                  size={14}
+                  size={15}
                   className={anyLoading ? 'cn-spin' : ''}
                 />
-                <span>{anyLoading ? 'Checking...' : 'Check All APIs'}</span>
+                <span className="cn-btn-label">
+                  {anyLoading ? 'Checking...' : 'Check All APIs'}
+                </span>
               </button>
 
               <button
@@ -4346,7 +4554,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                 onClick={handleOpenStore}
                 className="cn-primary-btn"
               >
-                <span>Live Store</span>
+                <span className="cn-btn-label">Live Store</span>
                 <ExternalLink size={14} />
               </button>
             </div>
@@ -4389,12 +4597,13 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       margin: '5px 0 0',
                       fontSize: 12,
                       color: 'rgba(255,255,255,0.82)',
+                      wordBreak: 'break-all',
                     }}
                   >
                     Host:{' '}
                     <strong style={{ color: '#f3c77c' }}>{API_BASE_URL}</strong>
                     {lastFullScan
-                      ? ` · Last updated at ${formatClockTime(lastFullScan)}`
+                      ? ` · Updated ${formatClockTime(lastFullScan)}`
                       : ''}
                   </p>
                 </div>
@@ -4406,10 +4615,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   style={{
                     height: 40,
                     padding: '0 16px',
-                    borderRadius: 11,
+                    borderRadius: 12,
                     background: '#f3c77c',
                     color: '#23150d',
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontWeight: 800,
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -4442,7 +4651,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       : 'cn-secondary-btn'
                   }
                 >
-                  All {products.length} Products ({products.length})
+                  All ({products.length})
                 </button>
 
                 {products.map((prod) => {
@@ -4487,10 +4696,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                   const badgeText = isLoading
                     ? `VERIFYING · ${prod.percent}%`
                     : isConnected
-                    ? '100% API CONNECTED'
+                    ? '100% CONNECTED'
                     : isError
-                    ? 'AUTH / API ERROR'
-                    : '0% · ENDPOINT NOT LIVE';
+                    ? 'API ERROR'
+                    : '0% · NOT LIVE';
 
                   const barColor = isConnected
                     ? '#139768'
@@ -4506,14 +4715,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                             display: 'flex',
                             alignItems: 'flex-start',
                             justifyContent: 'space-between',
-                            gap: 12,
+                            gap: 10,
                           }}
                         >
                           <div
                             style={{
                               display: 'flex',
                               alignItems: 'center',
-                              gap: 12,
+                              gap: 11,
                               minWidth: 0,
                             }}
                           >
@@ -4625,6 +4834,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                               'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
                             fontSize: 11,
                             color: '#3d1f10',
+                            wordBreak: 'break-word',
                           }}
                         >
                           {prod.lastResponseNote}
@@ -4695,11 +4905,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                     maxWidth: 540,
                     width: '100%',
                     margin: '0 auto',
-                    padding: '8px 12px',
-                    borderRadius: 11,
+                    padding: '10px 12px',
+                    borderRadius: 12,
                     background: '#fff8eb',
                     border: '1px solid #e7d5b2',
-                    fontSize: 11.5,
+                    fontSize: 12,
                     fontWeight: 800,
                     color: '#3d1f10',
                     display: 'flex',
@@ -4744,13 +4954,13 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                         aria-label="Select display currency"
                       >
                         <span className="gcs-pill-icon">
-                          <Coins size={13} />
+                          <Coins size={14} />
                         </span>
                         <span className="gcs-pill-label">
                           {CURRENCIES[currentCurrency].label}
                         </span>
                         <ChevronDown
-                          size={13}
+                          size={14}
                           className={`gcs-pill-caret ${
                             isCurrencyDropdownOpen ? 'rot-180' : ''
                           }`}
@@ -4770,7 +4980,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 type="button"
                                 className="gcs-dd-opt-pick"
                                 style={{
-                                  padding: '7px 9px',
+                                  padding: '8px 10px',
                                   borderRadius: 8,
                                   background: active ? '#f5ece0' : 'transparent',
                                 }}
@@ -4807,15 +5017,15 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                           'Reset Gift Card Sell UI to defaults.'
                         );
                       }}
-                      style={{ padding: '0 9px' }}
+                      style={{ padding: '0 10px' }}
                     >
-                      <RotateCcw size={13} />
+                      <RotateCcw size={14} />
                     </button>
                   </div>
 
                   <div className="gcs-pill wallet">
                     <span className="gcs-pill-icon wallet-ic">
-                      <Wallet size={13} />
+                      <Wallet size={14} />
                     </span>
                     <span className="gcs-wallet-copy">
                       <span className="gcs-wallet-prefix">Wallet:</span>
@@ -4873,7 +5083,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                         </span>
                       )}
                       <ChevronDown
-                        size={15}
+                        size={16}
                         className={`gcs-dd-caret ${
                           isBrandOpen ? 'rot-180' : ''
                         }`}
@@ -4884,7 +5094,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       <div className="gcs-dd-menu">
                         <div className="gcs-dd-title">
                           <span>
-                            Gift Cards ({sellConfig.brands.length}) — click pencil
+                            Gift Cards ({sellConfig.brands.length}) — tap pencil
                             to edit
                           </span>
                           <button
@@ -4910,7 +5120,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                             <div
                               style={{
                                 display: 'grid',
-                                gridTemplateColumns: '1fr 1fr 64px',
+                                gridTemplateColumns: '1fr 1fr 72px',
                                 gap: 6,
                               }}
                             >
@@ -4921,7 +5131,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewBrandName(e.target.value)
                                 }
-                                style={{ padding: '5px 8px', fontSize: 11 }}
+                                style={{ padding: '7px 9px' }}
                               />
                               <input
                                 type="text"
@@ -4930,7 +5140,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewBrandCategory(e.target.value)
                                 }
-                                style={{ padding: '5px 8px', fontSize: 11 }}
+                                style={{ padding: '7px 9px' }}
                               />
                               <input
                                 type="text"
@@ -4939,7 +5149,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewBrandBadge(e.target.value)
                                 }
-                                style={{ padding: '5px 7px', fontSize: 11 }}
+                                style={{ padding: '7px 8px' }}
                               />
                             </div>
                             <div
@@ -4957,22 +5167,21 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewBrandMult(e.target.value)
                                 }
-                                style={{ padding: '5px 8px', fontSize: 11 }}
+                                style={{ padding: '7px 9px' }}
                               />
                               <input
                                 type="number"
                                 placeholder="ETA mins"
                                 value={newBrandEta}
                                 onChange={(e) => setNewBrandEta(e.target.value)}
-                                style={{ padding: '5px 8px', fontSize: 11 }}
+                                style={{ padding: '7px 9px' }}
                               />
                               <button
                                 type="submit"
                                 className="cn-primary-btn"
                                 style={{
-                                  height: 28,
-                                  padding: '0 10px',
-                                  fontSize: 11,
+                                  height: 36,
+                                  padding: '0 12px',
                                 }}
                               >
                                 Add
@@ -5030,7 +5239,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                       );
                                     }}
                                   >
-                                    <Edit3 size={11} />
+                                    <Edit3 size={12} />
                                   </button>
 
                                   <button
@@ -5043,7 +5252,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                       handleDeleteBrand(b.id);
                                     }}
                                   >
-                                    <Trash2 size={11} />
+                                    <Trash2 size={12} />
                                   </button>
                                 </div>
 
@@ -5052,7 +5261,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                     <div
                                       style={{
                                         display: 'grid',
-                                        gridTemplateColumns: '1.3fr 1fr 62px',
+                                        gridTemplateColumns: '1.3fr 1fr 68px',
                                         gap: 6,
                                       }}
                                     >
@@ -5064,10 +5273,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                             name: e.target.value,
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                       <input
                                         type="text"
@@ -5077,10 +5283,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                             category: e.target.value,
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                       <input
                                         type="text"
@@ -5090,10 +5293,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                             badge: e.target.value.toUpperCase(),
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                     </div>
                                     <div
@@ -5116,10 +5316,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                             ),
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                       <input
                                         type="number"
@@ -5134,17 +5331,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                             ),
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                       <button
                                         type="button"
                                         className="cn-edit-pencil is-active"
                                         onClick={() => setEditingKey(null)}
                                       >
-                                        <Check size={11} />
+                                        <Check size={12} />
                                       </button>
                                     </div>
                                   </div>
@@ -5200,7 +5394,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                         </span>
                       )}
                       <ChevronDown
-                        size={15}
+                        size={16}
                         className={`gcs-dd-caret ${
                           isCountryOpen ? 'rot-180' : ''
                         }`}
@@ -5237,7 +5431,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                             <div
                               style={{
                                 display: 'grid',
-                                gridTemplateColumns: '48px 66px 1fr',
+                                gridTemplateColumns: '54px 72px 1fr',
                                 gap: 6,
                               }}
                             >
@@ -5247,7 +5441,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewCountryFlag(e.target.value)
                                 }
-                                style={{ padding: '5px 7px', fontSize: 11 }}
+                                style={{ padding: '7px 8px' }}
                               />
                               <input
                                 type="text"
@@ -5256,7 +5450,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewCountryCode(e.target.value)
                                 }
-                                style={{ padding: '5px 7px', fontSize: 11 }}
+                                style={{ padding: '7px 8px' }}
                               />
                               <input
                                 type="text"
@@ -5265,13 +5459,13 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewCountryName(e.target.value)
                                 }
-                                style={{ padding: '5px 7px', fontSize: 11 }}
+                                style={{ padding: '7px 8px' }}
                               />
                             </div>
                             <div
                               style={{
                                 display: 'grid',
-                                gridTemplateColumns: '74px 60px 1fr auto',
+                                gridTemplateColumns: '78px 60px 1fr auto',
                                 gap: 6,
                               }}
                             >
@@ -5282,7 +5476,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewCountryCurr(e.target.value)
                                 }
-                                style={{ padding: '5px 7px', fontSize: 11 }}
+                                style={{ padding: '7px 8px' }}
                               />
                               <input
                                 type="text"
@@ -5291,7 +5485,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewCountrySymbol(e.target.value)
                                 }
-                                style={{ padding: '5px 7px', fontSize: 11 }}
+                                style={{ padding: '7px 8px' }}
                               />
                               <input
                                 type="number"
@@ -5300,15 +5494,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   setNewCountryRate(e.target.value)
                                 }
-                                style={{ padding: '5px 7px', fontSize: 11 }}
+                                style={{ padding: '7px 8px' }}
                               />
                               <button
                                 type="submit"
                                 className="cn-primary-btn"
                                 style={{
-                                  height: 28,
-                                  padding: '0 10px',
-                                  fontSize: 11,
+                                  height: 36,
+                                  padding: '0 12px',
                                 }}
                               >
                                 Add
@@ -5368,7 +5561,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                       );
                                     }}
                                   >
-                                    <Edit3 size={11} />
+                                    <Edit3 size={12} />
                                   </button>
 
                                   <button
@@ -5381,7 +5574,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                       handleDeleteCountry(sc.code);
                                     }}
                                   >
-                                    <Trash2 size={11} />
+                                    <Trash2 size={12} />
                                   </button>
                                 </div>
 
@@ -5390,7 +5583,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                     <div
                                       style={{
                                         display: 'grid',
-                                        gridTemplateColumns: '48px 1fr 72px 54px',
+                                        gridTemplateColumns: '52px 1fr 74px 56px',
                                         gap: 6,
                                       }}
                                     >
@@ -5402,10 +5595,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                             flag: e.target.value,
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                       <input
                                         type="text"
@@ -5415,10 +5605,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                             name: e.target.value,
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                       <input
                                         type="text"
@@ -5429,10 +5616,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                               e.target.value.toUpperCase(),
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                       <input
                                         type="text"
@@ -5442,10 +5626,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                             symbol: e.target.value,
                                           })
                                         }
-                                        style={{
-                                          padding: '5px 7px',
-                                          fontSize: 11,
-                                        }}
+                                        style={{ padding: '7px 8px' }}
                                       />
                                     </div>
                                     <div
@@ -5457,7 +5638,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                     >
                                       <span
                                         style={{
-                                          fontSize: 10.5,
+                                          fontSize: 11,
                                           fontWeight: 800,
                                         }}
                                       >
@@ -5476,8 +5657,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                         }
                                         style={{
                                           flex: 1,
-                                          padding: '5px 8px',
-                                          fontSize: 11,
+                                          padding: '7px 9px',
                                           fontWeight: 800,
                                         }}
                                       />
@@ -5486,7 +5666,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                         className="cn-edit-pencil is-active"
                                         onClick={() => setEditingKey(null)}
                                       >
-                                        <Check size={11} />
+                                        <Check size={12} />
                                       </button>
                                     </div>
                                   </div>
@@ -5527,7 +5707,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                               )
                             }
                           >
-                            <Edit3 size={10} />
+                            <Edit3 size={11} />
                           </button>
                         </div>
                         <div
@@ -5574,7 +5754,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                 onChange={(e) =>
                                   handleUpdateCardTypeLabel(idx, e.target.value)
                                 }
-                                style={{ padding: '4px 7px', fontSize: 11 }}
+                                style={{ padding: '6px 8px' }}
                               />
                             ))}
                           </div>
@@ -5621,7 +5801,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                             )
                           }
                         >
-                          <Edit3 size={10} />
+                          <Edit3 size={11} />
                         </button>
                       </div>
                       <div className="gcs-tier-row">
@@ -5651,7 +5831,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                               key={tier.id}
                               style={{
                                 display: 'grid',
-                                gridTemplateColumns: '1.3fr 72px 76px',
+                                gridTemplateColumns: '1.3fr 74px 78px',
                                 gap: 5,
                               }}
                             >
@@ -5664,7 +5844,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                     label: e.target.value,
                                   })
                                 }
-                                style={{ padding: '4px 7px', fontSize: 11 }}
+                                style={{ padding: '6px 8px' }}
                               />
                               <input
                                 type="text"
@@ -5675,7 +5855,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                     sampleAmount: e.target.value,
                                   })
                                 }
-                                style={{ padding: '4px 7px', fontSize: 11 }}
+                                style={{ padding: '6px 8px' }}
                               />
                               <input
                                 type="number"
@@ -5687,7 +5867,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                     bonus: Number(e.target.value) || 0,
                                   })
                                 }
-                                style={{ padding: '4px 7px', fontSize: 11 }}
+                                style={{ padding: '6px 8px' }}
                               />
                             </div>
                           ))}
@@ -5862,19 +6042,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                       color: '#858b95',
                     }}
                   >
-                    Click any ticket or visitor chat to open the conversation,
-                    reply to users, change status, or close tickets.
+                    Tap any ticket or visitor chat to open the thread, reply to
+                    users, update status, or close tickets.
                   </p>
                 </div>
 
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    gap: 8,
-                  }}
-                >
+                <div className="cn-filter-strip">
                   <button
                     type="button"
                     onClick={() => setInboxSection('all')}
@@ -5920,19 +6093,11 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                     >
                       <Ticket size={14} />
                       <span>
-                        Support Tickets ({filteredTickets.length} shown ·{' '}
-                        {openTicketCount} open/active)
+                        Tickets ({filteredTickets.length} · {openTicketCount} open)
                       </span>
                     </span>
 
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
+                    <div className="cn-filter-strip" style={{ width: 'auto' }}>
                       {[
                         { id: 'active', label: 'Active' },
                         { id: 'open', label: 'Open' },
@@ -5948,7 +6113,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                           className={`cn-secondary-btn ${
                             ticketStatusFilter === flt.id ? 'is-selected' : ''
                           }`}
-                          style={{ height: 28, padding: '0 9px', fontSize: 10.5 }}
+                          style={{ height: 30, padding: '0 10px', fontSize: 11 }}
                         >
                           {flt.label}
                         </button>
@@ -6023,13 +6188,14 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                                   style={{
                                     display: 'flex',
                                     alignItems: 'center',
-                                    gap: 8,
+                                    gap: 6,
                                     minWidth: 0,
+                                    flexWrap: 'wrap',
                                   }}
                                 >
                                   <strong
                                     style={{
-                                      fontSize: 13.5,
+                                      fontSize: 13,
                                       fontWeight: 850,
                                       color: '#713b17',
                                     }}
@@ -6095,9 +6261,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
                               <div
                                 style={{
-                                  fontSize: 10.5,
+                                  fontSize: 11,
                                   color: '#858b95',
                                   marginTop: 4,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
                                 }}
                               >
                                 {t.fullName || 'CardNext User'} ({t.email}) ·{' '}
@@ -6178,7 +6347,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                           )
                         }
                         className="cn-secondary-btn"
-                        style={{ height: 28, padding: '0 9px', fontSize: 10.5 }}
+                        style={{ height: 30, padding: '0 10px', fontSize: 11 }}
                       >
                         {chatContacts.length > 0 &&
                         chatContacts.every((item) =>
@@ -6196,12 +6365,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
                           onClick={handleBulkDeleteContacts}
                           className="cn-danger-btn"
                           style={{
-                            height: 28,
-                            padding: '0 9px',
-                            fontSize: 10.5,
+                            height: 30,
+                            padding: '0 10px',
+                            fontSize: 11,
                           }}
                         >
-                          Remove selected ({selectedChatIds.length})
+                          Remove ({selectedChatIds.length})
                         </button>
                       )}
                     </div>
@@ -6388,9 +6557,12 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
                             <div
                               style={{
-                                fontSize: 10.5,
+                                fontSize: 11,
                                 color: '#858b95',
                                 marginTop: 4,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
                               }}
                             >
                               {c.email || 'Visitor'} ·{' '}
