@@ -603,16 +603,16 @@ export default function HelpAndSupportPage({
         .quick-meta { min-width: 0; }
         .support-quick-card h3 { margin: 0 0 2px; font-size: 12px; font-weight: 750; color: var(--text, #111827); }
         .support-quick-card p { margin: 0; font-size: 10px; color: var(--muted, #6b7280); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .quick-action-btn { margin-left: auto; padding: 6px 12px; border-radius: 8px; background: #f4f1ec; color: var(--brown, #8c4a1e); font-size: 10.5px; font-weight: 700; white-space: nowrap; border: 1px solid var(--border, #e5e7eb); text-decoration: none; cursor: pointer; transition: background 0.18s; flex-shrink: 0; }
+        .quick-action-btn { margin-left: auto; padding: 6px 12px; border-radius: 8px; background: #f4f1ec; color: var(--brown, #8c4a1e); font-size: 10.5px; font-weight: 700; white-space: nowrap; border: 1px solid var(--border, #e5e7eb); text-decoration: none; cursor: pointer; transition: background 0.18s; flex-shrink: 0; touch-action: manipulation; }
         .quick-action-btn:hover { background: #eae6df; }
 
         .support-quick-drawer { padding: 14px 16px; border-radius: 13px; background: #fdfcfb; border: 1px solid #d7c1a8; display: flex; flex-direction: column; gap: 10px; }
         .drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
         .drawer-head h3 { margin: 0; font-size: 12.5px; font-weight: 800; color: var(--text, #111827); }
         .drawer-head p { margin: 2px 0 0; font-size: 10.5px; color: var(--muted, #6b7280); }
-        .drawer-close-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; color: #5a6069; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
+        .drawer-close-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; color: #5a6069; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; touch-action: manipulation; }
         .drawer-topics { display: flex; flex-wrap: wrap; gap: 8px; }
-        .drawer-topic-btn { display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 8px; border: 1px solid #dedbd4; background: #fff; color: var(--text, #111827); font-size: 11px; font-weight: 650; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+        .drawer-topic-btn { display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 8px; border: 1px solid #dedbd4; background: #fff; color: var(--text, #111827); font-size: 11px; font-weight: 650; cursor: pointer; transition: border-color 0.15s, background 0.15s; touch-action: manipulation; }
         .drawer-topic-btn:hover { border-color: var(--brown, #8c4a1e); background: #faf6f1; }
         .drawer-topic-btn small { font-size: 9px; font-weight: 700; color: var(--brown, #8c4a1e); background: #f5eee6; padding: 2px 6px; border-radius: 5px; }
 
@@ -624,14 +624,14 @@ export default function HelpAndSupportPage({
         .section-heading p { margin: 2px 0 0; font-size: 10.5px; color: var(--muted, #6b7280); }
 
         .faq-category-scroll { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
-        .category-pill { padding: 5px 10px; border-radius: 7px; font-size: 10px; font-weight: 650; background: #f4f1ec; color: var(--muted, #6b7280); border: 1px solid var(--border, #e5e7eb); white-space: nowrap; transition: all 0.18s ease; cursor: pointer; }
+        .category-pill { padding: 5px 10px; border-radius: 7px; font-size: 10px; font-weight: 650; background: #f4f1ec; color: var(--muted, #6b7280); border: 1px solid var(--border, #e5e7eb); white-space: nowrap; transition: all 0.18s ease; cursor: pointer; touch-action: manipulation; }
         .category-pill:hover { color: var(--text, #111827); background: #eae6df; }
         .category-pill.active { background: var(--brown, #8c4a1e); color: #fff; border-color: var(--brown, #8c4a1e); box-shadow: 0 4px 10px rgba(113, 59, 23, 0.18); }
 
         .faq-list { display: flex; flex-direction: column; gap: 8px; }
         .faq-item { border: 1px solid #eae8e3; border-radius: 10px; background: #fdfcfb; overflow: hidden; transition: all 0.18s ease; }
         .faq-item.open { border-color: var(--brown, #8c4a1e); background: #fff; box-shadow: 0 4px 14px rgba(0,0,0,0.03); }
-        .faq-question-btn { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 14px; background: transparent; border: 0; text-align: left; cursor: pointer; gap: 10px; }
+        .faq-question-btn { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 14px; background: transparent; border: 0; text-align: left; cursor: pointer; gap: 10px; touch-action: manipulation; }
         .faq-q-copy { min-width: 0; }
         .faq-tag { display: inline-block; font-size: 8.5px; font-weight: 800; color: var(--brown, #8c4a1e); background: #f5eee6; padding: 2px 6px; border-radius: 4px; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.06em; }
         .faq-question-btn strong { display: block; font-size: 11.5px; color: var(--text, #111827); font-weight: 700; line-height: 1.35; }
@@ -656,7 +656,7 @@ export default function HelpAndSupportPage({
         .ticket-error-box { padding: 8px 10px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-size: 10.5px; font-weight: 600; }
 
         .panel-action-row { margin-top: 4px; }
-        .save-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 10px 16px; border-radius: 9px; color: #fff; background: var(--brown, #8c4a1e); font-size: 11.5px; font-weight: 700; border: 0; transition: background 0.18s; cursor: pointer; }
+        .save-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 10px 16px; border-radius: 9px; color: #fff; background: var(--brown, #8c4a1e); font-size: 11.5px; font-weight: 700; border: 0; transition: background 0.18s; cursor: pointer; touch-action: manipulation; }
         .save-btn-primary:hover:not(:disabled) { background: var(--brown-dark, #6d3412); }
         .save-btn-primary:disabled { opacity: 0.65; cursor: not-allowed; }
 
@@ -677,11 +677,11 @@ export default function HelpAndSupportPage({
         .ticket-history-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 9.5px; color: var(--muted, #6b7280); }
         .ticket-history-meta span { display: inline-flex; align-items: center; gap: 3px; }
         .ticket-history-actions { display: inline-flex; align-items: center; gap: 8px; }
-        .ticket-close-btn { padding: 3px 8px; border-radius: 6px; border: 1px solid #dedbd4; background: #fff; color: #3d1f10; font-size: 9px; font-weight: 700; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+        .ticket-close-btn { padding: 3px 8px; border-radius: 6px; border: 1px solid #dedbd4; background: #fff; color: #3d1f10; font-size: 9px; font-weight: 700; cursor: pointer; transition: background 0.15s, border-color 0.15s; touch-action: manipulation; }
         .ticket-close-btn:hover:not(:disabled) { background: #f4f1ec; border-color: var(--brown, #8c4a1e); }
         .ticket-close-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
-        .scroll-top-btn { position: fixed; right: 20px; bottom: 22px; width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #8c4a1e 0%, #3d1f10 100%); color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); display: grid; place-items: center; cursor: pointer; box-shadow: 0 10px 24px rgba(61, 31, 16, 0.35); z-index: 900; transition: transform 0.2s ease, box-shadow 0.2s ease; }
+        .scroll-top-btn { position: fixed; right: 20px; bottom: 22px; width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #8c4a1e 0%, #3d1f10 100%); color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); display: grid; place-items: center; cursor: pointer; box-shadow: 0 10px 24px rgba(61, 31, 16, 0.35); z-index: 900; transition: transform 0.2s ease, box-shadow 0.2s ease; touch-action: manipulation; }
         .scroll-top-btn:hover { transform: translateY(-2px); box-shadow: 0 14px 28px rgba(61, 31, 16, 0.45); }
 
         @media (max-width: 768px) {
@@ -691,8 +691,8 @@ export default function HelpAndSupportPage({
           .banner-pill { font-size: 8px; padding: 3px 7px; }
           .support-hero-content h2 { font-size: 16px; }
           .support-hero-content p { font-size: 9.5px; }
-          .support-search-bar { height: 34px; padding: 0 10px; gap: 7px; border-radius: 9px; margin-top: 3px; }
-          .support-search-bar input { font-size: 10px; }
+          .support-search-bar { height: 42px; padding: 0 12px; gap: 8px; border-radius: 10px; margin-top: 3px; }
+          .support-search-bar input { font-size: 16px; }
 
           .support-quick-grid { gap: 7px; }
           .support-quick-card { padding: 10px 11px; border-radius: 10px; gap: 9px; }
@@ -720,11 +720,11 @@ export default function HelpAndSupportPage({
           .ticket-form { gap: 8px; }
           .form-group { gap: 3px; }
           .form-group label { font-size: 9px; }
-          .input-field-wrap { min-height: 33px; padding: 0 10px; border-radius: 8px; }
-          .input-field-wrap input, .input-field-wrap select { font-size: 10px; }
-          .textarea-wrap { padding: 8px 10px; border-radius: 8px; }
-          .textarea-wrap textarea { font-size: 10px; }
-          .save-btn-primary { padding: 8px 12px; font-size: 10px; border-radius: 8px; }
+          .input-field-wrap { min-height: 42px; padding: 0 11px; border-radius: 8px; }
+          .input-field-wrap input, .input-field-wrap select { font-size: 16px; }
+          .textarea-wrap { padding: 9px 11px; border-radius: 8px; }
+          .textarea-wrap textarea { font-size: 16px; }
+          .save-btn-primary { padding: 9px 12px; font-size: 11px; border-radius: 8px; }
 
           .scroll-top-btn { right: 14px; bottom: 16px; width: 36px; height: 36px; }
         }
