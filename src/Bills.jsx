@@ -1,5 +1,5 @@
 // Bills.jsx
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   Zap, Tv, Wifi, Smartphone, ShieldCheck,
   Check, X, ArrowRight, History, AlertCircle, CheckCircle2,
@@ -37,104 +37,259 @@ const resolveApiBase = () => {
 const API_BASE = resolveApiBase();
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
+const BILLS_ACTIVE_STATE_KEY = "cardnext_bills_active_state";
+const BILLS_CATALOG_CACHE_KEY = "cardnext_sogo_bills_catalog_cache";
 
-const billCategories = [
-  {
-    id: "airtime",
+function readAuthToken(currentUser) {
+  const candidateProps = [
+    currentUser?.token,
+    currentUser?.accessToken,
+    currentUser?.authToken
+  ];
+  for (const val of candidateProps) {
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+
+  const storageKeys = [
+    "cardnext_token",
+    "cardnext_auth_token",
+    "authToken",
+    "token"
+  ];
+  for (const key of storageKeys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (typeof raw === "string" && raw.trim() && raw !== "null" && raw !== "undefined") {
+        return raw.trim();
+      }
+    } catch {}
+  }
+
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      const nested = parsed?.token || parsed?.accessToken || parsed?.authToken;
+      if (typeof nested === "string" && nested.trim()) {
+        return nested.trim();
+      }
+    }
+  } catch {}
+
+  return "";
+}
+
+function buildAuthHeaders(currentUser, extraHeaders = {}) {
+  const token = readAuthToken(currentUser);
+  return {
+    ...extraHeaders,
+    ...(token ? { Authorization: `Bearer ${token}` } : {})
+  };
+}
+
+const CATEGORY_ICON_MAP = {
+  airtime: Smartphone,
+  data: Wifi,
+  electricity: Zap,
+  tv: Tv,
+  bet_funding: Trophy,
+  education: GraduationCap,
+  epin: Ticket
+};
+
+const CATEGORY_DEFAULTS = {
+  airtime: {
     name: "Airtime",
-    icon: Smartphone,
-    providers: [
-      { id: "mtn", name: "MTN Nigeria", tag: "Instant Top-up", badge: "2% Cashback" },
-      { id: "glo", name: "Glo Mobile", tag: "Data & Voice", badge: "Fast" },
-      { id: "airtel", name: "Airtel Nigeria", tag: "Instant Top-up", badge: "Best Rate" },
-      { id: "t2mobile", name: "T2mobile", tag: "Voice & Data", badge: "Active" }
-    ],
     requiresCustomerRef: true,
     refLabel: "Recipient Phone Number",
-    minRefLength: 10
+    minRefLength: 10,
+    hasMeterType: false
   },
-  {
-    id: "data",
+  data: {
     name: "Data Bundles",
-    icon: Wifi,
-    providers: [
-      { id: "mtn", name: "MTN Data", tag: "Broadband", badge: "Instant" },
-      { id: "glo", name: "Glo Data", tag: "Fast Browsing", badge: "Bundle" },
-      { id: "airtel", name: "Airtel Data", tag: "4G/5G Bundles", badge: "Best" },
-      { id: "smile", name: "Smile 4G", tag: "Broadband", badge: "Unlimited" }
-    ],
     requiresCustomerRef: true,
     refLabel: "Phone / Account Number",
-    minRefLength: 10
+    minRefLength: 10,
+    hasMeterType: false
   },
-  {
-    id: "electricity",
+  electricity: {
     name: "Electricity",
-    icon: Zap,
-    providers: [
-      { id: "ekedc", name: "EKEDC", tag: "Eko Electric", badge: "Token" },
-      { id: "ikedc", name: "IKEDC", tag: "Ikeja Electric", badge: "Verified" },
-      { id: "aedc", name: "AEDC", tag: "Abuja Power", badge: "Power" },
-      { id: "ibedc", name: "IBEDC", tag: "Ibadan Power", badge: "Stable" },
-      { id: "phed", name: "PHED", tag: "Port Harcourt", badge: "Fast" }
-    ],
     requiresCustomerRef: true,
     refLabel: "Meter Number",
-    hasMeterType: true,
-    minRefLength: 6
+    minRefLength: 6,
+    hasMeterType: true
   },
-  {
-    id: "tv",
+  tv: {
     name: "Cable TV",
-    icon: Tv,
-    providers: [
-      { id: "dstv", name: "DStv", tag: "Multichoice", badge: "HD" },
-      { id: "gotv", name: "GOtv", tag: "Multichoice", badge: "Instant" },
-      { id: "startimes", name: "StarTimes", tag: "Digital TV", badge: "Value" }
-    ],
     requiresCustomerRef: true,
     refLabel: "Smartcard / IUC Number",
-    minRefLength: 8
+    minRefLength: 8,
+    hasMeterType: false
   },
-  {
-    id: "bet_funding",
+  bet_funding: {
     name: "Betting",
-    icon: Trophy,
-    providers: [
-      { id: "bet9ja", name: "Bet9ja", tag: "Sports Gaming", badge: "Instant" },
-      { id: "sportybet", name: "SportyBet", tag: "Live Gaming", badge: "Fast" },
-      { id: "1xbet", name: "1xBet", tag: "Global Betting", badge: "Top" },
-      { id: "betking", name: "BetKing", tag: "Kings League", badge: "Active" }
-    ],
     requiresCustomerRef: true,
     refLabel: "Betting Account ID",
-    minRefLength: 5
+    minRefLength: 4,
+    hasMeterType: false
   },
-  {
-    id: "education",
+  education: {
     name: "Education",
-    icon: GraduationCap,
-    providers: [
-      { id: "waec", name: "WAEC Result/Pin", tag: "Exam Board", badge: "Secure" },
-      { id: "jamb", name: "JAMB E-PIN", tag: "Matriculation", badge: "Official" }
-    ],
     requiresCustomerRef: true,
-    refLabel: "Candidate / Profile ID",
-    minRefLength: 6
+    refLabel: "JAMB Profile ID / Candidate Ref",
+    minRefLength: 5,
+    hasMeterType: false
   },
-  {
-    id: "epin",
+  epin: {
     name: "Recharge ePINs",
-    icon: Ticket,
-    providers: [
-      { id: "mtn", name: "MTN ePIN Pack", tag: "Voucher Print", badge: "Bulk" },
-      { id: "airtel", name: "Airtel ePIN Pack", tag: "Voucher Print", badge: "Bulk" }
-    ],
-    requiresCustomerRef: false
+    requiresCustomerRef: false,
+    refLabel: "Account Reference",
+    minRefLength: 0,
+    hasMeterType: false
   }
-];
+};
+
+function normalizeCategoryId(rawId) {
+  const key = String(rawId || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!key) return "";
+  if (key === "cable_tv" || key === "cable" || key === "cabletv") return "tv";
+  if (key === "betting" || key === "bet" || key === "sports_betting" || key === "bet_funding") return "bet_funding";
+  if (key === "epins" || key === "recharge_epin" || key === "recharge_epins" || key === "voucher" || key === "vouchers") return "epin";
+  if (key === "data_bundle" || key === "data_bundles" || key === "mobile_data" || key === "internet") return "data";
+  return key;
+}
+
+function isItemActive(item) {
+  if (!item || typeof item !== "object") return false;
+  if (item.active === false || item.enabled === false || item.available === false) return false;
+  const status = String(item.status || item.state || "").trim().toLowerCase();
+  if (["inactive", "disabled", "unavailable", "suspended", "offline", "maintenance", "false"].includes(status)) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeLiveCategories(rawCategories) {
+  if (!Array.isArray(rawCategories)) return [];
+  const seenCatIds = new Set();
+  const normalized = [];
+
+  for (const rawCat of rawCategories) {
+    if (!rawCat || typeof rawCat !== "object" || !isItemActive(rawCat)) continue;
+    const id = normalizeCategoryId(rawCat.id || rawCat.slug || rawCat.type || rawCat.category);
+    if (!id || seenCatIds.has(id)) continue;
+
+    const defaults = CATEGORY_DEFAULTS[id] || {
+      name: id.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+      requiresCustomerRef: true,
+      refLabel: "Customer / Account ID",
+      minRefLength: 4,
+      hasMeterType: false
+    };
+
+    const rawProviders = Array.isArray(rawCat.providers) ? rawCat.providers : [];
+    const seenProvIds = new Set();
+    const providers = [];
+
+    for (const rawProv of rawProviders) {
+      if (!rawProv || typeof rawProv !== "object" || !isItemActive(rawProv)) continue;
+      const provId = String(rawProv.id || rawProv.slug || rawProv.code || "").trim().toLowerCase();
+      if (!provId || seenProvIds.has(provId)) continue;
+      seenProvIds.add(provId);
+
+      providers.push({
+        id: provId,
+        name: String(rawProv.name || provId.toUpperCase()).trim(),
+        tag: String(rawProv.tag || defaults.name).trim(),
+        badge: String(rawProv.badge || "Active").trim()
+      });
+    }
+
+    if (providers.length === 0) continue;
+
+    seenCatIds.add(id);
+    normalized.push({
+      id,
+      name: String(rawCat.name || defaults.name).trim(),
+      icon: CATEGORY_ICON_MAP[id] || FileText,
+      providers,
+      requiresCustomerRef:
+        typeof rawCat.requiresCustomerRef === "boolean"
+          ? rawCat.requiresCustomerRef
+          : defaults.requiresCustomerRef,
+      refLabel: String(rawCat.refLabel || defaults.refLabel),
+      minRefLength: Number(rawCat.minRefLength ?? defaults.minRefLength),
+      hasMeterType: id === "electricity" || Boolean(rawCat.hasMeterType ?? defaults.hasMeterType)
+    });
+  }
+
+  return normalized;
+}
+
+function readCachedCatalog() {
+  try {
+    const raw = localStorage.getItem(BILLS_CATALOG_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return normalizeLiveCategories(parsed?.categories);
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedCatalog(categories) {
+  try {
+    localStorage.setItem(
+      BILLS_CATALOG_CACHE_KEY,
+      JSON.stringify({
+        categories: categories.map(({ icon, ...rest }) => rest),
+        updatedAt: Date.now()
+      })
+    );
+  } catch {}
+}
+
+function resolveSelectionFromCategories(categories) {
+  if (!Array.isArray(categories) || categories.length === 0) {
+    return { category: null, provider: null };
+  }
+  try {
+    const raw = localStorage.getItem(BILLS_ACTIVE_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const matchedCat = categories.find(c => c.id === normalizeCategoryId(parsed?.categoryId));
+      if (matchedCat) {
+        const matchedProv =
+          matchedCat.providers.find(p => p.id === String(parsed?.providerId || "").toLowerCase()) ||
+          matchedCat.providers[0];
+        return { category: matchedCat, provider: matchedProv };
+      }
+    }
+  } catch {}
+  return { category: categories[0], provider: categories[0].providers[0] };
+}
+
+function writePersistedBillsSelection(categoryId, providerId) {
+  try {
+    if (!categoryId || !providerId) return;
+    localStorage.setItem(
+      BILLS_ACTIVE_STATE_KEY,
+      JSON.stringify({ categoryId, providerId })
+    );
+  } catch {}
+}
 
 const quickAmounts = [1000, 2000, 5000, 10000, 20000];
+const epinDenominations = [50, 100, 200, 500, 1000];
+const epinQuantities = [1, 2, 3, 4, 5];
+
+const DATA_BUCKET_META = [
+  { id: "daily", label: "Daily Plans" },
+  { id: "weekly", label: "Weekly Plans" },
+  { id: "monthly", label: "Monthly Plans" }
+];
 
 const AIRTIME_RECENTS_KEY = "cardnext_airtime_recent_numbers";
 const AIRTIME_NETWORKS = {
@@ -152,7 +307,6 @@ function AirtimeNetworkLogo({ networkId, size = 38 }) {
   return <svg {...common}><circle cx="24" cy="24" r="23" fill="#073F35" /><path d="M29.5 11.5c-8-3.2-17.2 2.2-17.2 11.8 0 8.1 6.1 13.1 13.3 13.1 6.1 0 10.2-3.7 10.2-9.2 0-4.7-3.1-7.7-7.7-7.7-3.3 0-5.8 1.7-6.7 4.4h6.1c1.2 0 2 .7 2 1.8 0 2.5-1.7 4.1-4.1 4.1-3.6 0-6.1-2.6-6.1-6.5 0-5.1 4.7-8.4 10.2-6.1Z" fill="#A8D82B" /><text x="24" y="39.5" textAnchor="middle" fontSize="5.5" fontWeight="700" fontFamily="Arial, sans-serif" fill="#fff" letterSpacing=".5">mobile</text></svg>;
 }
 
-
 function BillProviderLogo({ providerId, size = 38 }) {
   if (providerId === "smile") {
     return (
@@ -163,7 +317,10 @@ function BillProviderLogo({ providerId, size = 38 }) {
       </svg>
     );
   }
-  return <AirtimeNetworkLogo networkId={providerId} size={size} />;
+  if (AIRTIME_NETWORKS[providerId]) {
+    return <AirtimeNetworkLogo networkId={providerId} size={size} />;
+  }
+  return null;
 }
 
 function normalizeNigerianPhone(value) {
@@ -191,13 +348,177 @@ function formatNigerianPhone(value) {
   return digits;
 }
 
-const BILL_SERVICE_MAP = new Map(billCategories.map(cat => [cat.id, cat]));
-const BILL_PROVIDER_MAP = new Map(
-  billCategories.flatMap(cat => cat.providers.map(prov => [`${cat.id}:${prov.id}`, { cat, prov }]))
-);
-const ALL_PROVIDER_IDS = new Set(
-  billCategories.flatMap(cat => cat.providers.map(prov => prov.id.toLowerCase()))
-);
+function normalizeDataPlansResponse(payload, fallbackNetwork) {
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.plans)
+      ? payload.plans
+      : Array.isArray(payload?.data?.plans)
+        ? payload.data.plans
+        : Array.isArray(payload?.data)
+          ? payload.data
+          : [];
+
+  return rawList
+    .map((item, idx) => {
+      if (!item || typeof item !== "object") return null;
+      const variationCode = String(
+        item.variation_code ||
+        item.variationCode ||
+        item.code ||
+        item.plan_code ||
+        item.planCode ||
+        item.id ||
+        ""
+      ).trim();
+
+      const rawPrice =
+        item.amount ??
+        item.price ??
+        item.variation_amount ??
+        item.tariff ??
+        0;
+      const numericPrice = Number(String(rawPrice).replace(/[^\d.]/g, ""));
+
+      const name = String(
+        item.name ||
+        item.title ||
+        item.plan_name ||
+        item.planName ||
+        item.bundle ||
+        item.data_value ||
+        item.size ||
+        variationCode ||
+        `Data Plan ${idx + 1}`
+      ).trim();
+
+      const validity = String(
+        item.validity ||
+        item.duration ||
+        item.validity_period ||
+        item.validityPeriod ||
+        item.day ||
+        "Standard"
+      ).trim();
+
+      if (!variationCode || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+        return null;
+      }
+
+      const combinedText = `${name} ${validity} ${variationCode}`.toLowerCase();
+      let bucket = "monthly";
+      if (
+        combinedText.includes("daily") ||
+        combinedText.includes("1 day") ||
+        combinedText.includes("24hrs") ||
+        combinedText.includes("24 hrs") ||
+        combinedText.includes("2 days") ||
+        combinedText.includes("3 days")
+      ) {
+        bucket = "daily";
+      } else if (
+        combinedText.includes("weekly") ||
+        combinedText.includes("7 days") ||
+        combinedText.includes("14 days") ||
+        combinedText.includes("2 weeks") ||
+        combinedText.includes("1 week")
+      ) {
+        bucket = "weekly";
+      } else if (
+        combinedText.includes("30 days") ||
+        combinedText.includes("monthly") ||
+        combinedText.includes("1 month") ||
+        combinedText.includes("60 days") ||
+        combinedText.includes("90 days")
+      ) {
+        bucket = "monthly";
+      }
+
+      return {
+        key: `${fallbackNetwork}-${variationCode}-${idx}`,
+        variationCode,
+        name,
+        validity,
+        amount: numericPrice,
+        bucket,
+        network: String(item.network || fallbackNetwork || "").toLowerCase()
+      };
+    })
+    .filter(Boolean);
+}
+
+function normalizeCatalogPlansResponse(payload, fallbackProvider) {
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.packages)
+      ? payload.packages
+      : Array.isArray(payload?.plans)
+        ? payload.plans
+        : Array.isArray(payload?.data?.packages)
+          ? payload.data.packages
+          : Array.isArray(payload?.data?.plans)
+            ? payload.data.plans
+            : Array.isArray(payload?.data)
+              ? payload.data
+              : [];
+
+  return rawList
+    .map((item, idx) => {
+      if (!item || typeof item !== "object") return null;
+      const variationCode = String(
+        item.variation_code ||
+        item.variationCode ||
+        item.package_code ||
+        item.packageCode ||
+        item.code ||
+        item.plan_code ||
+        item.planCode ||
+        item.id ||
+        ""
+      ).trim();
+
+      const rawPrice =
+        item.amount ??
+        item.price ??
+        item.variation_amount ??
+        item.tariff ??
+        0;
+      const numericPrice = Number(String(rawPrice).replace(/[^\d.]/g, ""));
+
+      const name = String(
+        item.name ||
+        item.title ||
+        item.package_name ||
+        item.packageName ||
+        item.plan_name ||
+        item.planName ||
+        variationCode ||
+        `Plan ${idx + 1}`
+      ).trim();
+
+      const validity = String(
+        item.validity ||
+        item.duration ||
+        item.validity_period ||
+        item.validityPeriod ||
+        item.service_type ||
+        ""
+      ).trim();
+
+      if (!variationCode || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+        return null;
+      }
+
+      return {
+        key: `${fallbackProvider}-${variationCode}-${idx}`,
+        variationCode,
+        name,
+        validity,
+        amount: numericPrice
+      };
+    })
+    .filter(Boolean);
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -216,40 +537,6 @@ function parseTxMetadata(rawMeta) {
   } catch (_) {
     return {};
   }
-}
-
-function isBillsPageTransaction(tx) {
-  if (!tx || typeof tx !== "object") return false;
-  const meta = parseTxMetadata(tx.metadata);
-  const service = String(meta.serviceType || tx.serviceType || "").toLowerCase();
-  const provider = String(meta.provider || tx.provider || "").toLowerCase();
-
-  if (BILL_SERVICE_MAP.has(service)) return true;
-  if (ALL_PROVIDER_IDS.has(provider)) return true;
-  return false;
-}
-
-function formatBillTitle(tx) {
-  const meta = parseTxMetadata(tx?.metadata);
-  const service = String(meta.serviceType || tx?.serviceType || "").toLowerCase();
-  const provider = String(meta.provider || tx?.provider || "").toLowerCase();
-
-  const pairMatch = BILL_PROVIDER_MAP.get(`${service}:${provider}`);
-  if (pairMatch) {
-    return `${pairMatch.prov.name} · ${pairMatch.cat.name}`;
-  }
-
-  const catMatch = BILL_SERVICE_MAP.get(service);
-  if (catMatch && provider) {
-    return `${provider.toUpperCase()} · ${catMatch.name}`;
-  }
-  if (catMatch) {
-    return catMatch.name;
-  }
-  if (provider) {
-    return `${provider.toUpperCase()} Utility`;
-  }
-  return "Utility Payment";
 }
 
 function getTxKey(tx, idx) {
@@ -308,11 +595,15 @@ export default function BillsPage({
   onGuestAction,
   onRequireAuth
 }) {
+  const initialCategories = useMemo(() => readCachedCatalog(), []);
+  const initialSelection = useMemo(
+    () => resolveSelectionFromCategories(initialCategories),
+    [initialCategories]
+  );
+
   const isGuest = Boolean(isGuestPreview || !currentUser);
   const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
 
-  // Bill provider prices and wallet debits are stored/processed in NGN.
-  // Only presentation is converted using Dashboard's selected display currency.
   const formatBillAmount = useCallback((amountInNGN, options = {}) => {
     const numeric = Number(amountInNGN || 0);
     if (typeof formatDisplayCurrency === "function" && globalCurrency) {
@@ -335,14 +626,36 @@ export default function BillsPage({
   const displayCurrencyCode = globalCurrency?.currency || "NGN";
 
   const [userId, setUserId] = useState(() => (isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)));
-  const [selectedCategory, setSelectedCategory] = useState("airtime");
-  const [activeCategoryObj, setActiveCategoryObj] = useState(billCategories[0]);
-  const [selectedProvider, setSelectedProvider] = useState(billCategories[0].providers[0]);
+  const [billCategories, setBillCategories] = useState(() => initialCategories);
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(() => initialCategories.length === 0);
+  const [catalogError, setCatalogError] = useState("");
+
+  const [selectedCategory, setSelectedCategory] = useState(() => initialSelection.category?.id || "");
+  const [activeCategoryObj, setActiveCategoryObj] = useState(() => initialSelection.category);
+  const [selectedProvider, setSelectedProvider] = useState(() => initialSelection.provider);
   const [customerRef, setCustomerRef] = useState("");
   const [recentAirtimeNumbers, setRecentAirtimeNumbers] = useState(readRecentAirtimeNumbers);
   const [airtimeNetworkManuallySelected, setAirtimeNetworkManuallySelected] = useState(false);
   const [amount, setAmount] = useState("");
   const [meterType, setMeterType] = useState("prepaid");
+  const [subscriptionType, setSubscriptionType] = useState("renew");
+
+  // Data bundle catalog state
+  const [dataPlans, setDataPlans] = useState([]);
+  const [isLoadingPlans, setIsLoadingPlans] = useState(false);
+  const [dataPlansError, setDataPlansError] = useState("");
+  const [planFilterBucket, setPlanFilterBucket] = useState("all");
+  const [selectedDataPlan, setSelectedDataPlan] = useState(null);
+
+  // Cable TV & Education catalog plan state
+  const [servicePlans, setServicePlans] = useState([]);
+  const [isLoadingServicePlans, setIsLoadingServicePlans] = useState(false);
+  const [servicePlansError, setServicePlansError] = useState("");
+  const [selectedServicePlan, setSelectedServicePlan] = useState(null);
+
+  // ePIN pack state (10 pieces per pack * quantity * denomination)
+  const [epinDenom, setEpinDenom] = useState(200);
+  const [epinQty, setEpinQty] = useState(1);
 
   const [walletBalance, setWalletBalance] = useState(0);
   const [recentBills, setRecentBills] = useState([]);
@@ -363,6 +676,120 @@ export default function BillsPage({
 
   const verifySeqRef = useRef(0);
 
+  const syncLiveCatalogFromSogo = useCallback(async ({ forceRefresh = false, signal } = {}) => {
+    setIsLoadingCatalog(prev => (billCategories.length === 0 ? true : prev));
+    try {
+      const query = forceRefresh ? "?refresh=1" : "";
+      const res = await fetch(`${API_BASE}/api/bills/catalog${query}`, { signal });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.success) {
+        throw new Error(body?.message || "Unable to fetch live bill catalog from Sogo.");
+      }
+
+      const liveCats = normalizeLiveCategories(body.categories);
+      setBillCategories(liveCats);
+      writeCachedCatalog(liveCats);
+      setCatalogError(liveCats.length === 0 ? "No active bill services are currently available from Sogo." : "");
+
+      setActiveCategoryObj(prevCat => {
+        if (liveCats.length === 0) {
+          setSelectedCategory("");
+          setSelectedProvider(null);
+          return null;
+        }
+        const matchedCat =
+          liveCats.find(c => c.id === (prevCat?.id || selectedCategory)) || liveCats[0];
+        setSelectedCategory(matchedCat.id);
+        setSelectedProvider(prevProv => {
+          const matchedProv =
+            matchedCat.providers.find(p => p.id === prevProv?.id) || matchedCat.providers[0];
+          writePersistedBillsSelection(matchedCat.id, matchedProv.id);
+          return matchedProv;
+        });
+        return matchedCat;
+      });
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      console.error("Failed to sync Sogo bills catalog:", err);
+      if (billCategories.length === 0) {
+        setCatalogError(err.message || "Unable to load live services from Sogo.");
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setIsLoadingCatalog(false);
+      }
+    }
+  }, [billCategories.length, selectedCategory]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    syncLiveCatalogFromSogo({ forceRefresh: false, signal: controller.signal });
+    return () => controller.abort();
+  }, [syncLiveCatalogFromSogo]);
+
+  const billServiceMap = useMemo(
+    () => new Map(billCategories.map(cat => [cat.id, cat])),
+    [billCategories]
+  );
+
+  const billProviderMap = useMemo(
+    () =>
+      new Map(
+        billCategories.flatMap(cat =>
+          cat.providers.map(prov => [`${cat.id}:${prov.id}`, { cat, prov }])
+        )
+      ),
+    [billCategories]
+  );
+
+  const allProviderIds = useMemo(
+    () => new Set(billCategories.flatMap(cat => cat.providers.map(prov => prov.id.toLowerCase()))),
+    [billCategories]
+  );
+
+  const isBillsPageTransaction = useCallback((tx) => {
+    if (!tx || typeof tx !== "object") return false;
+    const meta = parseTxMetadata(tx.metadata);
+    const service = normalizeCategoryId(meta.serviceType || tx.serviceType || "");
+    const provider = String(meta.provider || tx.provider || "").trim().toLowerCase();
+
+    if (billServiceMap.has(service)) return true;
+    if (allProviderIds.has(provider)) return true;
+    return false;
+  }, [billServiceMap, allProviderIds]);
+
+  const formatBillTitle = useCallback((tx) => {
+    const meta = parseTxMetadata(tx?.metadata);
+    const service = normalizeCategoryId(meta.serviceType || tx?.serviceType || "");
+    const provider = String(meta.provider || tx?.provider || "").trim().toLowerCase();
+
+    const pairMatch = billProviderMap.get(`${service}:${provider}`);
+    if (pairMatch) {
+      const planLabel = meta.planName || tx?.planName;
+      return planLabel
+        ? `${pairMatch.prov.name} · ${planLabel}`
+        : `${pairMatch.prov.name} · ${pairMatch.cat.name}`;
+    }
+
+    const catMatch = billServiceMap.get(service);
+    if (catMatch && provider) {
+      return `${provider.toUpperCase()} · ${catMatch.name}`;
+    }
+    if (catMatch) {
+      return catMatch.name;
+    }
+    if (provider) {
+      return `${provider.toUpperCase()} Utility`;
+    }
+    return "Utility Payment";
+  }, [billProviderMap, billServiceMap]);
+
+  useEffect(() => {
+    if (selectedCategory && selectedProvider?.id) {
+      writePersistedBillsSelection(selectedCategory, selectedProvider.id);
+    }
+  }, [selectedCategory, selectedProvider?.id]);
+
   const saveRecentAirtimeNumber = useCallback((phone, networkId) => {
     const normalized = normalizeNigerianPhone(phone);
     if (normalized.length !== 11 || !networkId) return;
@@ -373,8 +800,131 @@ export default function BillsPage({
     });
   }, []);
 
+  // Keep ePIN amount synced to denomination * 10 pieces * quantity
+  useEffect(() => {
+    if (selectedCategory !== "epin") return;
+    setAmount(String(epinDenom * 10 * epinQty));
+  }, [selectedCategory, epinDenom, epinQty]);
+
+  // Fetch data plans from backend whenever Data tab is active and provider changes
+  useEffect(() => {
+    if (selectedCategory !== "data" || !selectedProvider?.id) return;
+
+    const controller = new AbortController();
+    const providerId = selectedProvider.id;
+
+    setIsLoadingPlans(true);
+    setDataPlansError("");
+    setSelectedDataPlan(null);
+    setAmount("");
+
+    fetch(`${API_BASE}/api/bills/data-plans?network=${encodeURIComponent(providerId)}`, {
+      signal: controller.signal
+    })
+      .then(async res => {
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(body?.message || `Unable to load ${selectedProvider.name} data plans.`);
+        }
+        return body;
+      })
+      .then(body => {
+        const parsed = normalizeDataPlansResponse(body, providerId);
+        setDataPlans(parsed);
+        if (parsed.length === 0) {
+          setDataPlansError(`No data bundles returned for ${selectedProvider.name} right now.`);
+        }
+      })
+      .catch(err => {
+        if (err.name === "AbortError") return;
+        console.error("Failed to load data plans:", err);
+        setDataPlans([]);
+        setDataPlansError(err.message || "Could not load data bundles.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingPlans(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [selectedCategory, selectedProvider?.id, selectedProvider?.name]);
+
+  // Fetch Cable TV packages or Education plans when those tabs/providers are active
+  useEffect(() => {
+    if ((selectedCategory !== "tv" && selectedCategory !== "education") || !selectedProvider?.id) {
+      setServicePlans([]);
+      setSelectedServicePlan(null);
+      setServicePlansError("");
+      return;
+    }
+
+    const controller = new AbortController();
+    const endpoint = selectedCategory === "tv"
+      ? `${API_BASE}/api/bills/cable-packages?provider=${encodeURIComponent(selectedProvider.id)}`
+      : `${API_BASE}/api/bills/education-plans?provider=${encodeURIComponent(selectedProvider.id)}`;
+
+    setIsLoadingServicePlans(true);
+    setServicePlansError("");
+    setSelectedServicePlan(null);
+    setAmount("");
+
+    fetch(endpoint, { signal: controller.signal })
+      .then(async res => {
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(body?.message || `Unable to load ${selectedProvider.name} plans.`);
+        }
+        return body;
+      })
+      .then(body => {
+        const parsed = normalizeCatalogPlansResponse(body, selectedProvider.id);
+        setServicePlans(parsed);
+        if (parsed.length === 0) {
+          setServicePlansError(`No plans returned for ${selectedProvider.name}; you can enter amount manually.`);
+        }
+      })
+      .catch(err => {
+        if (err.name === "AbortError") return;
+        console.error("Failed to load service plans:", err);
+        setServicePlans([]);
+        setServicePlansError(err.message || "Could not load plans; enter amount manually.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingServicePlans(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [selectedCategory, selectedProvider?.id, selectedProvider?.name]);
+
+  const groupedDataPlans = useMemo(() => {
+    const buckets = {
+      daily: [],
+      weekly: [],
+      monthly: []
+    };
+    for (const plan of dataPlans) {
+      if (buckets[plan.bucket]) {
+        buckets[plan.bucket].push(plan);
+      } else {
+        buckets.monthly.push(plan);
+      }
+    }
+    return buckets;
+  }, [dataPlans]);
+
+  const visibleBucketSections = useMemo(() => {
+    if (planFilterBucket === "all") {
+      return DATA_BUCKET_META.filter(b => groupedDataPlans[b.id]?.length > 0);
+    }
+    return DATA_BUCKET_META.filter(b => b.id === planFilterBucket && groupedDataPlans[b.id]?.length > 0);
+  }, [planFilterBucket, groupedDataPlans]);
+
   const chooseAirtimeNetwork = (networkId) => {
-    const provider = billCategories[0].providers.find(item => item.id === networkId);
+    const airtimeCat = billServiceMap.get("airtime");
+    const provider = airtimeCat?.providers.find(item => item.id === networkId);
     if (!provider) return;
     verifySeqRef.current += 1;
     setSelectedProvider(provider);
@@ -384,7 +934,8 @@ export default function BillsPage({
   };
 
   const chooseDataNetwork = (networkId) => {
-    const provider = billCategories.find(category => category.id === "data")?.providers.find(item => item.id === networkId);
+    const dataCat = billServiceMap.get("data");
+    const provider = dataCat?.providers.find(item => item.id === networkId);
     if (!provider) return;
     verifySeqRef.current += 1;
     setSelectedProvider(provider);
@@ -402,7 +953,7 @@ export default function BillsPage({
     setErrorMessage("");
     const detected = detectAirtimeNetwork(normalized);
     const provider = detected
-      ? billCategories.find(category => category.id === "data")?.providers.find(item => item.id === detected)
+      ? billServiceMap.get("data")?.providers.find(item => item.id === detected)
       : null;
     if (provider && !airtimeNetworkManuallySelected) setSelectedProvider(provider);
     if (!provider && detected && normalized.length >= 4) {
@@ -421,15 +972,16 @@ export default function BillsPage({
     setErrorMessage("");
     const detected = detectAirtimeNetwork(normalized);
     if (detected && !airtimeNetworkManuallySelected) {
-      const provider = billCategories[0].providers.find(item => item.id === detected);
+      const provider = billServiceMap.get("airtime")?.providers.find(item => item.id === detected);
       if (provider) setSelectedProvider(provider);
     }
     if (!detected && normalized.length >= 4) setVerificationError("Network could not be identified. Please select it manually.");
   };
 
   const selectRecentAirtimeNumber = (item) => {
-    const provider = activeCategoryObj.providers.find(entry => entry.id === item.network) ||
-      billCategories[0].providers.find(entry => entry.id === item.network);
+    const provider =
+      activeCategoryObj?.providers.find(entry => entry.id === item.network) ||
+      billServiceMap.get("airtime")?.providers.find(entry => entry.id === item.network);
     if (provider) setSelectedProvider(provider);
     setAirtimeNetworkManuallySelected(true);
     setCustomerRef(normalizeNigerianPhone(item.phone));
@@ -464,12 +1016,25 @@ export default function BillsPage({
     const activeId = targetUserId || resolvedUserId || userId;
     if (!activeId) return;
 
+    const authHeaders = buildAuthHeaders(currentUser);
+
     setIsSyncingLedger(true);
     try {
       const [balanceRes, billHistRes] = await Promise.all([
-        fetch(`${API_BASE}/api/wallet/balance/${encodeURIComponent(activeId)}`, { signal }),
-        fetch(`${API_BASE}/api/bills/history/${encodeURIComponent(activeId)}`, { signal })
+        fetch(`${API_BASE}/api/wallet/balance/${encodeURIComponent(activeId)}`, {
+          headers: authHeaders,
+          signal
+        }),
+        fetch(`${API_BASE}/api/bills/history/${encodeURIComponent(activeId)}`, {
+          headers: authHeaders,
+          signal
+        })
       ]);
+
+      if (billHistRes.status === 401) {
+        triggerAuthPrompt("view bill history");
+        return;
+      }
 
       const balanceData = balanceRes.ok ? await balanceRes.json().catch(() => null) : null;
       const billHistData = billHistRes.ok ? await billHistRes.json().catch(() => null) : null;
@@ -483,7 +1048,10 @@ export default function BillsPage({
       if (billHistData?.success && Array.isArray(billHistData.transactions)) {
         setRecentBills(billHistData.transactions.filter(isBillsPageTransaction));
       } else {
-        const txRes = await fetch(`${API_BASE}/api/wallet/transactions/${encodeURIComponent(activeId)}`, { signal });
+        const txRes = await fetch(`${API_BASE}/api/wallet/transactions/${encodeURIComponent(activeId)}`, {
+          headers: authHeaders,
+          signal
+        });
         const txData = txRes.ok ? await txRes.json().catch(() => null) : null;
         if (txData?.success && Array.isArray(txData.transactions)) {
           setRecentBills(txData.transactions.filter(isBillsPageTransaction));
@@ -496,7 +1064,7 @@ export default function BillsPage({
     } finally {
       setIsSyncingLedger(false);
     }
-  }, [userId, resolvedUserId, isGuest]);
+  }, [userId, resolvedUserId, isGuest, currentUser, isBillsPageTransaction, triggerAuthPrompt]);
 
   useEffect(() => {
     if (isGuest) {
@@ -521,7 +1089,7 @@ export default function BillsPage({
   }, [isGuest, resolvedUserId, fetchWalletAndTransactions]);
 
   useEffect(() => {
-    if (!activeCategoryObj.requiresCustomerRef) {
+    if (!activeCategoryObj?.requiresCustomerRef || !selectedProvider?.id) {
       setIsVerifying(false);
       setVerifiedCustomerName(null);
       setVerificationError("");
@@ -596,12 +1164,20 @@ export default function BillsPage({
   }, [customerRef, selectedCategory, selectedProvider, meterType, activeCategoryObj, saveRecentAirtimeNumber, airtimeNetworkManuallySelected]);
 
   const handleCategoryChange = (catId) => {
+    const catObj = billServiceMap.get(catId);
+    if (!catObj || !catObj.providers.length) return;
     verifySeqRef.current += 1;
     setSelectedCategory(catId);
-    const catObj = billCategories.find(c => c.id === catId) || billCategories[0];
+    const nextProvider = catObj.providers[0];
     setActiveCategoryObj(catObj);
-    setSelectedProvider(catObj.providers[0]);
+    setSelectedProvider(nextProvider);
+    writePersistedBillsSelection(catObj.id, nextProvider.id);
     setCustomerRef("");
+    setAmount(catId === "epin" ? String(epinDenom * 10 * epinQty) : "");
+    setSelectedDataPlan(null);
+    setSelectedServicePlan(null);
+    setPlanFilterBucket("all");
+    setSubscriptionType("renew");
     setAirtimeNetworkManuallySelected(false);
     setIsVerifying(false);
     setVerifiedCustomerName(null);
@@ -609,15 +1185,58 @@ export default function BillsPage({
     setErrorMessage("");
   };
 
-  const handlePayment = async () => {
+  const handleSelectServicePlan = (plan) => {
+    setSelectedServicePlan(plan);
+    setAmount(String(plan.amount));
+    setErrorMessage("");
+  };
+
+  const executePayment = useCallback(async (planOverride = null) => {
+    if (isProcessing || !selectedProvider || !activeCategoryObj) return;
+
     if (isGuest || !userId || userId === "null" || userId === "undefined") {
       triggerAuthPrompt(`Pay ${selectedProvider.name}`);
       return;
     }
-    const numericAmt = Number(amount);
+
+    const authToken = readAuthToken(currentUser);
+    if (!authToken) {
+      triggerAuthPrompt(`Pay ${selectedProvider.name}`);
+      return;
+    }
+
+    const activePlan = selectedCategory === "data" ? (planOverride || selectedDataPlan) : null;
+    const activeCatalogPlan = (selectedCategory === "tv" || selectedCategory === "education") ? selectedServicePlan : null;
+
+    if (selectedCategory === "data") {
+      if (!activePlan) {
+        setErrorMessage("Please select a data bundle plan to buy.");
+        return;
+      }
+      const normalizedPhone = normalizeNigerianPhone(customerRef);
+      if (normalizedPhone.length !== 11 || !normalizedPhone.startsWith("0")) {
+        setErrorMessage("Enter a valid 11-digit recipient phone number first.");
+        return;
+      }
+      if (verificationError) {
+        setErrorMessage(verificationError);
+        return;
+      }
+    }
+
+    const numericAmt = selectedCategory === "data" && activePlan
+      ? Number(activePlan.amount)
+      : selectedCategory === "epin"
+        ? Number(epinDenom * 10 * epinQty)
+        : Number(amount);
+
     if ((activeCategoryObj.requiresCustomerRef && !customerRef.trim()) || !numericAmt || numericAmt <= 0) return;
 
-    if (activeCategoryObj.requiresCustomerRef && (verificationError || !verifiedCustomerName)) {
+    if (
+      selectedCategory !== "data" &&
+      activeCategoryObj.requiresCustomerRef &&
+      (verificationError || !verifiedCustomerName)
+    ) {
       setErrorMessage("Please enter a valid, verified subscriber or meter identifier before paying.");
       return;
     }
@@ -631,25 +1250,49 @@ export default function BillsPage({
     setErrorMessage("");
 
     const trimmedRef = customerRef.trim() || "N/A";
+    const resolvedVariationCode = activePlan?.variationCode || activeCatalogPlan?.variationCode || "";
+    const resolvedPlanName =
+      activePlan?.name ||
+      activeCatalogPlan?.name ||
+      (selectedCategory === "epin" ? `${epinQty}x ₦${epinDenom} Pack (10 pcs)` : "");
 
     try {
       const response = await fetch(`${API_BASE}/api/bills/purchase`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: buildAuthHeaders(currentUser, { "Content-Type": "application/json" }),
         body: JSON.stringify({
           userId: Number.isNaN(Number(userId)) ? userId : Number(userId),
           provider: selectedProvider.id,
           serviceType: selectedCategory,
           amount: numericAmt,
           customerId: trimmedRef,
-          meterType
+          meterType,
+          subscriptionType,
+          ...(selectedCategory === "epin"
+            ? { denomination: epinDenom, quantity: epinQty }
+            : {}),
+          ...(resolvedVariationCode
+            ? {
+                planCode: resolvedVariationCode,
+                variation_code: resolvedVariationCode
+              }
+            : {}),
+          ...(resolvedPlanName ? { planName: resolvedPlanName } : {})
         })
       });
 
       const result = await response.json().catch(() => null);
 
+      if (response.status === 401) {
+        setErrorMessage(result?.message || "Session expired. Please sign in again.");
+        triggerAuthPrompt(`Pay ${selectedProvider.name}`);
+        return;
+      }
+
       if (response.ok && result?.success) {
-        if (selectedCategory === "airtime") saveRecentAirtimeNumber(trimmedRef, selectedProvider.id);
+        if (selectedCategory === "airtime" || selectedCategory === "data") {
+          saveRecentAirtimeNumber(trimmedRef, selectedProvider.id);
+        }
         const nextBalance =
           result.newBalance !== undefined
             ? Number(result.newBalance)
@@ -666,7 +1309,9 @@ export default function BillsPage({
             provider: selectedProvider.id,
             serviceType: selectedCategory,
             customerId: trimmedRef,
-            meterType: selectedCategory === "electricity" ? meterType : undefined
+            meterType: selectedCategory === "electricity" ? meterType : undefined,
+            planCode: resolvedVariationCode || undefined,
+            planName: resolvedPlanName || undefined
           },
           created_at: new Date().toISOString()
         };
@@ -699,6 +1344,40 @@ export default function BillsPage({
     } finally {
       setIsProcessing(false);
     }
+  }, [
+    isProcessing,
+    selectedProvider,
+    activeCategoryObj,
+    isGuest,
+    userId,
+    currentUser,
+    triggerAuthPrompt,
+    selectedCategory,
+    selectedDataPlan,
+    selectedServicePlan,
+    customerRef,
+    verificationError,
+    epinDenom,
+    epinQty,
+    amount,
+    verifiedCustomerName,
+    walletBalance,
+    meterType,
+    subscriptionType,
+    saveRecentAirtimeNumber,
+    isBillsPageTransaction,
+    fetchWalletAndTransactions
+  ]);
+
+  const handleInstantDataBundleClick = (plan) => {
+    setSelectedDataPlan(plan);
+    setAmount(String(plan.amount));
+    setErrorMessage("");
+    executePayment(plan);
+  };
+
+  const handlePayment = () => {
+    executePayment(null);
   };
 
   const handleDownloadBillInvoice = (tx, txKey) => {
@@ -950,8 +1629,8 @@ export default function BillsPage({
   };
 
   const handleSyncClick = () => {
+    syncLiveCatalogFromSogo({ forceRefresh: true });
     if (isGuest) {
-      triggerAuthPrompt("Sync Bill History");
       return;
     }
     fetchWalletAndTransactions(userId);
@@ -960,19 +1639,40 @@ export default function BillsPage({
   const closeModal = () => {
     setPaymentSuccess(false);
     setLastSettledTx(null);
-    setAmount("");
+    setAmount(selectedCategory === "epin" ? String(epinDenom * 10 * epinQty) : "");
     setCustomerRef("");
+    setSelectedDataPlan(null);
+    setSelectedServicePlan(null);
     setVerifiedCustomerName(null);
     setErrorMessage("");
   };
 
   const displayedBalance = isGuest ? 0 : Number(walletBalance || 0);
-  const numericAmount = Number(amount || 0);
+  const numericAmount = selectedCategory === "data" && selectedDataPlan
+    ? Number(selectedDataPlan.amount || 0)
+    : selectedCategory === "epin"
+      ? Number(epinDenom * 10 * epinQty)
+      : Number(amount || 0);
   const settledAmount = lastSettledTx ? Number(lastSettledTx.amount || numericAmount) : numericAmount;
   const filteredBillHistory = isGuest ? [] : recentBills.filter(isBillsPageTransaction);
+
+  const activeAirtimeProviders = useMemo(
+    () => billServiceMap.get("airtime")?.providers || [],
+    [billServiceMap]
+  );
+
+  const activeDataProviders = useMemo(
+    () => billServiceMap.get("data")?.providers || [],
+    [billServiceMap]
+  );
+
   const isFormInvalid =
+    !activeCategoryObj ||
+    !selectedProvider ||
     (activeCategoryObj.requiresCustomerRef && !customerRef.trim()) ||
     (selectedCategory === "airtime" && (normalizeNigerianPhone(customerRef).length !== 11 || !verifiedCustomerName || isVerifying)) ||
+    (selectedCategory === "data" && (!selectedDataPlan || normalizeNigerianPhone(customerRef).length !== 11)) ||
+    (selectedCategory !== "airtime" && selectedCategory !== "data" && activeCategoryObj.requiresCustomerRef && (!verifiedCustomerName || isVerifying)) ||
     Boolean(verificationError) ||
     !numericAmount ||
     numericAmount <= 0 ||
@@ -997,279 +1697,491 @@ export default function BillsPage({
             <h3>Select Service</h3>
           </div>
 
-          <div className="category-tabs-wrapper">
-            <div className="category-tabs no-scrollbar">
-              {billCategories.map(cat => {
-                const Icon = cat.icon;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    className={`category-tab ${selectedCategory === cat.id ? "active" : ""}`}
-                    onClick={() => handleCategoryChange(cat.id)}
-                  >
-                    <Icon size={15} />
-                    <span>{cat.name}</span>
-                  </button>
-                );
-              })}
+          {isLoadingCatalog && billCategories.length === 0 ? (
+            <div className="data-plans-loading">
+              <Loader2 size={16} className="spinning-loader" />
+              <span>Syncing active services from Sogo...</span>
             </div>
-          </div>
-
-          {selectedCategory === "airtime" ? (
-            <div className="form-group airtime-recipient-group">
-              <label>Recipient phone number</label>
-              <div className="airtime-recipient-input">
-                <div className="airtime-network-select-wrap">
-                  <span className="airtime-network-logo"><AirtimeNetworkLogo networkId={selectedProvider.id} size={38} /></span>
-                  <select aria-label="Select mobile network" value={selectedProvider.id} onChange={e => chooseAirtimeNetwork(e.target.value)}>
-                    <option value="mtn">MTN</option>
-                    <option value="airtel">Airtel</option>
-                    <option value="glo">Glo</option>
-                    <option value="t2mobile">9mobile</option>
-                  </select>
-                  <ChevronDown size={13} />
-                </div>
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  autoComplete="tel-national"
-                  placeholder="080 XXX XXXX"
-                  value={customerRef.length === 11 ? formatNigerianPhone(customerRef) : customerRef}
-                  maxLength={13}
-                  onChange={e => handleAirtimeNumberChange(e.target.value)}
-                />
-                <div className="airtime-input-status">
-                  {isVerifying && <Loader2 size={16} className="spinning-loader" />}
-                  {verifiedCustomerName && !isVerifying && <CheckCircle2 size={17} className="verified-icon-glow" />}
-                  {verificationError && !isVerifying && <AlertCircle size={16} style={{ color: "#dc2626" }} />}
-                </div>
-              </div>
-              <div className="airtime-verification-line">
-                {isVerifying ? <span className="airtime-verifying"><Loader2 size={12} className="spinning-loader" /> Verifying number...</span> : verifiedCustomerName ? <span className="verification-success-text"><CheckCircle2 size={12} /> Number verified</span> : verificationError ? <span className="verification-error-text"><AlertCircle size={12} /> {verificationError}</span> : <span>Network is detected automatically. Confirm the number before continuing.</span>}
-              </div>
-              {recentAirtimeNumbers.length > 0 && (
-                <div className="airtime-recents">
-                  <div className="airtime-recents-heading"><span>Recent numbers</span><button type="button" onClick={() => { setRecentAirtimeNumbers([]); try { localStorage.removeItem(AIRTIME_RECENTS_KEY); } catch {} }}>Delete all</button></div>
-                  {recentAirtimeNumbers.map(item => {
-                    const ownPhone = normalizeNigerianPhone(currentUser?.phone || currentUser?.phoneNumber || currentUser?.mobile || currentUser?.phone_number || "");
-                    const isMe = ownPhone && ownPhone === normalizeNigerianPhone(item.phone);
-                    return (
-                      <div className={`airtime-recent-item ${normalizeNigerianPhone(customerRef) === normalizeNigerianPhone(item.phone) ? "active" : ""}`} key={item.phone}>
-                        <button type="button" className="airtime-recent-select" onClick={() => selectRecentAirtimeNumber(item)}>
-                          <span>{formatNigerianPhone(item.phone)}</span>
-                          {isMe && <small className="airtime-me-tag">me</small>}
-                        </button>
-                        {!isMe && <span className="airtime-recent-network-logo"><BillProviderLogo providerId={item.network} size={27} /></span>}
-                        <button type="button" className="airtime-recent-remove" aria-label={`Remove ${item.phone}`} onClick={() => removeRecentAirtimeNumber(item.phone)}><X size={16} /></button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : selectedCategory === "data" ? (
-            <div className="form-group airtime-recipient-group">
-              <label>Recipient phone number</label>
-              <div className="airtime-recipient-input">
-                <div className="airtime-network-select-wrap">
-                  <span className="airtime-network-logo">
-                    <BillProviderLogo providerId={selectedProvider.id} size={38} />
-                  </span>
-                  <select
-                    aria-label="Select data network"
-                    value={selectedProvider.id}
-                    onChange={e => chooseDataNetwork(e.target.value)}
-                  >
-                    {activeCategoryObj.providers.map(provider => (
-                      <option key={provider.id} value={provider.id}>{provider.name}</option>
-                    ))}
-                  </select>
-                  <ChevronDown size={13} />
-                </div>
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  autoComplete="tel-national"
-                  placeholder="080 XXX XXXX"
-                  value={customerRef.length === 11 ? formatNigerianPhone(customerRef) : customerRef}
-                  maxLength={13}
-                  onChange={e => handleDataNumberChange(e.target.value)}
-                />
-                <div className="airtime-input-status">
-                  {isVerifying && <Loader2 size={16} className="spinning-loader" />}
-                  {verifiedCustomerName && !isVerifying && <CheckCircle2 size={17} className="verified-icon-glow" />}
-                  {verificationError && !isVerifying && <AlertCircle size={16} style={{ color: "#dc2626" }} />}
-                </div>
-              </div>
-              <div className="airtime-verification-line">
-                {isVerifying ? <span className="airtime-verifying"><Loader2 size={12} className="spinning-loader" /> Verifying number...</span> :
-                  verifiedCustomerName ? <span className="verification-success-text"><CheckCircle2 size={12} /> Number verified</span> :
-                  verificationError ? <span className="verification-error-text"><AlertCircle size={12} /> {verificationError}</span> :
-                  <span>Network is detected automatically. Confirm the number before continuing.</span>}
-              </div>
-              {recentAirtimeNumbers.length > 0 && (
-                <div className="airtime-recents">
-                  <div className="airtime-recents-heading">
-                    <span>Recent numbers</span>
-                    <button type="button" onClick={() => { setRecentAirtimeNumbers([]); try { localStorage.removeItem(AIRTIME_RECENTS_KEY); } catch {} }}>Delete all</button>
-                  </div>
-                  {recentAirtimeNumbers.map(item => {
-                    const ownPhone = normalizeNigerianPhone(currentUser?.phoneNumber || currentUser?.phone || currentUser?.mobile || "");
-                    const isMe = ownPhone && ownPhone === normalizeNigerianPhone(item.phone);
-                    return (
-                      <div className="airtime-recent-row" key={item.phone}>
-                        <button type="button" className="airtime-recent-select" onClick={() => selectRecentAirtimeNumber(item)}>
-                          <span>{formatNigerianPhone(item.phone)}</span>
-                          {isMe && <small className="airtime-me-tag">me</small>}
-                        </button>
-                        {!isMe && <span className="airtime-recent-network-logo"><BillProviderLogo providerId={item.network} size={27} /></span>}
-                        <button type="button" className="airtime-recent-remove" aria-label={`Remove ${item.phone}`} onClick={() => removeRecentAirtimeNumber(item.phone)}><X size={16} /></button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+          ) : billCategories.length === 0 || !activeCategoryObj || !selectedProvider ? (
+            <div className="data-plans-empty">
+              <AlertCircle size={14} />
+              <span>{catalogError || "No active bill services are currently available."}</span>
+              <button type="button" className="sync-ledger-btn" onClick={() => syncLiveCatalogFromSogo({ forceRefresh: true })}>
+                <RefreshCw size={12} />
+                <span>Retry</span>
+              </button>
             </div>
           ) : (
-            <div className="form-group">
-              <label>Provider</label>
-              <div className="providers-grid">
-              {activeCategoryObj.providers.map(prov => {
-                const isSelected = selectedProvider.id === prov.id;
-                return (
-                  <div
-                    key={prov.id}
-                    role="button"
-                    tabIndex={0}
-                    className={`provider-card ${isSelected ? "selected" : ""}`}
-                    onClick={() => {
-                      verifySeqRef.current += 1;
-                      setSelectedProvider(prov);
-                      setVerifiedCustomerName(null);
-                      setVerificationError("");
-                    }}
-                    onKeyDown={e => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        verifySeqRef.current += 1;
-                        setSelectedProvider(prov);
-                        setVerifiedCustomerName(null);
-                        setVerificationError("");
-                      }
-                    }}
-                  >
-                    <div className="provider-card-top">
-                      <strong>{prov.name}</strong>
-                      <span className="provider-badge">{prov.badge}</span>
-                    </div>
-                    <span className="provider-tag">{prov.tag}</span>
-                    {isSelected && <div className="provider-selected-tick"><Check size={11} /></div>}
-                  </div>
-                );
-              })}
-            </div>
-              </div>
-          )}
-
-          {activeCategoryObj.hasMeterType && (
-            <div className="form-group">
-              <label>Meter Type</label>
-              <div className="meter-type-toggle">
-                <button
-                  type="button"
-                  className={`toggle-btn ${meterType === "prepaid" ? "active" : ""}`}
-                  onClick={() => setMeterType("prepaid")}
-                >
-                  Prepaid
-                </button>
-                <button
-                  type="button"
-                  className={`toggle-btn ${meterType === "postpaid" ? "active" : ""}`}
-                  onClick={() => setMeterType("postpaid")}
-                >
-                  Postpaid
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activeCategoryObj.requiresCustomerRef && selectedCategory !== "airtime" && (
-            <div className="form-group">
-              <label>{activeCategoryObj.refLabel}</label>
-              <div className="bills-input-wrap">
-                <input
-                  type="text"
-                  placeholder={`Enter ${activeCategoryObj.refLabel.toLowerCase()}...`}
-                  value={customerRef}
-                  onChange={e => {
-                    verifySeqRef.current += 1;
-                    setCustomerRef(e.target.value);
-                    setVerifiedCustomerName(null);
-                    setVerificationError("");
-                  }}
-                />
-                <div className="input-status-indicator">
-                  {isVerifying && <Loader2 size={15} className="spinning-loader" />}
-                  {verifiedCustomerName && !isVerifying && <CheckCircle2 size={16} className="verified-icon-glow" />}
-                  {verificationError && !isVerifying && <AlertCircle size={16} style={{ color: "#dc2626" }} />}
+            <>
+              <div className="category-tabs-wrapper">
+                <div className="category-tabs no-scrollbar">
+                  {billCategories.map(cat => {
+                    const Icon = cat.icon || FileText;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        className={`category-tab ${selectedCategory === cat.id ? "active" : ""}`}
+                        onClick={() => handleCategoryChange(cat.id)}
+                      >
+                        <Icon size={15} />
+                        <span>{cat.name}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-              {verifiedCustomerName && (
-                <span className="verification-success-text animate-pop"><CheckCircle2 size={12} /> {verifiedCustomerName}</span>
+
+              {selectedCategory === "airtime" ? (
+                <div className="form-group airtime-recipient-group">
+                  <label>Recipient phone number</label>
+                  <div className="airtime-recipient-input">
+                    <div className="airtime-network-select-wrap">
+                      <span className="airtime-network-logo"><AirtimeNetworkLogo networkId={selectedProvider.id} size={38} /></span>
+                      <select aria-label="Select mobile network" value={selectedProvider.id} onChange={e => chooseAirtimeNetwork(e.target.value)}>
+                        {activeAirtimeProviders.map(provider => (
+                          <option key={provider.id} value={provider.id}>{provider.name}</option>
+                        ))}
+                      </select>
+                      <ChevronDown size={13} />
+                    </div>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      placeholder="080 XXX XXXX"
+                      value={customerRef.length === 11 ? formatNigerianPhone(customerRef) : customerRef}
+                      maxLength={13}
+                      onChange={e => handleAirtimeNumberChange(e.target.value)}
+                    />
+                    <div className="airtime-input-status">
+                      {isVerifying && <Loader2 size={16} className="spinning-loader" />}
+                      {verifiedCustomerName && !isVerifying && <CheckCircle2 size={17} className="verified-icon-glow" />}
+                      {verificationError && !isVerifying && <AlertCircle size={16} style={{ color: "#dc2626" }} />}
+                    </div>
+                  </div>
+                  <div className="airtime-verification-line">
+                    {isVerifying ? <span className="airtime-verifying"><Loader2 size={12} className="spinning-loader" /> Verifying number...</span> : verifiedCustomerName ? <span className="verification-success-text"><CheckCircle2 size={12} /> Number verified</span> : verificationError ? <span className="verification-error-text"><AlertCircle size={12} /> {verificationError}</span> : <span>Network is detected automatically. Confirm the number before continuing.</span>}
+                  </div>
+                  {recentAirtimeNumbers.length > 0 && (
+                    <div className="airtime-recents">
+                      <div className="airtime-recents-heading"><span>Recent numbers</span><button type="button" onClick={() => { setRecentAirtimeNumbers([]); try { localStorage.removeItem(AIRTIME_RECENTS_KEY); } catch {} }}>Delete all</button></div>
+                      {recentAirtimeNumbers.map(item => {
+                        const ownPhone = normalizeNigerianPhone(currentUser?.phone || currentUser?.phoneNumber || currentUser?.mobile || currentUser?.phone_number || "");
+                        const isMe = ownPhone && ownPhone === normalizeNigerianPhone(item.phone);
+                        return (
+                          <div className={`airtime-recent-item ${normalizeNigerianPhone(customerRef) === normalizeNigerianPhone(item.phone) ? "active" : ""}`} key={item.phone}>
+                            <button type="button" className="airtime-recent-select" onClick={() => selectRecentAirtimeNumber(item)}>
+                              <span>{formatNigerianPhone(item.phone)}</span>
+                              {isMe && <small className="airtime-me-tag">me</small>}
+                            </button>
+                            {!isMe && <span className="airtime-recent-network-logo"><BillProviderLogo providerId={item.network} size={27} /></span>}
+                            <button type="button" className="airtime-recent-remove" aria-label={`Remove ${item.phone}`} onClick={() => removeRecentAirtimeNumber(item.phone)}><X size={16} /></button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : selectedCategory === "data" ? (
+                <div className="form-group airtime-recipient-group">
+                  <label>Recipient phone number (tap any bundle below to buy instantly)</label>
+                  <div className="airtime-recipient-input">
+                    <div className="airtime-network-select-wrap">
+                      <span className="airtime-network-logo">
+                        <BillProviderLogo providerId={selectedProvider.id} size={38} />
+                      </span>
+                      <select
+                        aria-label="Select data network"
+                        value={selectedProvider.id}
+                        onChange={e => chooseDataNetwork(e.target.value)}
+                      >
+                        {activeDataProviders.map(provider => (
+                          <option key={provider.id} value={provider.id}>{provider.name}</option>
+                        ))}
+                      </select>
+                      <ChevronDown size={13} />
+                    </div>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      placeholder="080 XXX XXXX"
+                      value={customerRef.length === 11 ? formatNigerianPhone(customerRef) : customerRef}
+                      maxLength={13}
+                      onChange={e => handleDataNumberChange(e.target.value)}
+                    />
+                    <div className="airtime-input-status">
+                      {isVerifying && <Loader2 size={16} className="spinning-loader" />}
+                      {verifiedCustomerName && !isVerifying && <CheckCircle2 size={17} className="verified-icon-glow" />}
+                      {verificationError && !isVerifying && <AlertCircle size={16} style={{ color: "#dc2626" }} />}
+                    </div>
+                  </div>
+                  <div className="airtime-verification-line">
+                    {isVerifying ? <span className="airtime-verifying"><Loader2 size={12} className="spinning-loader" /> Verifying number...</span> :
+                      verifiedCustomerName ? <span className="verification-success-text"><CheckCircle2 size={12} /> Ready for instant bundle purchase</span> :
+                      verificationError ? <span className="verification-error-text"><AlertCircle size={12} /> {verificationError}</span> :
+                      <span>Enter an 11-digit number, then tap any Daily, Weekly, or Monthly bundle to buy immediately.</span>}
+                  </div>
+                  {recentAirtimeNumbers.length > 0 && (
+                    <div className="airtime-recents">
+                      <div className="airtime-recents-heading">
+                        <span>Recent numbers</span>
+                        <button type="button" onClick={() => { setRecentAirtimeNumbers([]); try { localStorage.removeItem(AIRTIME_RECENTS_KEY); } catch {} }}>Delete all</button>
+                      </div>
+                      {recentAirtimeNumbers.map(item => {
+                        const ownPhone = normalizeNigerianPhone(currentUser?.phoneNumber || currentUser?.phone || currentUser?.mobile || "");
+                        const isMe = ownPhone && ownPhone === normalizeNigerianPhone(item.phone);
+                        return (
+                          <div className="airtime-recent-row airtime-recent-item" key={item.phone}>
+                            <button type="button" className="airtime-recent-select" onClick={() => selectRecentAirtimeNumber(item)}>
+                              <span>{formatNigerianPhone(item.phone)}</span>
+                              {isMe && <small className="airtime-me-tag">me</small>}
+                            </button>
+                            {!isMe && <span className="airtime-recent-network-logo"><BillProviderLogo providerId={item.network} size={27} /></span>}
+                            <button type="button" className="airtime-recent-remove" aria-label={`Remove ${item.phone}`} onClick={() => removeRecentAirtimeNumber(item.phone)}><X size={16} /></button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="form-group">
+                  <label>Provider</label>
+                  <div className="providers-grid">
+                    {activeCategoryObj.providers.map(prov => {
+                      const isSelected = selectedProvider.id === prov.id;
+                      return (
+                        <div
+                          key={prov.id}
+                          role="button"
+                          tabIndex={0}
+                          className={`provider-card ${isSelected ? "selected" : ""}`}
+                          onClick={() => {
+                            verifySeqRef.current += 1;
+                            setSelectedProvider(prov);
+                            writePersistedBillsSelection(selectedCategory, prov.id);
+                            setSelectedServicePlan(null);
+                            setVerifiedCustomerName(null);
+                            setVerificationError("");
+                          }}
+                          onKeyDown={e => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              verifySeqRef.current += 1;
+                              setSelectedProvider(prov);
+                              writePersistedBillsSelection(selectedCategory, prov.id);
+                              setSelectedServicePlan(null);
+                              setVerifiedCustomerName(null);
+                              setVerificationError("");
+                            }
+                          }}
+                        >
+                          <div className="provider-card-top">
+                            <strong>{prov.name}</strong>
+                            <span className="provider-badge">{prov.badge}</span>
+                          </div>
+                          <span className="provider-tag">{prov.tag}</span>
+                          {isSelected && <div className="provider-selected-tick"><Check size={11} /></div>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
-              {verificationError && (
-                <span className="verification-error-text animate-pop"><AlertCircle size={12} /> {verificationError}</span>
+
+              {activeCategoryObj.hasMeterType && (
+                <div className="form-group">
+                  <label>Meter Type</label>
+                  <div className="meter-type-toggle">
+                    <button
+                      type="button"
+                      className={`toggle-btn ${meterType === "prepaid" ? "active" : ""}`}
+                      onClick={() => setMeterType("prepaid")}
+                    >
+                      Prepaid
+                    </button>
+                    <button
+                      type="button"
+                      className={`toggle-btn ${meterType === "postpaid" ? "active" : ""}`}
+                      onClick={() => setMeterType("postpaid")}
+                    >
+                      Postpaid
+                    </button>
+                  </div>
+                </div>
               )}
-            </div>
+
+              {selectedCategory === "tv" && (
+                <div className="form-group">
+                  <label>Subscription Type</label>
+                  <div className="meter-type-toggle">
+                    <button
+                      type="button"
+                      className={`toggle-btn ${subscriptionType === "renew" ? "active" : ""}`}
+                      onClick={() => setSubscriptionType("renew")}
+                    >
+                      Renew Current Bouquet
+                    </button>
+                    <button
+                      type="button"
+                      className={`toggle-btn ${subscriptionType === "change" ? "active" : ""}`}
+                      onClick={() => setSubscriptionType("change")}
+                    >
+                      Change Bouquet
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeCategoryObj.requiresCustomerRef && selectedCategory !== "airtime" && selectedCategory !== "data" && (
+                <div className="form-group">
+                  <label>{activeCategoryObj.refLabel}</label>
+                  <div className="bills-input-wrap">
+                    <input
+                      type="text"
+                      placeholder={`Enter ${activeCategoryObj.refLabel.toLowerCase()}...`}
+                      value={customerRef}
+                      onChange={e => {
+                        verifySeqRef.current += 1;
+                        setCustomerRef(e.target.value);
+                        setVerifiedCustomerName(null);
+                        setVerificationError("");
+                      }}
+                    />
+                    <div className="input-status-indicator">
+                      {isVerifying && <Loader2 size={15} className="spinning-loader" />}
+                      {verifiedCustomerName && !isVerifying && <CheckCircle2 size={16} className="verified-icon-glow" />}
+                      {verificationError && !isVerifying && <AlertCircle size={16} style={{ color: "#dc2626" }} />}
+                    </div>
+                  </div>
+                  {verifiedCustomerName && (
+                    <span className="verification-success-text animate-pop"><CheckCircle2 size={12} /> {verifiedCustomerName}</span>
+                  )}
+                  {verificationError && (
+                    <span className="verification-error-text animate-pop"><AlertCircle size={12} /> {verificationError}</span>
+                  )}
+                </div>
+              )}
+
+              {(selectedCategory === "tv" || selectedCategory === "education") && (
+                <div className="form-group">
+                  <label>{selectedCategory === "tv" ? `${selectedProvider.name} Bouquets` : `${selectedProvider.name} Plans`}</label>
+                  {isLoadingServicePlans ? (
+                    <div className="data-plans-loading">
+                      <Loader2 size={15} className="spinning-loader" />
+                      <span>Loading {selectedProvider.name} plans...</span>
+                    </div>
+                  ) : servicePlans.length > 0 ? (
+                    <div className="data-plans-grid">
+                      {servicePlans.map(plan => {
+                        const isPicked = selectedServicePlan?.key === plan.key;
+                        return (
+                          <button
+                            key={plan.key}
+                            type="button"
+                            className={`data-plan-card ${isPicked ? "selected" : ""}`}
+                            onClick={() => handleSelectServicePlan(plan)}
+                          >
+                            <div className="data-plan-top">
+                              <span className="data-plan-validity">{plan.validity || plan.variationCode}</span>
+                              {isPicked && <Check size={12} />}
+                            </div>
+                            <strong className="data-plan-name">{plan.name}</strong>
+                            <span className="data-plan-price">
+                              {formatBillAmount(plan.amount, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : servicePlansError ? (
+                    <span className="airtime-verification-line">{servicePlansError}</span>
+                  ) : null}
+                </div>
+              )}
+
+              {selectedCategory === "epin" && (
+                <div className="form-group">
+                  <label>Voucher Denomination &amp; Pack Quantity (10 vouchers per pack)</label>
+                  <div className="quick-amounts-grid">
+                    {epinDenominations.map(denom => (
+                      <button
+                        key={denom}
+                        type="button"
+                        className={`quick-chip ${epinDenom === denom ? "active" : ""}`}
+                        onClick={() => setEpinDenom(denom)}
+                      >
+                        ₦{denom} × 10
+                      </button>
+                    ))}
+                  </div>
+                  <div className="quick-amounts-grid">
+                    {epinQuantities.map(qty => (
+                      <button
+                        key={qty}
+                        type="button"
+                        className={`quick-chip ${epinQty === qty ? "active" : ""}`}
+                        onClick={() => setEpinQty(qty)}
+                      >
+                        {qty} {qty === 1 ? "Pack" : "Packs"} ({qty * 10} PINs)
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {selectedCategory === "data" ? (
+                <div className="form-group">
+                  <div className="data-plans-header-row">
+                    <label>Data Bundles ({selectedProvider.name}) · Instant Buy on Tap</label>
+                    <div className="plan-bucket-tabs">
+                      {[
+                        { id: "all", label: "All" },
+                        { id: "daily", label: "Daily" },
+                        { id: "weekly", label: "Weekly" },
+                        { id: "monthly", label: "Monthly" }
+                      ].map(tab => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          className={`plan-bucket-btn ${planFilterBucket === tab.id ? "active" : ""}`}
+                          onClick={() => setPlanFilterBucket(tab.id)}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {isLoadingPlans ? (
+                    <div className="data-plans-loading">
+                      <Loader2 size={16} className="spinning-loader" />
+                      <span>Loading {selectedProvider.name} data bundles...</span>
+                    </div>
+                  ) : visibleBucketSections.length > 0 ? (
+                    <div className="data-sections-stack no-scrollbar">
+                      {visibleBucketSections.map(section => {
+                        const sectionPlans = groupedDataPlans[section.id] || [];
+                        return (
+                          <div key={section.id} className="data-bucket-section">
+                            <div className="data-bucket-heading">
+                              <span>{section.label}</span>
+                              <small>{sectionPlans.length}</small>
+                            </div>
+                            <div className="data-plans-grid">
+                              {sectionPlans.map(plan => {
+                                const isPicked = selectedDataPlan?.key === plan.key;
+                                return (
+                                  <button
+                                    key={plan.key}
+                                    type="button"
+                                    disabled={isProcessing}
+                                    className={`data-plan-card ${isPicked ? "selected" : ""}`}
+                                    onClick={() => handleInstantDataBundleClick(plan)}
+                                  >
+                                    <div className="data-plan-top">
+                                      <span className="data-plan-validity">{plan.validity}</span>
+                                      {isProcessing && isPicked ? (
+                                        <Loader2 size={12} className="spinning-loader" />
+                                      ) : isPicked ? (
+                                        <Check size={12} />
+                                      ) : null}
+                                    </div>
+                                    <strong className="data-plan-name">{plan.name}</strong>
+                                    <span className="data-plan-price">
+                                      {formatBillAmount(plan.amount, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="data-plans-empty">
+                      <AlertCircle size={14} />
+                      <span>{dataPlansError || "No data plans available for this network."}</span>
+                    </div>
+                  )}
+
+                  {selectedDataPlan && (
+                    <div className="selected-plan-summary animate-pop">
+                      <span>
+                        {isProcessing ? "Purchasing: " : "Last/Selected: "}
+                        <strong>{selectedDataPlan.name}</strong> ({selectedDataPlan.validity})
+                      </span>
+                      <strong>{formatBillAmount(selectedDataPlan.amount)}</strong>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="form-group">
+                  <label>Amount (NGN)</label>
+                  <div className="bills-input-wrap amount-wrap">
+                    <span>₦</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      readOnly={selectedCategory === "epin"}
+                      value={selectedCategory === "epin" ? String(epinDenom * 10 * epinQty) : amount}
+                      onChange={e => {
+                        if (selectedCategory === "epin") return;
+                        setSelectedServicePlan(null);
+                        setAmount(e.target.value.replace(/[^\d.]/g, ""));
+                      }}
+                    />
+                  </div>
+
+                  {selectedCategory !== "epin" && (
+                    <div className="quick-amounts-grid">
+                      {quickAmounts.map(val => (
+                        <button
+                          key={val}
+                          type="button"
+                          className={`quick-chip ${numericAmount === val ? "active" : ""}`}
+                          onClick={() => {
+                            setSelectedServicePlan(null);
+                            setAmount(val.toString());
+                          }}
+                        >
+                          ₦{val.toLocaleString()}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {errorMessage && (
+                <div className="error-banner animate-pop">
+                  <AlertCircle size={14} /> <span>{errorMessage}</span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="pay-bill-btn"
+                onClick={handlePayment}
+                disabled={isFormInvalid}
+              >
+                <span>
+                  {isProcessing
+                    ? "Processing..."
+                    : selectedCategory === "data" && selectedDataPlan
+                      ? `Buy ${selectedDataPlan.name} (${formatBillAmount(selectedDataPlan.amount, { minimumFractionDigits: 0, maximumFractionDigits: 2 })})`
+                      : selectedCategory === "epin"
+                        ? `Buy ${epinQty}x ₦${epinDenom} ePIN Pack (₦${(epinDenom * 10 * epinQty).toLocaleString()})`
+                        : `Pay ${selectedProvider.name} (${numericAmount > 0 ? `₦${numericAmount.toLocaleString()}` : "₦0.00"})`}
+                </span>
+                <ArrowRight size={15} />
+              </button>
+            </>
           )}
-
-          <div className="form-group">
-            <label>Amount (NGN)</label>
-            <div className="bills-input-wrap amount-wrap">
-              <span>₦</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                placeholder="0.00"
-                value={amount}
-                onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
-              />
-            </div>
-
-            <div className="quick-amounts-grid">
-              {quickAmounts.map(val => (
-                <button
-                  key={val}
-                  type="button"
-                  className={`quick-chip ${numericAmount === val ? "active" : ""}`}
-                  onClick={() => setAmount(val.toString())}
-                >
-                  ₦{val.toLocaleString()}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {errorMessage && (
-            <div className="error-banner animate-pop">
-              <AlertCircle size={14} /> <span>{errorMessage}</span>
-            </div>
-          )}
-
-          <button
-            type="button"
-            className="pay-bill-btn"
-            onClick={handlePayment}
-            disabled={isFormInvalid}
-          >
-            <span>
-              {isProcessing
-                ? "Processing..."
-                : `Pay ${selectedProvider.name} (${numericAmount > 0 ? `₦${numericAmount.toLocaleString()}` : "₦0.00"})`}
-            </span>
-            <ArrowRight size={15} />
-          </button>
         </div>
 
         <div className={`card history-dropdown-card ${historyDropdownOpen ? "is-open" : ""}`}>
@@ -1296,7 +2208,7 @@ export default function BillsPage({
               className="sync-ledger-btn"
               onClick={handleSyncClick}
               disabled={isSyncingLedger}
-              title="Sync wallet and bill history"
+              title="Sync live Sogo services, wallet, and bill history"
             >
               <RefreshCw size={12} className={isSyncingLedger ? "spinning-loader" : ""} />
               <span>Sync</span>
@@ -1383,7 +2295,7 @@ export default function BillsPage({
         </div>
       </div>
 
-      {!isGuest && paymentSuccess && (
+      {!isGuest && paymentSuccess && selectedProvider && (
         <div className="modal-overlay animate-fade-in" onClick={closeModal}>
           <div className="modal luxury-modal animate-scale-up" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
@@ -1405,7 +2317,13 @@ export default function BillsPage({
                 </div>
                 <div className="success-text-block">
                   <h3>{formatBillAmount(settledAmount)} Paid</h3>
-                  <p>{selectedProvider.name} · {customerRef || "Direct Top-up"}</p>
+                  <p>
+                    {selectedCategory === "data" && selectedDataPlan
+                      ? `${selectedProvider.name} · ${selectedDataPlan.name} (${customerRef})`
+                      : selectedCategory === "epin"
+                        ? `${selectedProvider.name} · ${epinQty}x ₦${epinDenom} Pack (${epinQty * 10} PINs)`
+                        : `${selectedProvider.name} · ${customerRef || "Direct Top-up"}`}
+                  </p>
                   {lastSettledTx?.reference && (
                     <small className="modal-tx-ref">Ref: {lastSettledTx.reference}</small>
                   )}
@@ -1526,8 +2444,36 @@ export default function BillsPage({
         .amount-wrap span { font-size: 16px; font-weight: 850; color: #5d3513; }
         .amount-wrap input { font-size: 16px; font-weight: 800; color: #2b1b12; font-variant-numeric: tabular-nums; }
 
+        .data-plans-header-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .plan-bucket-tabs { display: inline-flex; gap: 4px; background: #f7f3ed; padding: 3px; border-radius: 9px; border: 1px solid #e8dfd3; }
+        .plan-bucket-btn { border: 0; background: transparent; color: #7c6b5e; font-size: 10px; font-weight: 750; padding: 4px 8px; border-radius: 6px; cursor: pointer; transition: 0.15s; }
+        .plan-bucket-btn.active { background: #5d3513; color: #fff; }
+
+        .data-plans-loading, .data-plans-empty { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 18px 12px; border-radius: 12px; border: 1px solid #e8dfd3; background: #fcfaf7; font-size: 11px; color: #6e594a; font-weight: 700; flex-wrap: wrap; }
+
+        .data-sections-stack { display: flex; flex-direction: column; gap: 12px; max-height: 310px; overflow-y: auto; padding-right: 2px; }
+        .data-bucket-section { display: flex; flex-direction: column; gap: 7px; }
+        .data-bucket-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
+        .data-bucket-heading span { font-size: 10.5px; font-weight: 850; text-transform: uppercase; letter-spacing: 0.5px; color: #5d3513; }
+        .data-bucket-heading small { font-size: 9.5px; font-weight: 800; color: #7c6b5e; background: #f5efe6; border: 1px solid #e8dfd3; padding: 1px 6px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+
+        .data-plans-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+        @media (max-width: 700px) { .data-plans-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+        .data-plan-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 11px; border-radius: 12px; border: 1px solid #e8dfd3; background: #fcfaf7; cursor: pointer; transition: all 0.18s ease; box-sizing: border-box; }
+        .data-plan-card:hover:not(:disabled) { border-color: #5d3513; background: #faf4ed; transform: translateY(-1px); }
+        .data-plan-card.selected { border-color: #5d3513; background: #faf4ed; box-shadow: 0 4px 12px rgba(93, 53, 19, 0.12); }
+        .data-plan-card:disabled { opacity: 0.65; cursor: not-allowed; }
+        .data-plan-top { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .data-plan-validity { font-size: 9px; font-weight: 800; color: #5d3513; background: #ebd8c5; padding: 2px 6px; border-radius: 5px; }
+        .data-plan-card.selected .data-plan-top { color: #5d3513; }
+        .data-plan-name { font-size: 12px; font-weight: 850; color: #2b1b12; line-height: 1.25; }
+        .data-plan-price { font-size: 11.5px; font-weight: 850; color: #5d3513; font-variant-numeric: tabular-nums; }
+
+        .selected-plan-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border-radius: 10px; background: #faf4ed; border: 1px solid #e2cbb5; font-size: 11px; color: #2b1b12; }
+
         .quick-amounts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 2px; }
-        @media (max-width: 600px) { .quick-amounts-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+        @media (max-width: 600px) { .quick-amounts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .quick-chip { background: #f7f3ed; border: 1px solid #e8dfd3; border-radius: 9px; color: #6e594a; padding: 7px 4px; font-size: 10.5px; font-weight: 750; cursor: pointer; transition: 0.2s; text-align: center; box-sizing: border-box; font-variant-numeric: tabular-nums; }
         .quick-chip:hover { background: #efe7dc; color: #2b1b12; border-color: #cbb9a3; }
         .quick-chip.active { background: #5d3513; color: #fff; border-color: #5d3513; }
@@ -1678,7 +2624,6 @@ export default function BillsPage({
           .form-group label { font-size: 9.5px; }
           .bills-input-wrap { height: 44px; padding: 0 11px; border-radius: 9px; }
           .airtime-recipient-input { min-height: 52px; padding: 0 9px; gap: 7px; }
-          .airtime-network-dot { width: 32px; height: 32px; font-size: 8px; }
           .airtime-recipient-input > input { font-size: 16px !important; }
           .airtime-recent-select span { font-size: 12px; }
           .airtime-recent-item { min-height: 43px; }
