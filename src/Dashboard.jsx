@@ -1344,16 +1344,27 @@ function AddMoneyModal({
       }
     };
 
+    const fundingStartedAt = Date.now();
+    let lastTsqFallbackAt = 0;
+    let checkInFlight = false;
+
     const syncAndCheckBalance = async () => {
-      if (fundingSettledRef.current) return;
+      if (fundingSettledRef.current || checkInFlight) return;
+      checkInFlight = true;
       try {
-        try {
-          await fetch(`${API_BASE_URL}/wallet/sync-dva`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ userId: Number(userId) }),
-          });
-        } catch {}
+        // The Kuda webhook credits the wallet; this modal only has to notice it.
+        // TSQ is a fallback: first after 20s with no credit, then at most every 30s.
+        const nowTs = Date.now();
+        if (nowTs - fundingStartedAt >= 20000 && nowTs - lastTsqFallbackAt >= 30000) {
+          lastTsqFallbackAt = nowTs;
+          try {
+            await fetch(`${API_BASE_URL}/wallet/sync-dva`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ userId: Number(userId) }),
+            });
+          } catch {}
+        }
 
         const balRes = await fetch(`${API_BASE_URL}/wallet/balance/${encodeURIComponent(userId)}`);
         const balData = await readJsonIfOk(balRes);
@@ -1440,15 +1451,31 @@ function AddMoneyModal({
         }
       } catch (err) {
         console.error("Fund wallet sync error:", err);
+      } finally {
+        checkInFlight = false;
       }
     };
 
     syncAndCheckBalance();
-    const interval = setInterval(syncAndCheckBalance, 2000);
+    const interval = setInterval(syncAndCheckBalance, 1500);
+
+    // Instant path: the server pushes an event the moment the credit commits.
+    let fundingStream = null;
+    try {
+      if (typeof EventSource !== "undefined") {
+        fundingStream = new EventSource(
+          `${API_BASE_URL}/wallet/stream/${encodeURIComponent(userId)}`
+        );
+        fundingStream.addEventListener("wallet", () => {
+          syncAndCheckBalance();
+        });
+      }
+    } catch {}
 
     return () => {
       active = false;
       clearInterval(interval);
+      if (fundingStream) fundingStream.close();
     };
   }, [mode, userId, onWalletSynced, handleSleekClose]);
 
@@ -3826,8 +3853,14 @@ export default function Dashboard() {
     let cancelled = false;
     let isFirstSnapshot = true;
 
-    const syncLiveWallet = async () => {
-      if (cancelled || walletPollInFlightRef.current) return;
+    let refreshQueued = false;
+    const syncLiveWallet = async (opts) => {
+      if (cancelled) return;
+      if (walletPollInFlightRef.current) {
+        // A push arrived while a read was in flight: that read may predate the credit, so run once more.
+        if (opts && opts.queue) refreshQueued = true;
+        return;
+      }
       walletPollInFlightRef.current = true;
 
       try {
@@ -3921,15 +3954,32 @@ export default function Dashboard() {
         }
       } finally {
         walletPollInFlightRef.current = false;
+        if (refreshQueued && !cancelled) {
+          refreshQueued = false;
+          syncLiveWallet();
+        }
       }
     };
 
     syncLiveWallet();
-    const liveWalletInterval = setInterval(syncLiveWallet, 2500);
+    const liveWalletInterval = setInterval(() => syncLiveWallet(), 2500);
+
+    let walletStream = null;
+    try {
+      if (typeof EventSource !== "undefined") {
+        walletStream = new EventSource(
+          `${API_BASE_URL}/wallet/stream/${encodeURIComponent(loggedInUserId)}`
+        );
+        walletStream.addEventListener("wallet", () => {
+          syncLiveWallet({ queue: true });
+        });
+      }
+    } catch {}
 
     return () => {
       cancelled = true;
       clearInterval(liveWalletInterval);
+      if (walletStream) walletStream.close();
       walletPollInFlightRef.current = false;
     };
   }, [isSignedIn, loggedInUserId, activePage]);
