@@ -3114,6 +3114,10 @@ export default function Dashboard() {
   const [notifications, setNotifications] = useState([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [liveAlertToast, setLiveAlertToast] = useState(null);
+  const [fundsArrival, setFundsArrival] = useState(null);
+  const fundsArrivalTimeoutRef = useRef(null);
+  const lastObservedWalletBalanceRef = useRef(null);
+  const walletPollInFlightRef = useRef(false);
 
   const walletBalanceRef = useRef(walletBalance);
   walletBalanceRef.current = walletBalance;
@@ -3646,6 +3650,7 @@ export default function Dashboard() {
     if (rawWallet !== undefined && rawWallet !== null) {
       const parsedWallet = parseFloat(rawWallet);
       if (Number.isFinite(parsedWallet)) {
+        lastObservedWalletBalanceRef.current = parsedWallet;
         setWalletBalance((prev) => (prev === parsedWallet ? prev : parsedWallet));
       }
     }
@@ -3808,6 +3813,134 @@ export default function Dashboard() {
       window.removeEventListener("storage", handleStorage);
     };
   }, [applyWalletPayload, fetchActiveEsims, fetchNotifications, syncUserFromStorage]);
+
+  // Keep the wallet and transaction feed live even when the Add Money modal is closed.
+  // Kuda's webhook/TSQ sync updates the database; this poll reflects that confirmed
+  // server balance in the UI without requiring a page refresh.
+  useEffect(() => {
+    if (!isSignedIn || !loggedInUserId || activePage === "CardGod" || activePage === "Auth") {
+      lastObservedWalletBalanceRef.current = null;
+      return undefined;
+    }
+
+    let cancelled = false;
+    let isFirstSnapshot = true;
+
+    const syncLiveWallet = async () => {
+      if (cancelled || walletPollInFlightRef.current) return;
+      walletPollInFlightRef.current = true;
+
+      try {
+        const [balanceResponse, transactionsResponse] = await Promise.all([
+          fetch(`${API_BASE_URL}/wallet/balance/${encodeURIComponent(loggedInUserId)}`, {
+            cache: "no-store",
+          }),
+          fetch(`${API_BASE_URL}/wallet/transactions/${encodeURIComponent(loggedInUserId)}`, {
+            cache: "no-store",
+          }),
+        ]);
+
+        const [balanceData, transactionsData] = await Promise.all([
+          readJsonIfOk(balanceResponse),
+          readJsonIfOk(transactionsResponse),
+        ]);
+
+        if (cancelled) return;
+
+        if (balanceData?.success) {
+          const serverBalance = Number(
+            balanceData.walletBalance ?? balanceData.balance ?? 0
+          );
+
+          if (Number.isFinite(serverBalance)) {
+            const previousBalance = lastObservedWalletBalanceRef.current;
+
+            // Do not animate the initial page load; only animate a later confirmed increase.
+            if (
+              !isFirstSnapshot &&
+              previousBalance !== null &&
+              serverBalance > previousBalance + 0.01
+            ) {
+              const receivedAmount = Number((serverBalance - previousBalance).toFixed(2));
+              setFundsArrival({ id: Date.now(), amount: receivedAmount });
+              if (fundsArrivalTimeoutRef.current) {
+                clearTimeout(fundsArrivalTimeoutRef.current);
+              }
+              fundsArrivalTimeoutRef.current = setTimeout(() => {
+                setFundsArrival(null);
+              }, 4200);
+            }
+
+            lastObservedWalletBalanceRef.current = serverBalance;
+            setWalletBalance((current) =>
+              current === serverBalance ? current : serverBalance
+            );
+
+            try {
+              const previousCache = readInitialWalletCache() || {};
+              const nextBalanceData = {
+                ...(previousCache.balanceData || {}),
+                ...balanceData,
+                walletBalance: serverBalance,
+              };
+              localStorage.setItem(
+                WALLET_CACHE_KEY,
+                JSON.stringify({
+                  ...previousCache,
+                  balanceData: nextBalanceData,
+                  updatedAt: Date.now(),
+                })
+              );
+            } catch {}
+          }
+        }
+
+        if (
+          transactionsData?.success &&
+          Array.isArray(transactionsData.transactions)
+        ) {
+          setTransactions(transactionsData.transactions);
+
+          try {
+            const previousCache = readInitialWalletCache() || {};
+            localStorage.setItem(
+              WALLET_CACHE_KEY,
+              JSON.stringify({
+                ...previousCache,
+                transactions: transactionsData.transactions,
+                updatedAt: Date.now(),
+              })
+            );
+          } catch {}
+        }
+
+        isFirstSnapshot = false;
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Live wallet sync error:", error);
+        }
+      } finally {
+        walletPollInFlightRef.current = false;
+      }
+    };
+
+    syncLiveWallet();
+    const liveWalletInterval = setInterval(syncLiveWallet, 2500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(liveWalletInterval);
+      walletPollInFlightRef.current = false;
+    };
+  }, [isSignedIn, loggedInUserId, activePage]);
+
+  useEffect(() => {
+    return () => {
+      if (fundsArrivalTimeoutRef.current) {
+        clearTimeout(fundsArrivalTimeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isSignedIn || activePage === "CardGod" || activePage === "Auth") return;
@@ -5467,6 +5600,68 @@ export default function Dashboard() {
           .tx-receipt-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
           .tx-receipt-row > span:first-child { color: #858b95; font-size: 11.5px; }
 
+          .funds-arrival-toast {
+            position: fixed;
+            top: 22px;
+            right: 24px;
+            z-index: 9999;
+            width: min(360px, calc(100vw - 32px));
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            padding: 15px 17px;
+            border: 1px solid rgba(34, 197, 94, 0.22);
+            border-radius: 18px;
+            color: #123d2a;
+            background: rgba(248, 255, 250, 0.97);
+            box-shadow: 0 18px 55px rgba(12, 68, 39, 0.18);
+            backdrop-filter: blur(14px);
+            animation: fundsToastEnter 480ms cubic-bezier(.2,.8,.2,1) both;
+            pointer-events: none;
+          }
+          .funds-arrival-water {
+            position: relative;
+            flex: 0 0 48px;
+            width: 48px;
+            height: 48px;
+            display: grid;
+            place-items: center;
+            border-radius: 15px;
+            color: #fff;
+            background: linear-gradient(145deg, #35c987, #087c52);
+            box-shadow: 0 8px 20px rgba(13, 148, 89, .25);
+          }
+          .funds-arrival-water svg { position: relative; z-index: 2; }
+          .funds-arrival-drop {
+            position: absolute;
+            top: -15px;
+            width: 5px;
+            height: 11px;
+            border-radius: 8px 8px 8px 1px;
+            background: #69e5b0;
+            opacity: 0;
+            transform: rotate(35deg);
+            animation: fundsDropFall 850ms ease-in infinite;
+            animation-delay: var(--drop-delay, 0ms);
+          }
+          .funds-arrival-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+          .funds-arrival-copy strong { font-size: 13px; font-weight: 850; letter-spacing: -.2px; }
+          .funds-arrival-copy span { font-size: 11px; color: #557364; }
+          .funds-arrival-copy b { color: #07834f; font-size: 15px; font-weight: 900; font-variant-numeric: tabular-nums; }
+          @keyframes fundsToastEnter {
+            from { opacity: 0; transform: translate3d(0,-14px,0) scale(.97); }
+            to { opacity: 1; transform: translate3d(0,0,0) scale(1); }
+          }
+          @keyframes fundsDropFall {
+            0% { opacity: 0; transform: translateY(-8px) rotate(35deg) scale(.8); }
+            20% { opacity: .95; }
+            100% { opacity: 0; transform: translateY(58px) rotate(35deg) scale(.55); }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .funds-arrival-toast, .funds-arrival-drop { animation: none !important; }
+          }
+
           .coming-soon-modal { text-align: center; padding: 34px 26px 26px; }
           .coming-soon-modal .modal-close { position: absolute; top: 16px; right: 16px; }
           .coming-soon-icon-badge { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto 16px; background: #f7eee3; color: var(--brown); border-radius: 16px; box-shadow: 0 8px 20px rgba(113, 59, 23, 0.1); }
@@ -5504,6 +5699,34 @@ export default function Dashboard() {
             currentUser={currentUser}
             onRequireAuth={handleGoToAuth}
           />
+
+          {fundsArrival && (
+            <div
+              key={fundsArrival.id}
+              className="funds-arrival-toast"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="funds-arrival-water" aria-hidden="true">
+                {[0, 1, 2, 3, 4].map((drop) => (
+                  <span
+                    key={drop}
+                    className="funds-arrival-drop"
+                    style={{ left: `${8 + drop * 8}px`, "--drop-delay": `${drop * 110}ms` }}
+                  />
+                ))}
+                <ArrowDownLeft size={23} strokeWidth={2.8} />
+              </div>
+              <div className="funds-arrival-copy">
+                <strong>Funds received</strong>
+                <span>Your CardNEXT wallet has been credited</span>
+                <b>+₦{fundsArrival.amount.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}</b>
+              </div>
+            </div>
+          )}
 
           <main className="main-content">
             <Header
