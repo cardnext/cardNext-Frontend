@@ -3118,6 +3118,8 @@ export default function Dashboard() {
   const fundsArrivalTimeoutRef = useRef(null);
   const lastObservedWalletBalanceRef = useRef(null);
   const walletPollInFlightRef = useRef(false);
+  const seenDepositRefsRef = useRef(new Set());
+  const depositFeedInitializedRef = useRef(false);
 
   const walletBalanceRef = useRef(walletBalance);
   walletBalanceRef.current = walletBalance;
@@ -3818,14 +3820,17 @@ export default function Dashboard() {
   // Kuda's webhook/TSQ sync updates the database; this poll reflects that confirmed
   // server balance in the UI without requiring a page refresh.
   useEffect(() => {
+    seenDepositRefsRef.current = new Set();
+    depositFeedInitializedRef.current = false;
+  }, [loggedInUserId]);
+
+  useEffect(() => {
     if (!isSignedIn || !loggedInUserId || activePage === "CardGod" || activePage === "Auth") {
       lastObservedWalletBalanceRef.current = null;
       return undefined;
     }
 
     let cancelled = false;
-    let isFirstSnapshot = true;
-
     const syncLiveWallet = async () => {
       if (cancelled || walletPollInFlightRef.current) return;
       walletPollInFlightRef.current = true;
@@ -3853,24 +3858,6 @@ export default function Dashboard() {
           );
 
           if (Number.isFinite(serverBalance)) {
-            const previousBalance = lastObservedWalletBalanceRef.current;
-
-            // Do not animate the initial page load; only animate a later confirmed increase.
-            if (
-              !isFirstSnapshot &&
-              previousBalance !== null &&
-              serverBalance > previousBalance + 0.01
-            ) {
-              const receivedAmount = Number((serverBalance - previousBalance).toFixed(2));
-              setFundsArrival({ id: Date.now(), amount: receivedAmount });
-              if (fundsArrivalTimeoutRef.current) {
-                clearTimeout(fundsArrivalTimeoutRef.current);
-              }
-              fundsArrivalTimeoutRef.current = setTimeout(() => {
-                setFundsArrival(null);
-              }, 4200);
-            }
-
             lastObservedWalletBalanceRef.current = serverBalance;
             setWalletBalance((current) =>
               current === serverBalance ? current : serverBalance
@@ -3899,7 +3886,48 @@ export default function Dashboard() {
           transactionsData?.success &&
           Array.isArray(transactionsData.transactions)
         ) {
-          setTransactions(transactionsData.transactions);
+          const liveTransactions = transactionsData.transactions;
+          const successfulDeposits = liveTransactions.filter((tx) => {
+            const txType = String(tx.type || tx.transaction_type || "").toLowerCase();
+            const txStatus = String(tx.status || "").toLowerCase();
+            return ["deposit", "credit", "funding"].includes(txType) &&
+              ["success", "successful", "completed"].includes(txStatus);
+          });
+          const currentDepositRefs = successfulDeposits
+            .map((tx) => String(tx.reference || tx.transactionReference || tx.id || ""))
+            .filter(Boolean);
+
+          if (!depositFeedInitializedRef.current) {
+            currentDepositRefs.forEach((ref) => seenDepositRefsRef.current.add(ref));
+            depositFeedInitializedRef.current = true;
+          } else {
+            const freshDeposits = successfulDeposits.filter((tx) => {
+              const ref = String(tx.reference || tx.transactionReference || tx.id || "");
+              return ref && !seenDepositRefsRef.current.has(ref);
+            }).sort((a, b) => {
+              const aTime = new Date(a.created_at || a.createdAt || a.date || 0).getTime() || 0;
+              const bTime = new Date(b.created_at || b.createdAt || b.date || 0).getTime() || 0;
+              return bTime - aTime;
+            });
+            freshDeposits.forEach((tx) => {
+              const ref = String(tx.reference || tx.transactionReference || tx.id || "");
+              seenDepositRefsRef.current.add(ref);
+            });
+            if (freshDeposits.length) {
+              const latestDeposit = freshDeposits[0];
+              const receivedAmount = Number(latestDeposit.amount || 0);
+              if (Number.isFinite(receivedAmount) && receivedAmount > 0) {
+                setFundsArrival({ id: Date.now(), amount: receivedAmount });
+                if (fundsArrivalTimeoutRef.current) clearTimeout(fundsArrivalTimeoutRef.current);
+                fundsArrivalTimeoutRef.current = setTimeout(() => setFundsArrival(null), 4600);
+              }
+            }
+          }
+          // Keep the seen set bounded for long-lived dashboard sessions.
+          if (seenDepositRefsRef.current.size > 250) {
+            seenDepositRefsRef.current = new Set(Array.from(seenDepositRefsRef.current).slice(-150));
+          }
+          setTransactions(liveTransactions);
 
           try {
             const previousCache = readInitialWalletCache() || {};
@@ -3914,7 +3942,6 @@ export default function Dashboard() {
           } catch {}
         }
 
-        isFirstSnapshot = false;
       } catch (error) {
         if (!cancelled) {
           console.error("Live wallet sync error:", error);
