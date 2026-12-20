@@ -89,6 +89,15 @@ function buildAuthHeaders(currentUser, extraHeaders = {}) {
   };
 }
 
+function createIdempotencyKey() {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `bill_${crypto.randomUUID().replace(/-/g, "")}`;
+    }
+  } catch {}
+  return `bill_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+}
+
 const CATEGORY_ICON_MAP = {
   airtime: Smartphone,
   data: Wifi,
@@ -675,9 +684,23 @@ export default function BillsPage({
   const [downloadedInvoiceKey, setDownloadedInvoiceKey] = useState("");
 
   const verifySeqRef = useRef(0);
+  const billCategoriesRef = useRef(billCategories);
+  const selectedCategoryRef = useRef(selectedCategory);
+  const currentUserRef = useRef(currentUser);
+  const userIdRef = useRef(userId);
+  const purchaseIdempotencyKeyRef = useRef("");
+
+  useEffect(() => { billCategoriesRef.current = billCategories; }, [billCategories]);
+  useEffect(() => { selectedCategoryRef.current = selectedCategory; }, [selectedCategory]);
+  useEffect(() => { currentUserRef.current = currentUser; }, [currentUser]);
+  useEffect(() => { userIdRef.current = userId; }, [userId]);
+
+  const resetAttemptIdempotencyKey = useCallback(() => {
+    purchaseIdempotencyKeyRef.current = "";
+  }, []);
 
   const syncLiveCatalogFromSogo = useCallback(async ({ forceRefresh = false, signal } = {}) => {
-    setIsLoadingCatalog(prev => (billCategories.length === 0 ? true : prev));
+    setIsLoadingCatalog(prev => (billCategoriesRef.current.length === 0 ? true : prev));
     try {
       const query = forceRefresh ? "?refresh=1" : "";
       const res = await fetch(`${API_BASE}/api/bills/catalog${query}`, { signal });
@@ -698,7 +721,7 @@ export default function BillsPage({
           return null;
         }
         const matchedCat =
-          liveCats.find(c => c.id === (prevCat?.id || selectedCategory)) || liveCats[0];
+          liveCats.find(c => c.id === (prevCat?.id || selectedCategoryRef.current)) || liveCats[0];
         setSelectedCategory(matchedCat.id);
         setSelectedProvider(prevProv => {
           const matchedProv =
@@ -711,7 +734,7 @@ export default function BillsPage({
     } catch (err) {
       if (err.name === "AbortError") return;
       console.error("Failed to sync bills catalog:", err);
-      if (billCategories.length === 0) {
+      if (billCategoriesRef.current.length === 0) {
         setCatalogError(err.message || "Unable to load live services.");
       }
     } finally {
@@ -719,7 +742,7 @@ export default function BillsPage({
         setIsLoadingCatalog(false);
       }
     }
-  }, [billCategories.length, selectedCategory]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -757,6 +780,9 @@ export default function BillsPage({
     if (allProviderIds.has(provider)) return true;
     return false;
   }, [billServiceMap, allProviderIds]);
+
+  const isBillsPageTransactionRef = useRef(isBillsPageTransaction);
+  useEffect(() => { isBillsPageTransactionRef.current = isBillsPageTransaction; }, [isBillsPageTransaction]);
 
   const formatBillTitle = useCallback((tx) => {
     const meta = parseTxMetadata(tx?.metadata);
@@ -927,6 +953,7 @@ export default function BillsPage({
     const provider = airtimeCat?.providers.find(item => item.id === networkId);
     if (!provider) return;
     verifySeqRef.current += 1;
+    resetAttemptIdempotencyKey();
     setSelectedProvider(provider);
     setAirtimeNetworkManuallySelected(true);
     setVerifiedCustomerName(null);
@@ -938,6 +965,7 @@ export default function BillsPage({
     const provider = dataCat?.providers.find(item => item.id === networkId);
     if (!provider) return;
     verifySeqRef.current += 1;
+    resetAttemptIdempotencyKey();
     setSelectedProvider(provider);
     setAirtimeNetworkManuallySelected(true);
     setVerifiedCustomerName(null);
@@ -947,6 +975,7 @@ export default function BillsPage({
   const handleDataNumberChange = (value) => {
     const normalized = normalizeNigerianPhone(value).slice(0, 11);
     verifySeqRef.current += 1;
+    resetAttemptIdempotencyKey();
     setCustomerRef(normalized);
     setVerifiedCustomerName(null);
     setVerificationError("");
@@ -966,6 +995,7 @@ export default function BillsPage({
   const handleAirtimeNumberChange = (value) => {
     const normalized = normalizeNigerianPhone(value).slice(0, 11);
     verifySeqRef.current += 1;
+    resetAttemptIdempotencyKey();
     setCustomerRef(normalized);
     setVerifiedCustomerName(null);
     setVerificationError("");
@@ -983,6 +1013,8 @@ export default function BillsPage({
       activeCategoryObj?.providers.find(entry => entry.id === item.network) ||
       billServiceMap.get("airtime")?.providers.find(entry => entry.id === item.network);
     if (provider) setSelectedProvider(provider);
+    verifySeqRef.current += 1;
+    resetAttemptIdempotencyKey();
     setAirtimeNetworkManuallySelected(true);
     setCustomerRef(normalizeNigerianPhone(item.phone));
     setVerifiedCustomerName(null);
@@ -998,6 +1030,7 @@ export default function BillsPage({
     });
   };
 
+  const triggerAuthPromptRef = useRef(null);
   const triggerAuthPrompt = useCallback(
     (actionLabel = "bill payments") => {
       if (typeof onGuestAction === "function") {
@@ -1010,13 +1043,14 @@ export default function BillsPage({
     },
     [onGuestAction, onRequireAuth]
   );
+  useEffect(() => { triggerAuthPromptRef.current = triggerAuthPrompt; }, [triggerAuthPrompt]);
 
   const fetchWalletAndTransactions = useCallback(async (targetUserId, signal) => {
     if (isGuest) return;
-    const activeId = targetUserId || resolvedUserId || userId;
+    const activeId = targetUserId || resolvedUserId || userIdRef.current;
     if (!activeId) return;
 
-    const authHeaders = buildAuthHeaders(currentUser);
+    const authHeaders = buildAuthHeaders(currentUserRef.current);
 
     setIsSyncingLedger(true);
     try {
@@ -1032,7 +1066,7 @@ export default function BillsPage({
       ]);
 
       if (billHistRes.status === 401) {
-        triggerAuthPrompt("view bill history");
+        triggerAuthPromptRef.current?.("view bill history");
         return;
       }
 
@@ -1045,8 +1079,9 @@ export default function BillsPage({
         syncWalletBalanceCache(parsedBal);
       }
 
+      const filterFn = isBillsPageTransactionRef.current;
       if (billHistData?.success && Array.isArray(billHistData.transactions)) {
-        setRecentBills(billHistData.transactions.filter(isBillsPageTransaction));
+        setRecentBills(billHistData.transactions.filter(filterFn));
       } else {
         const txRes = await fetch(`${API_BASE}/api/wallet/transactions/${encodeURIComponent(activeId)}`, {
           headers: authHeaders,
@@ -1054,7 +1089,7 @@ export default function BillsPage({
         });
         const txData = txRes.ok ? await txRes.json().catch(() => null) : null;
         if (txData?.success && Array.isArray(txData.transactions)) {
-          setRecentBills(txData.transactions.filter(isBillsPageTransaction));
+          setRecentBills(txData.transactions.filter(filterFn));
         }
       }
     } catch (err) {
@@ -1064,7 +1099,7 @@ export default function BillsPage({
     } finally {
       setIsSyncingLedger(false);
     }
-  }, [userId, resolvedUserId, isGuest, currentUser, isBillsPageTransaction, triggerAuthPrompt]);
+  }, [resolvedUserId, isGuest]);
 
   useEffect(() => {
     if (isGuest) {
@@ -1167,6 +1202,7 @@ export default function BillsPage({
     const catObj = billServiceMap.get(catId);
     if (!catObj || !catObj.providers.length) return;
     verifySeqRef.current += 1;
+    resetAttemptIdempotencyKey();
     setSelectedCategory(catId);
     const nextProvider = catObj.providers[0];
     setActiveCategoryObj(catObj);
@@ -1186,6 +1222,7 @@ export default function BillsPage({
   };
 
   const handleSelectServicePlan = (plan) => {
+    resetAttemptIdempotencyKey();
     setSelectedServicePlan(plan);
     setAmount(String(plan.amount));
     setErrorMessage("");
@@ -1249,6 +1286,9 @@ export default function BillsPage({
     setIsProcessing(true);
     setErrorMessage("");
 
+    const attemptKey = purchaseIdempotencyKeyRef.current || createIdempotencyKey();
+    purchaseIdempotencyKeyRef.current = attemptKey;
+
     const trimmedRef = customerRef.trim() || "N/A";
     const resolvedVariationCode = activePlan?.variationCode || activeCatalogPlan?.variationCode || "";
     const resolvedPlanName =
@@ -1259,7 +1299,10 @@ export default function BillsPage({
     try {
       const response = await fetch(`${API_BASE}/api/bills/purchase`, {
         method: "POST",
-        headers: buildAuthHeaders(currentUser, { "Content-Type": "application/json" }),
+        headers: buildAuthHeaders(currentUser, {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": attemptKey
+        }),
         body: JSON.stringify({
           userId: Number.isNaN(Number(userId)) ? userId : Number(userId),
           provider: selectedProvider.id,
@@ -1268,6 +1311,7 @@ export default function BillsPage({
           customerId: trimmedRef,
           meterType,
           subscriptionType,
+          idempotencyKey: attemptKey,
           ...(selectedCategory === "epin"
             ? { denomination: epinDenom, quantity: epinQty }
             : {}),
@@ -1290,6 +1334,7 @@ export default function BillsPage({
       }
 
       if (response.ok && result?.success) {
+        resetAttemptIdempotencyKey();
         if (selectedCategory === "airtime" || selectedCategory === "data") {
           saveRecentAirtimeNumber(trimmedRef, selectedProvider.id);
         }
@@ -1300,11 +1345,11 @@ export default function BillsPage({
 
         const settledRecord = result.transaction || {
           id: `local-${Date.now()}`,
-          reference: result.data?.reference || `BILL-${Date.now()}`,
+          reference: result.data?.reference || attemptKey,
           type: "bill_payment",
           amount: numericAmt,
           currency: "NGN",
-          status: "SUCCESS",
+          status: result.pending ? "PENDING" : "SUCCESS",
           metadata: {
             provider: selectedProvider.id,
             serviceType: selectedCategory,
@@ -1336,11 +1381,19 @@ export default function BillsPage({
 
         await fetchWalletAndTransactions(userId);
       } else {
+        if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
+          resetAttemptIdempotencyKey();
+        }
+        if (result?.newBalance !== undefined) {
+          const syncedBal = Number(result.newBalance);
+          setWalletBalance(syncedBal);
+          syncWalletBalanceCache(syncedBal);
+        }
         setErrorMessage(result?.message || "Transaction failed.");
       }
     } catch (err) {
       console.error("Bill Purchase Error:", err);
-      setErrorMessage("Unable to connect to backend server.");
+      setErrorMessage("Network timeout or connection error. You can retry safely without double-charging.");
     } finally {
       setIsProcessing(false);
     }
@@ -1364,12 +1417,14 @@ export default function BillsPage({
     walletBalance,
     meterType,
     subscriptionType,
+    resetAttemptIdempotencyKey,
     saveRecentAirtimeNumber,
     isBillsPageTransaction,
     fetchWalletAndTransactions
   ]);
 
   const handleInstantDataBundleClick = (plan) => {
+    resetAttemptIdempotencyKey();
     setSelectedDataPlan(plan);
     setAmount(String(plan.amount));
     setErrorMessage("");
@@ -1399,6 +1454,7 @@ export default function BillsPage({
         : new Date().toLocaleString();
     const customerAccount = meta.customerId || tx.customerId || "Direct Top-up";
     const statusLabel = String(tx.status || "Completed").toUpperCase();
+    const accountLabel = userId ? `User #${escapeHtml(userId)}` : "Authenticated Account";
 
     const invoiceHtml = `<!DOCTYPE html>
 <html lang="en">
@@ -1595,7 +1651,7 @@ export default function BillsPage({
         </tr>
         <tr>
           <td class="meta-key">Account ID</td>
-          <td class="meta-val mono">User #${escapeHtml(userId)}</td>
+          <td class="meta-val mono">${accountLabel}</td>
         </tr>
       </table>
     </div>
@@ -1637,6 +1693,7 @@ export default function BillsPage({
   };
 
   const closeModal = () => {
+    resetAttemptIdempotencyKey();
     setPaymentSuccess(false);
     setLastSettledTx(null);
     setAmount(selectedCategory === "epin" ? String(epinDenom * 10 * epinQty) : "");
@@ -1770,7 +1827,7 @@ export default function BillsPage({
                         const ownPhone = normalizeNigerianPhone(currentUser?.phone || currentUser?.phoneNumber || currentUser?.mobile || currentUser?.phone_number || "");
                         const isMe = ownPhone && ownPhone === normalizeNigerianPhone(item.phone);
                         return (
-                          <div className={`airtime-recent-item ${normalizeNigerianPhone(customerRef) === normalizeNigerianPhone(item.phone) ? "active" : ""}`} key={item.phone}>
+                          <div className={`airtime-recent-row airtime-recent-item ${normalizeNigerianPhone(customerRef) === normalizeNigerianPhone(item.phone) ? "active" : ""}`} key={item.phone}>
                             <button type="button" className="airtime-recent-select" onClick={() => selectRecentAirtimeNumber(item)}>
                               <span>{formatNigerianPhone(item.phone)}</span>
                               {isMe && <small className="airtime-me-tag">me</small>}
@@ -1833,7 +1890,7 @@ export default function BillsPage({
                         const ownPhone = normalizeNigerianPhone(currentUser?.phoneNumber || currentUser?.phone || currentUser?.mobile || "");
                         const isMe = ownPhone && ownPhone === normalizeNigerianPhone(item.phone);
                         return (
-                          <div className="airtime-recent-row airtime-recent-item" key={item.phone}>
+                          <div className={`airtime-recent-row airtime-recent-item ${normalizeNigerianPhone(customerRef) === normalizeNigerianPhone(item.phone) ? "active" : ""}`} key={item.phone}>
                             <button type="button" className="airtime-recent-select" onClick={() => selectRecentAirtimeNumber(item)}>
                               <span>{formatNigerianPhone(item.phone)}</span>
                               {isMe && <small className="airtime-me-tag">me</small>}
@@ -1860,6 +1917,7 @@ export default function BillsPage({
                           className={`provider-card ${isSelected ? "selected" : ""}`}
                           onClick={() => {
                             verifySeqRef.current += 1;
+                            resetAttemptIdempotencyKey();
                             setSelectedProvider(prov);
                             writePersistedBillsSelection(selectedCategory, prov.id);
                             setSelectedServicePlan(null);
@@ -1870,6 +1928,7 @@ export default function BillsPage({
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
                               verifySeqRef.current += 1;
+                              resetAttemptIdempotencyKey();
                               setSelectedProvider(prov);
                               writePersistedBillsSelection(selectedCategory, prov.id);
                               setSelectedServicePlan(null);
@@ -1898,14 +1957,14 @@ export default function BillsPage({
                     <button
                       type="button"
                       className={`toggle-btn ${meterType === "prepaid" ? "active" : ""}`}
-                      onClick={() => setMeterType("prepaid")}
+                      onClick={() => { resetAttemptIdempotencyKey(); setMeterType("prepaid"); }}
                     >
                       Prepaid
                     </button>
                     <button
                       type="button"
                       className={`toggle-btn ${meterType === "postpaid" ? "active" : ""}`}
-                      onClick={() => setMeterType("postpaid")}
+                      onClick={() => { resetAttemptIdempotencyKey(); setMeterType("postpaid"); }}
                     >
                       Postpaid
                     </button>
@@ -1920,14 +1979,14 @@ export default function BillsPage({
                     <button
                       type="button"
                       className={`toggle-btn ${subscriptionType === "renew" ? "active" : ""}`}
-                      onClick={() => setSubscriptionType("renew")}
+                      onClick={() => { resetAttemptIdempotencyKey(); setSubscriptionType("renew"); }}
                     >
                       Renew Current Bouquet
                     </button>
                     <button
                       type="button"
                       className={`toggle-btn ${subscriptionType === "change" ? "active" : ""}`}
-                      onClick={() => setSubscriptionType("change")}
+                      onClick={() => { resetAttemptIdempotencyKey(); setSubscriptionType("change"); }}
                     >
                       Change Bouquet
                     </button>
@@ -1945,6 +2004,7 @@ export default function BillsPage({
                       value={customerRef}
                       onChange={e => {
                         verifySeqRef.current += 1;
+                        resetAttemptIdempotencyKey();
                         setCustomerRef(e.target.value);
                         setVerifiedCustomerName(null);
                         setVerificationError("");
@@ -2011,7 +2071,7 @@ export default function BillsPage({
                         key={denom}
                         type="button"
                         className={`quick-chip ${epinDenom === denom ? "active" : ""}`}
-                        onClick={() => setEpinDenom(denom)}
+                        onClick={() => { resetAttemptIdempotencyKey(); setEpinDenom(denom); }}
                       >
                         ₦{denom} × 10
                       </button>
@@ -2023,7 +2083,7 @@ export default function BillsPage({
                         key={qty}
                         type="button"
                         className={`quick-chip ${epinQty === qty ? "active" : ""}`}
-                        onClick={() => setEpinQty(qty)}
+                        onClick={() => { resetAttemptIdempotencyKey(); setEpinQty(qty); }}
                       >
                         {qty} {qty === 1 ? "Pack" : "Packs"} ({qty * 10} PINs)
                       </button>
@@ -2131,6 +2191,7 @@ export default function BillsPage({
                       value={selectedCategory === "epin" ? String(epinDenom * 10 * epinQty) : amount}
                       onChange={e => {
                         if (selectedCategory === "epin") return;
+                        resetAttemptIdempotencyKey();
                         setSelectedServicePlan(null);
                         setAmount(e.target.value.replace(/[^\d.]/g, ""));
                       }}
@@ -2145,6 +2206,7 @@ export default function BillsPage({
                           type="button"
                           className={`quick-chip ${numericAmount === val ? "active" : ""}`}
                           onClick={() => {
+                            resetAttemptIdempotencyKey();
                             setSelectedServicePlan(null);
                             setAmount(val.toString());
                           }}
