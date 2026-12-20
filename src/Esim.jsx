@@ -335,20 +335,35 @@ export default function EsimPage({
   const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
   const authToken = isGuest ? "" : readAuthToken(currentUser);
 
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+
   const authTokenRef = useRef(authToken);
   authTokenRef.current = authToken;
 
-  const buildAuthHeaders = useCallback((extraHeaders = {}) => {
-    const headers = {
-      Accept: "application/json",
-      ...extraHeaders
-    };
-    const token = authTokenRef.current;
+  const getEffectiveToken = useCallback(() => {
+    if (isGuest) return "";
+    const token = authTokenRef.current || readAuthToken(currentUserRef.current);
     if (token) {
-      headers.Authorization = `Bearer ${token}`;
+      authTokenRef.current = token;
     }
-    return headers;
-  }, []);
+    return token;
+  }, [isGuest]);
+
+  const buildAuthHeaders = useCallback(
+    (extraHeaders = {}) => {
+      const headers = {
+        Accept: "application/json",
+        ...extraHeaders
+      };
+      const token = getEffectiveToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      return headers;
+    },
+    [getEffectiveToken]
+  );
 
   const [userId, setUserId] = useState(() =>
     isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)
@@ -405,6 +420,7 @@ export default function EsimPage({
   const pendingBuyIdempotencyKeyRef = useRef("");
   const pendingTopupIdempotencyKeyRef = useRef("");
   const historySeqRef = useRef(0);
+  const lastHistoryCallRef = useRef({ key: "", ts: 0 });
   const authPromptedRef = useRef(false);
 
   const [rawApiPackages, setRawApiPackages] = useState([]);
@@ -529,6 +545,15 @@ export default function EsimPage({
 
   const fetchSimInstructions = useCallback(async (iccid, lang = "en", signal = undefined) => {
     if (!iccid || !ICCID_REGEX.test(iccid)) return;
+    const token = getEffectiveToken();
+    if (!token) {
+      if (isMountedRef.current) {
+        setIsLoadingInstructions(false);
+        setInstructionsError("Sign in to view setup guide.");
+      }
+      return;
+    }
+
     if (isMountedRef.current) {
       setIsLoadingInstructions(true);
       setInstructionsError("");
@@ -539,6 +564,10 @@ export default function EsimPage({
         { signal, headers: buildAuthHeaders() }
       );
       if (res.status === 401) {
+        if (isMountedRef.current) {
+          setSimInstructions(null);
+          setInstructionsError("Session expired. Please sign in again.");
+        }
         triggerAuthPrompt("Setup Guide");
         return;
       }
@@ -562,7 +591,7 @@ export default function EsimPage({
         setIsLoadingInstructions(false);
       }
     }
-  }, [buildAuthHeaders, triggerAuthPrompt]);
+  }, [getEffectiveToken, buildAuthHeaders, triggerAuthPrompt]);
 
   useEffect(() => {
     if (!qrModalSim?.iccid || isGuest) {
@@ -857,7 +886,9 @@ export default function EsimPage({
   );
 
   const fetchUserHistory = useCallback(
-    async (targetUserId, signal = undefined) => {
+    async (targetUserId, signal = undefined, options = {}) => {
+      const { force = false, promptOnUnauthorized = false } = options;
+
       if (isGuest) {
         if (isMountedRef.current) {
           setIsLoadingHistory(false);
@@ -865,8 +896,10 @@ export default function EsimPage({
         }
         return;
       }
+
       const activeId = parsePositiveIntId(targetUserId || resolvedUserId || userId);
-      if (!activeId) {
+      const token = getEffectiveToken();
+      if (!activeId || !token) {
         if (isMountedRef.current) {
           setIsLoadingHistory(false);
           setHasHistorySettled(true);
@@ -874,17 +907,34 @@ export default function EsimPage({
         return;
       }
 
+      const callKey = `${activeId}:${token.slice(-12)}`;
+      const now = Date.now();
+      if (
+        !force &&
+        !signal &&
+        lastHistoryCallRef.current.key === callKey &&
+        now - lastHistoryCallRef.current.ts < 900
+      ) {
+        return;
+      }
+      lastHistoryCallRef.current = { key: callKey, ts: now };
+
       const seq = ++historySeqRef.current;
       if (isMountedRef.current) setIsLoadingHistory(true);
+
       try {
         const res = await fetchWithTimeout(
           `${API_BASE}/api/esim/history/${encodeURIComponent(activeId)}`,
           { signal, headers: buildAuthHeaders() }
         );
+
         if (res.status === 401) {
-          triggerAuthPrompt("History");
+          if (promptOnUnauthorized) {
+            triggerAuthPrompt("History");
+          }
           return;
         }
+
         const result = await safeParseJson(res);
         if (!isMountedRef.current || seq !== historySeqRef.current) return;
 
@@ -952,14 +1002,23 @@ export default function EsimPage({
         }
       }
     },
-    [isGuest, resolvedUserId, userId, getFlagFromCountryName, buildAuthHeaders, triggerAuthPrompt]
+    [
+      isGuest,
+      resolvedUserId,
+      userId,
+      getEffectiveToken,
+      buildAuthHeaders,
+      getFlagFromCountryName,
+      triggerAuthPrompt
+    ]
   );
 
   const fetchUserBalance = useCallback(
     async (targetUserId, signal = undefined) => {
       if (isGuest) return;
       const activeId = parsePositiveIntId(targetUserId || resolvedUserId || userId);
-      if (!activeId) return;
+      const token = getEffectiveToken();
+      if (!activeId || !token) return;
 
       try {
         let res = await fetchWithTimeout(
@@ -972,6 +1031,8 @@ export default function EsimPage({
             { signal, headers: buildAuthHeaders() }
           );
         }
+        if (res.status === 401) return;
+
         const result = await safeParseJson(res);
         if (!isMountedRef.current) return;
 
@@ -990,7 +1051,7 @@ export default function EsimPage({
         console.error("Could not fetch user balance:", err);
       }
     },
-    [isGuest, resolvedUserId, userId, onWalletSync, buildAuthHeaders]
+    [isGuest, resolvedUserId, userId, getEffectiveToken, onWalletSync, buildAuthHeaders]
   );
 
   useEffect(() => {
@@ -1009,19 +1070,28 @@ export default function EsimPage({
     }
 
     const activeUserId = resolvedUserId;
-    if (!activeUserId) {
-      setUserId(null);
+    const token = getEffectiveToken();
+    if (!activeUserId || !token) {
+      setUserId(activeUserId || null);
       setIsLoadingHistory(false);
       setHasHistorySettled(true);
       return () => controller.abort();
     }
     setUserId(activeUserId);
 
-    fetchUserHistory(activeUserId, controller.signal);
+    fetchUserHistory(activeUserId, controller.signal, { promptOnUnauthorized: false });
     fetchUserBalance(activeUserId, controller.signal);
 
     return () => controller.abort();
-  }, [isGuest, resolvedUserId, fetchCatalog, fetchUserHistory, fetchUserBalance]);
+  }, [
+    isGuest,
+    resolvedUserId,
+    authToken,
+    getEffectiveToken,
+    fetchCatalog,
+    fetchUserHistory,
+    fetchUserBalance
+  ]);
 
   useEffect(() => {
     if (rawApiPackages.length > 0) {
@@ -1036,11 +1106,16 @@ export default function EsimPage({
       triggerAuthPrompt("Sync");
       return;
     }
-    if (!userId) return;
+    const activeId = resolvedUserId || userId;
+    if (!activeId) return;
+
     if (activeTab === "Store") {
       await fetchCatalog(true);
     } else if (activeTab === "My eSIMs" || activeTab === "History") {
-      await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
+      await Promise.all([
+        fetchUserHistory(activeId, undefined, { force: true, promptOnUnauthorized: true }),
+        fetchUserBalance(activeId)
+      ]);
     }
   };
 
@@ -1091,7 +1166,8 @@ export default function EsimPage({
 
   const handlePurchase = async () => {
     if (purchaseInFlightRef.current || isPurchasing) return;
-    if (isGuest || !userId || !selectedPackage || !selectedPlan) {
+    const activeId = resolvedUserId || userId;
+    if (isGuest || !activeId || !selectedPackage || !selectedPlan) {
       triggerAuthPrompt(selectedPackage ? `${selectedPackage.country} eSIM` : "Buy eSIM");
       return;
     }
@@ -1115,7 +1191,7 @@ export default function EsimPage({
     setPurchaseErrorCode("");
 
     const payload = {
-      userId: Number(userId),
+      userId: Number(activeId),
       packageId: String(selectedPlan.id || selectedPackage.id),
       countryName: String(selectedPackage.country || "International"),
       planSize: `${selectedPlan.size} · ${selectedPlan.validity}`,
@@ -1182,7 +1258,10 @@ export default function EsimPage({
           pricingConfigRef.current.ngnPerUsd
         );
 
-        await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
+        await Promise.all([
+          fetchUserHistory(activeId, undefined, { force: true }),
+          fetchUserBalance(activeId)
+        ]);
       } else {
         const code = String(result?.code || "");
         setPurchaseErrorCode(code);
@@ -1193,7 +1272,10 @@ export default function EsimPage({
           clearCachedCatalog();
           fetchCatalog(true);
         } else if (code === "83") {
-          await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
+          await Promise.all([
+            fetchUserHistory(activeId, undefined, { force: true }),
+            fetchUserBalance(activeId)
+          ]);
         }
       }
     } catch (err) {
@@ -1281,7 +1363,8 @@ export default function EsimPage({
 
   const handleConfirmTopup = async () => {
     if (topupInFlightRef.current || isProcessingTopup) return;
-    if (isGuest || !topupModalSim || !selectedTopup || !userId) return;
+    const activeId = resolvedUserId || userId;
+    if (isGuest || !topupModalSim || !selectedTopup || !activeId) return;
 
     if (Number(userBalanceNgn) < Number(selectedTopup.rawPriceNgn || 0)) {
       setTopupErrorCode("");
@@ -1307,7 +1390,7 @@ export default function EsimPage({
           "Idempotency-Key": idemKey
         }),
         body: JSON.stringify({
-          userId: Number(userId),
+          userId: Number(activeId),
           iccid: String(topupModalSim.iccid),
           packageId: String(selectedTopup.id),
           countryName: `${topupModalSim.country} (Top-Up)`,
@@ -1354,14 +1437,20 @@ export default function EsimPage({
           pricingConfigRef.current.ngnPerUsd
         );
 
-        await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
+        await Promise.all([
+          fetchUserHistory(activeId, undefined, { force: true }),
+          fetchUserBalance(activeId)
+        ]);
       } else {
         const code = String(result?.code || "");
         setTopupErrorCode(code);
         setTopupError(formatClassyErrorMessage(result?.message, code));
 
         if (code === "83") {
-          await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
+          await Promise.all([
+            fetchUserHistory(activeId, undefined, { force: true }),
+            fetchUserBalance(activeId)
+          ]);
         }
       }
     } catch (err) {
