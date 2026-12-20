@@ -463,9 +463,10 @@ export default function EsimPage({
           (rawCountryCode ? rawCountryCode.toUpperCase() : null) ||
           (slug ? slug.replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase()) : "Global");
 
+        // Stable keys merge duplicate provider records for the same destination.
         const groupKey = rawCountryCode
-          ? `local:${rawCountryCode.toUpperCase()}:${groupLabel.toLowerCase()}`
-          : `global:${slug.toLowerCase() || groupLabel.toLowerCase()}:${itemIdx}`;
+          ? `local:${rawCountryCode.toUpperCase()}`
+          : `global:${slug.toLowerCase() || groupLabel.toLowerCase()}`;
 
         const flag = getFlagEmoji(rawCountryCode, slug, coverageType);
 
@@ -594,46 +595,72 @@ export default function EsimPage({
     async (forceRefresh = false, signal = undefined) => {
       if (isMountedRef.current) setApiError("");
 
+      let hasUsableCatalog = false;
       if (!forceRefresh) {
         const cached = readCachedCatalog();
         if (cached && cached.data.length > 0) {
+          hasUsableCatalog = true;
           if (isMountedRef.current) {
             setRawApiPackages(cached.data);
             setIsMockCatalog(Boolean(cached.isMock));
             setEsimPackages(transformAiraloPackages(cached.data, currentCurrency));
             setIsLoadingPackages(false);
           }
-          return;
         }
       }
 
-      if (isMountedRef.current) setIsLoadingPackages(true);
+      if (isMountedRef.current && !hasUsableCatalog) setIsLoadingPackages(true);
+
       try {
         const url = forceRefresh
           ? `${API_BASE}/api/esim/packages?refresh=true`
           : `${API_BASE}/api/esim/packages`;
-        const res = await fetch(url, { signal });
-        const result = await res.json();
+        const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
+        let result;
+        try {
+          result = await res.json();
+        } catch {
+          throw new Error(`Catalog server returned an invalid response (${res.status}).`);
+        }
+        if (!res.ok) {
+          throw new Error(result?.message || `Catalog request failed (${res.status}).`);
+        }
         if (!isMountedRef.current) return;
 
         const pkgList = Array.isArray(result)
           ? result
-          : result.data || result.packages || [];
-        if (result.success !== false && pkgList.length > 0) {
-          const mockFlag = Boolean(result.isMock || result.source === "mock_fallback");
-          setRawApiPackages(pkgList);
-          setIsMockCatalog(mockFlag);
-          writeCachedCatalog(pkgList, mockFlag);
+          : Array.isArray(result?.data)
+            ? result.data
+            : Array.isArray(result?.packages)
+              ? result.packages
+              : [];
+
+        if (result?.success !== false && pkgList.length > 0) {
+          const mockFlag = Boolean(
+            result.isMock || String(result.source || "").includes("mock_fallback")
+          );
           const formatted = transformAiraloPackages(pkgList, currentCurrency);
-          setEsimPackages(formatted);
-        } else {
-          setApiError(result.message || "Catalog unavailable.");
+          if (formatted.length > 0) {
+            setRawApiPackages(pkgList);
+            setIsMockCatalog(mockFlag);
+            writeCachedCatalog(pkgList, mockFlag);
+            setEsimPackages(formatted);
+            setApiError("");
+          } else if (!hasUsableCatalog) {
+            setApiError("The provider returned packages, but no displayable plans were found.");
+          }
+        } else if (!hasUsableCatalog) {
+          setApiError(result?.message || "No eSIM packages are currently available.");
         }
       } catch (err) {
         if (err?.name === "AbortError") return;
-        console.error("Backend network error:", err);
+        console.error("eSIM catalog refresh failed:", err);
         if (isMountedRef.current) {
-          setApiError("Connection error.");
+          setApiError(
+            hasUsableCatalog
+              ? "Showing the last available catalog. Refresh again shortly for the latest plans."
+              : (err?.message || "Unable to load eSIM packages. Please try again.")
+          );
         }
       } finally {
         if (isMountedRef.current) setIsLoadingPackages(false);
@@ -1225,12 +1252,18 @@ export default function EsimPage({
     if (!query) return matchesScope;
     const matchesCountry = pkg.country.toLowerCase().includes(query);
     const matchesSlug = (pkg.slug || "").toLowerCase().includes(query);
+    const matchesCode = (pkg.countryCode || "").toLowerCase().includes(query);
+    const matchesOperator = pkg.plans.some(
+      p => String(p.operatorTitle || "").toLowerCase().includes(query)
+    );
     const matchesPlan = pkg.plans.some(
       p =>
-        p.size.toLowerCase().includes(query) ||
-        p.validity.toLowerCase().includes(query)
+        String(p.size || "").toLowerCase().includes(query) ||
+        String(p.validity || "").toLowerCase().includes(query)
     );
-    return matchesScope && (matchesCountry || matchesSlug || matchesPlan);
+    return matchesScope && (
+      matchesCountry || matchesSlug || matchesCode || matchesOperator || matchesPlan
+    );
   });
   const totalSpentNgn = displayedHistory.reduce(
     (sum, item) => sum + (parseFloat(item.price) || 0),
@@ -1380,6 +1413,13 @@ export default function EsimPage({
             </div>
           </div>
 
+          {!isLoadingPackages && esimPackages.length > 0 && (
+            <div className="catalog-results-meta">
+              <span>{filteredPackages.length.toLocaleString()} destinations</span>
+              <span>{esimPackages.reduce((count, item) => count + (item.plans?.length || 0), 0).toLocaleString()} available plans</span>
+            </div>
+          )}
+
           {isMockCatalog && (
             <div className="mock-catalog-banner" style={{ marginTop: "4px" }}>
               <AlertCircle size={15} />
@@ -1422,6 +1462,16 @@ export default function EsimPage({
                   >
                     <div
                       className="esim-card-main"
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isExpanded}
+                      aria-label={`${isExpanded ? "Hide" : "View"} ${pkg.country} eSIM plans`}
+                      onKeyDown={e => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setExpandedCardId(isExpanded ? null : pkg.id);
+                        }
+                      }}
                       onClick={() => setExpandedCardId(isExpanded ? null : pkg.id)}
                     >
                       <div className="esim-card-header">
@@ -2467,7 +2517,8 @@ export default function EsimPage({
 
         .mock-catalog-banner { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 11px; font-size: 12px; font-weight: 600; }
 
-        .esim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 11px; margin-top: 2px; align-items: start; width: 100%; }
+        .catalog-results-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 1px 2px 0; color: #78716c; font-size: 11px; font-weight: 650; }
+        .esim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); gap: 13px; margin-top: 2px; align-items: start; width: 100%; }
         @media (max-width: 640px) { .esim-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
         @media (max-width: 400px) { .esim-grid { grid-template-columns: 1fr; } }
 
@@ -2478,7 +2529,8 @@ export default function EsimPage({
         .esim-card:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(93, 53, 19, 0.09); border-color: #d7b697; }
         .esim-card.expanded { border-color: #5d3513; box-shadow: 0 10px 26px rgba(93, 53, 19, 0.12); }
 
-        .esim-card-main { padding: 12px 13px; cursor: pointer; display: flex; flex-direction: column; gap: 9px; box-sizing: border-box; transition: background .2s ease; }
+        .esim-card-main { padding: 14px 15px; cursor: pointer; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; transition: background .2s ease; outline: none; }
+        .esim-card-main:focus-visible { box-shadow: inset 0 0 0 2px #8b5e3c; }
         .esim-card:hover .esim-card-main { background: linear-gradient(180deg, #fffdfb 0%, #fdf8f3 100%); }
         .esim-card-header { display: flex; align-items: center; gap: 10px; min-width: 0; }
         .country-flag { font-size: 24px; line-height: 1; transition: transform .22s cubic-bezier(0.16, 1, 0.3, 1); flex-shrink: 0; }
@@ -2503,7 +2555,7 @@ export default function EsimPage({
         .drawer-title { margin: 0; font-size: 9.5px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.7px; }
         .drawer-scroll-hint { font-size: 9.5px; font-weight: 600; color: #9ca3af; }
 
-        .plans-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
+        .plans-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #d6c4b3 transparent; }
         .plans-list::-webkit-scrollbar { display: none; }
 
         .plan-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 9px; border: 1px solid #e5e7eb; border-radius: 9px; background: #fff; transition: all .16s ease; box-sizing: border-box; }
@@ -2619,7 +2671,8 @@ export default function EsimPage({
           .esim-search-input { height: 42px; padding: 0 10px; border-radius: 9px; gap: 7px; }
           .esim-search-input input { font-size: 16px; }
 
-          .esim-card-main { padding: 10px 11px; gap: 7px; }
+          .catalog-results-meta { font-size: 10.5px; }
+          .esim-card-main { padding: 11px 12px; gap: 8px; }
           .esim-card-header { gap: 8px; }
           .country-flag { font-size: 21px; }
           .country-title-meta h3 { font-size: 12.5px; margin-bottom: 1px; }

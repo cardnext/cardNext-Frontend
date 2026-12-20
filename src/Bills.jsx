@@ -683,13 +683,13 @@ export default function BillsPage({
       const res = await fetch(`${API_BASE}/api/bills/catalog${query}`, { signal });
       const body = await res.json().catch(() => null);
       if (!res.ok || !body?.success) {
-        throw new Error(body?.message || "Unable to fetch live bill catalog from Sogo.");
+        throw new Error(body?.message || "Unable to load bill services right now.");
       }
 
       const liveCats = normalizeLiveCategories(body.categories);
       setBillCategories(liveCats);
       writeCachedCatalog(liveCats);
-      setCatalogError(liveCats.length === 0 ? "No active bill services are currently available from Sogo." : "");
+      setCatalogError(liveCats.length === 0 ? "No active bill services are currently available." : "");
 
       setActiveCategoryObj(prevCat => {
         if (liveCats.length === 0) {
@@ -710,9 +710,9 @@ export default function BillsPage({
       });
     } catch (err) {
       if (err.name === "AbortError") return;
-      console.error("Failed to sync Sogo bills catalog:", err);
+      console.error("Failed to sync bills catalog:", err);
       if (billCategories.length === 0) {
-        setCatalogError(err.message || "Unable to load live services from Sogo.");
+        setCatalogError(err.message || "Unable to load live services.");
       }
     } finally {
       if (!signal?.aborted) {
@@ -1700,7 +1700,7 @@ export default function BillsPage({
           {isLoadingCatalog && billCategories.length === 0 ? (
             <div className="data-plans-loading">
               <Loader2 size={16} className="spinning-loader" />
-              <span>Syncing active services from Sogo...</span>
+              <span>Loading available services...</span>
             </div>
           ) : billCategories.length === 0 || !activeCategoryObj || !selectedProvider ? (
             <div className="data-plans-empty">
@@ -2208,7 +2208,7 @@ export default function BillsPage({
               className="sync-ledger-btn"
               onClick={handleSyncClick}
               disabled={isSyncingLedger}
-              title="Sync live Sogo services, wallet, and bill history"
+              title="Sync services, wallet, and bill history"
             >
               <RefreshCw size={12} className={isSyncingLedger ? "spinning-loader" : ""} />
               <span>Sync</span>
