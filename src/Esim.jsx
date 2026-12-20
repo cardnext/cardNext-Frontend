@@ -6,17 +6,19 @@ import {
   ChevronDown, ChevronUp, PlusCircle, RefreshCw, Copy, ArrowUp, FileText, ExternalLink
 } from "lucide-react";
 
-const API_BASE =
+const API_BASE = (
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE) ||
-  "http://localhost:5000";
+  "http://localhost:5000"
+).replace(/\/+$/, "");
+
 const CATALOG_CACHE_KEY = "cardnext_esim_catalog_cache_v2";
 const CATALOG_CACHE_TTL_MS = 15 * 60 * 1000;
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 
-// Backend purchase/debit amounts are denominated in NGN. Keep this base
-// conversion separate from the user's display currency.
-const NGN_PER_USD = 1500;
+const DEFAULT_NGN_PER_USD = 1500;
+const ICCID_REGEX = /^[A-Za-z0-9_-]{6,64}$/;
+const FETCH_TIMEOUT_MS = 15000;
 
 const RAIN_DROPS = Array.from({ length: 42 }, (_, idx) => ({
   id: idx,
@@ -27,17 +29,98 @@ const RAIN_DROPS = Array.from({ length: 42 }, (_, idx) => ({
   height: `${14 + (idx % 4) * 5}px`
 }));
 
+function SleekCircleLoader({ label = "Loading eSIMs..." }) {
+  return (
+    <div className="loading-state sleek-loader-wrap" role="status" aria-live="polite">
+      <div className="sleek-circle-loader" aria-hidden="true">
+        <span className="ring ring-outer" />
+        <span className="ring ring-mid" />
+        <span className="ring ring-inner" />
+        <span className="ring-core" />
+      </div>
+      <span className="sleek-loader-label">{label}</span>
+    </div>
+  );
+}
+
+function parsePositiveIntId(value) {
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? String(num) : null;
+}
+
 function readStoredUserId(currentUser) {
-  if (currentUser?.id) return String(currentUser.id);
+  if (currentUser?.id) {
+    const valid = parsePositiveIntId(currentUser.id);
+    if (valid) return valid;
+  }
   try {
     const rawUser = localStorage.getItem("cardnext_user");
     if (rawUser) {
       const parsed = JSON.parse(rawUser);
-      if (parsed?.id) return String(parsed.id);
+      const valid = parsePositiveIntId(parsed?.id);
+      if (valid) return valid;
     }
   } catch {}
-  const id = localStorage.getItem("userId");
-  return id && id !== "null" && id !== "undefined" ? id : null;
+  return null;
+}
+
+function readAuthToken(currentUser) {
+  const candidates = [
+    currentUser?.token,
+    currentUser?.accessToken,
+    currentUser?.jwt
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === "string" && cand.trim()) {
+      return cand.trim().replace(/^Bearer\s+/i, "");
+    }
+  }
+
+  const storageKeys = [
+    "cardnext_token",
+    "cardnext_auth_token",
+    "authToken",
+    "token",
+    "jwt"
+  ];
+  for (const key of storageKeys) {
+    try {
+      const val = localStorage.getItem(key) || sessionStorage.getItem(key);
+      if (typeof val === "string" && val.trim()) {
+        return val.trim().replace(/^Bearer\s+/i, "");
+      }
+    } catch {}
+  }
+
+  try {
+    const rawUser = localStorage.getItem("cardnext_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      const nested = parsed?.token || parsed?.accessToken || parsed?.jwt;
+      if (typeof nested === "string" && nested.trim()) {
+        return nested.trim().replace(/^Bearer\s+/i, "");
+      }
+    }
+  } catch {}
+
+  return "";
+}
+
+function createIdempotencyKey(prefix = "esim") {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function isSafeHttpUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 function escapeHtml(value) {
@@ -108,8 +191,10 @@ function extractPlatformInstruction(instructions, platform = "ios") {
   };
 }
 
-function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null) {
-  const numericBal = Number(nextBalanceNGN || 0);
+function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null, ngnPerUsd = DEFAULT_NGN_PER_USD) {
+  const numericBal = Number(nextBalanceNGN);
+  if (!Number.isFinite(numericBal) || numericBal < 0) return;
+
   let existing = {};
   try {
     const raw = localStorage.getItem(WALLET_CACHE_KEY);
@@ -120,7 +205,7 @@ function syncWalletCacheAndEvent(nextBalanceNGN, txRecord = null) {
   const nextBalObj = {
     ...prevBalObj,
     walletBalance: numericBal,
-    netWorthUSD: numericBal / NGN_PER_USD,
+    netWorthUSD: numericBal / (ngnPerUsd || DEFAULT_NGN_PER_USD),
     liquidity: `₦${numericBal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   };
 
@@ -204,6 +289,36 @@ function resolveMinUsdPrice(item = {}, fallbackUsd = 5.0) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackUsd;
 }
 
+async function safeParseJson(response) {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  const externalSignal = options.signal;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("Request timed out")), timeoutMs);
+
+  const onExternalAbort = () => controller.abort(externalSignal.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      return Promise.reject(new DOMException("Aborted", "AbortError"));
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  return fetch(url, { ...options, signal: controller.signal }).finally(() => {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  });
+}
+
 export default function EsimPage({
   currentUser = null,
   isGuestPreview = false,
@@ -218,6 +333,22 @@ export default function EsimPage({
 }) {
   const isGuest = Boolean(isGuestPreview || !currentUser);
   const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
+  const authToken = isGuest ? "" : readAuthToken(currentUser);
+
+  const authTokenRef = useRef(authToken);
+  authTokenRef.current = authToken;
+
+  const buildAuthHeaders = useCallback((extraHeaders = {}) => {
+    const headers = {
+      Accept: "application/json",
+      ...extraHeaders
+    };
+    const token = authTokenRef.current;
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }, []);
 
   const [userId, setUserId] = useState(() =>
     isGuestPreview || !currentUser ? null : readStoredUserId(currentUser)
@@ -225,30 +356,56 @@ export default function EsimPage({
   const [activeTab, setActiveTab] = useState("Store");
   const [catalogScope, setCatalogScope] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
-  // Dashboard owns display currency; this page only consumes its shared helpers.
-  const activeCurrency = globalCurrency || { currency: "NGN", symbol: "₦", rateToUSD: 1 / NGN_PER_USD };
+  const [pricingConfig, setPricingConfig] = useState({
+    ngnPerUsd: DEFAULT_NGN_PER_USD,
+    markupPercent: 0
+  });
+  const pricingConfigRef = useRef(pricingConfig);
+  pricingConfigRef.current = pricingConfig;
+
+  const activeCurrency = globalCurrency || {
+    currency: "NGN",
+    symbol: "₦",
+    rateToUSD: 1 / DEFAULT_NGN_PER_USD
+  };
   const currentCurrency = activeCurrency.currency || "NGN";
+
   const formatUsd = useCallback((amount) => {
     if (typeof formatDisplayCurrencyFromUSD === "function") {
       return formatDisplayCurrencyFromUSD(amount, activeCurrency);
     }
     const converted = typeof convertFromUSD === "function"
       ? convertFromUSD(amount, activeCurrency)
-      : Number(amount || 0) * NGN_PER_USD;
-    return `${activeCurrency.symbol || "₦"}${Number(converted || 0).toLocaleString(undefined, { minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2, maximumFractionDigits: 2 })}`;
+      : Number(amount || 0) * (pricingConfigRef.current.ngnPerUsd || DEFAULT_NGN_PER_USD);
+    return `${activeCurrency.symbol || "₦"}${Number(converted || 0).toLocaleString(undefined, {
+      minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2,
+      maximumFractionDigits: 2
+    })}`;
   }, [formatDisplayCurrencyFromUSD, convertFromUSD, activeCurrency, currentCurrency]);
+
   const formatNgn = useCallback((amount) => {
-    if (typeof formatDisplayCurrency === "function") return formatDisplayCurrency(Number(amount) || 0, activeCurrency);
-    const converted = typeof convertFromNGN === "function" ? convertFromNGN(Number(amount) || 0, activeCurrency) : Number(amount) || 0;
-    return `${activeCurrency.symbol || "₦"}${Number(converted || 0).toLocaleString(undefined, { minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2, maximumFractionDigits: 2 })}`;
+    if (typeof formatDisplayCurrency === "function") {
+      return formatDisplayCurrency(Number(amount) || 0, activeCurrency);
+    }
+    const converted = typeof convertFromNGN === "function"
+      ? convertFromNGN(Number(amount) || 0, activeCurrency)
+      : Number(amount) || 0;
+    return `${activeCurrency.symbol || "₦"}${Number(converted || 0).toLocaleString(undefined, {
+      minimumFractionDigits: currentCurrency === "NGN" ? 0 : 2,
+      maximumFractionDigits: 2
+    })}`;
   }, [formatDisplayCurrency, convertFromNGN, activeCurrency, currentCurrency]);
 
   const [showScrollTop, setShowScrollTop] = useState(false);
-
   const [showPurchaseRain, setShowPurchaseRain] = useState(false);
   const rainTimerRef = useRef(null);
   const isMountedRef = useRef(true);
-
+  const purchaseInFlightRef = useRef(false);
+  const topupInFlightRef = useRef(false);
+  const pendingBuyIdempotencyKeyRef = useRef("");
+  const pendingTopupIdempotencyKeyRef = useRef("");
+  const historySeqRef = useRef(0);
+  const authPromptedRef = useRef(false);
 
   const [rawApiPackages, setRawApiPackages] = useState([]);
   const [esimPackages, setEsimPackages] = useState([]);
@@ -257,7 +414,9 @@ export default function EsimPage({
   const [purchaseHistory, setPurchaseHistory] = useState([]);
   const [userBalanceNgn, setUserBalanceNgn] = useState(0);
   const [isLoadingPackages, setIsLoadingPackages] = useState(true);
+  const [hasCatalogSettled, setHasCatalogSettled] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [hasHistorySettled, setHasHistorySettled] = useState(false);
   const [apiError, setApiError] = useState("");
 
   const [expandedCardId, setExpandedCardId] = useState(null);
@@ -298,6 +457,11 @@ export default function EsimPage({
 
   const triggerAuthPrompt = useCallback(
     (actionLabel = "eSIM") => {
+      if (authPromptedRef.current) return;
+      authPromptedRef.current = true;
+      setTimeout(() => {
+        authPromptedRef.current = false;
+      }, 4000);
       if (typeof onGuestAction === "function") {
         onGuestAction(actionLabel);
         return;
@@ -364,24 +528,28 @@ export default function EsimPage({
   }, []);
 
   const fetchSimInstructions = useCallback(async (iccid, lang = "en", signal = undefined) => {
-    if (!iccid) return;
+    if (!iccid || !ICCID_REGEX.test(iccid)) return;
     if (isMountedRef.current) {
       setIsLoadingInstructions(true);
       setInstructionsError("");
     }
     try {
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `${API_BASE}/api/esim/instructions/${encodeURIComponent(iccid)}?lang=${encodeURIComponent(lang)}`,
-        { signal }
+        { signal, headers: buildAuthHeaders() }
       );
-      const result = await res.json();
+      if (res.status === 401) {
+        triggerAuthPrompt("Setup Guide");
+        return;
+      }
+      const result = await safeParseJson(res);
       if (!isMountedRef.current) return;
 
-      if (result.success && result.instructions) {
+      if (res.ok && result?.success && result.instructions) {
         setSimInstructions(result.instructions);
       } else {
         setSimInstructions(null);
-        setInstructionsError(result.message || "Setup guide unavailable.");
+        setInstructionsError(result?.message || "Setup guide unavailable.");
       }
     } catch (err) {
       if (err?.name === "AbortError") return;
@@ -394,7 +562,7 @@ export default function EsimPage({
         setIsLoadingInstructions(false);
       }
     }
-  }, []);
+  }, [buildAuthHeaders, triggerAuthPrompt]);
 
   useEffect(() => {
     if (!qrModalSim?.iccid || isGuest) {
@@ -436,14 +604,17 @@ export default function EsimPage({
     return "🌐";
   }, []);
 
-  const formatCurrencyValue = formatUsd;
-
   const transformAiraloPackages = useCallback(
-    (data, currencyCode) => {
+    (data, currencyCode, rateConfig = DEFAULT_NGN_PER_USD) => {
       if (!Array.isArray(data)) return [];
       const groupMap = new Map();
+      const resolvedConfig = typeof rateConfig === "object" && rateConfig !== null
+        ? rateConfig
+        : { ngnPerUsd: Number(rateConfig) || DEFAULT_NGN_PER_USD, markupPercent: 0 };
+      const ngnRate = Number(resolvedConfig.ngnPerUsd) || DEFAULT_NGN_PER_USD;
+      const markupMult = 1 + Math.max(0, Number(resolvedConfig.markupPercent) || 0) / 100;
 
-      data.forEach((item, itemIdx) => {
+      data.forEach(item => {
         const rawCountryCode =
           typeof item.country_code === "string" ? item.country_code.trim() : "";
         const slug = String(item.slug || item.region_slug || "").trim();
@@ -463,7 +634,6 @@ export default function EsimPage({
           (rawCountryCode ? rawCountryCode.toUpperCase() : null) ||
           (slug ? slug.replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase()) : "Global");
 
-        // Stable keys merge duplicate provider records for the same destination.
         const groupKey = rawCountryCode
           ? `local:${rawCountryCode.toUpperCase()}`
           : `global:${slug.toLowerCase() || groupLabel.toLowerCase()}`;
@@ -478,9 +648,7 @@ export default function EsimPage({
             slug: slug || null,
             coverageType,
             flag,
-            minUsdFromItem: item.min_price
-              ? resolveMinUsdPrice(item, NaN)
-              : NaN,
+            minUsdFromItem: item.min_price ? resolveMinUsdPrice(item, NaN) : NaN,
             plans: []
           });
         }
@@ -512,7 +680,7 @@ export default function EsimPage({
               : "7 Days";
 
           const rawPriceUSD = resolveUsdPrice(pkg, item);
-          const rawPriceNgn = Math.round(rawPriceUSD * NGN_PER_USD);
+          const rawPriceNgn = Number((rawPriceUSD * ngnRate * markupMult).toFixed(2));
           const planId =
             pkg.id ||
             pkg.slug ||
@@ -534,7 +702,7 @@ export default function EsimPage({
               id: String(planId),
               size: planSize,
               validity: planValidity,
-              price: formatCurrencyValue(rawPriceUSD, currencyCode),
+              price: formatUsd(rawPriceUSD),
               rawPriceUsd: rawPriceUSD,
               rawPriceNgn,
               currency: currencyCode,
@@ -556,11 +724,11 @@ export default function EsimPage({
 
           return {
             ...group,
-            startingPrice: formatCurrencyValue(startingUsd, currencyCode)
+            startingPrice: formatUsd(startingUsd)
           };
         });
     },
-    [getFlagEmoji, formatCurrencyValue]
+    [getFlagEmoji, formatUsd]
   );
 
   const readCachedCatalog = () => {
@@ -569,6 +737,7 @@ export default function EsimPage({
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.data) || !parsed.timestamp) return null;
+      if (parsed.isMock) return null;
       if (Date.now() - parsed.timestamp > CATALOG_CACHE_TTL_MS) return null;
       return parsed;
     } catch (_) {
@@ -577,10 +746,11 @@ export default function EsimPage({
   };
 
   const writeCachedCatalog = (pkgList, isMock = false) => {
+    if (isMock) return;
     try {
       localStorage.setItem(
         CATALOG_CACHE_KEY,
-        JSON.stringify({ data: pkgList, isMock: Boolean(isMock), timestamp: Date.now() })
+        JSON.stringify({ data: pkgList, isMock: false, timestamp: Date.now() })
       );
     } catch (_) {}
   };
@@ -593,39 +763,53 @@ export default function EsimPage({
 
   const fetchCatalog = useCallback(
     async (forceRefresh = false, signal = undefined) => {
-      if (isMountedRef.current) setApiError("");
+      if (isMountedRef.current) {
+        setApiError("");
+        setIsLoadingPackages(true);
+      }
 
       let hasUsableCatalog = false;
       if (!forceRefresh) {
         const cached = readCachedCatalog();
         if (cached && cached.data.length > 0) {
-          hasUsableCatalog = true;
-          if (isMountedRef.current) {
-            setRawApiPackages(cached.data);
-            setIsMockCatalog(Boolean(cached.isMock));
-            setEsimPackages(transformAiraloPackages(cached.data, currentCurrency));
-            setIsLoadingPackages(false);
+          const mappedCached = transformAiraloPackages(
+            cached.data,
+            currentCurrency,
+            pricingConfigRef.current
+          );
+          if (mappedCached.length > 0) {
+            hasUsableCatalog = true;
+            if (isMountedRef.current) {
+              setRawApiPackages(cached.data);
+              setIsMockCatalog(false);
+              setEsimPackages(mappedCached);
+              setHasCatalogSettled(true);
+              setIsLoadingPackages(false);
+            }
           }
         }
       }
-
-      if (isMountedRef.current && !hasUsableCatalog) setIsLoadingPackages(true);
 
       try {
         const url = forceRefresh
           ? `${API_BASE}/api/esim/packages?refresh=true`
           : `${API_BASE}/api/esim/packages`;
-        const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
-        let result;
-        try {
-          result = await res.json();
-        } catch {
+        const res = await fetchWithTimeout(url, { signal, headers: { Accept: "application/json" } });
+        const result = await safeParseJson(res);
+        if (!result) {
           throw new Error(`Catalog server returned an invalid response (${res.status}).`);
         }
         if (!res.ok) {
           throw new Error(result?.message || `Catalog request failed (${res.status}).`);
         }
         if (!isMountedRef.current) return;
+
+        const nextPricing = {
+          ngnPerUsd: Number(result?.pricingConfig?.ngnPerUsd) || DEFAULT_NGN_PER_USD,
+          markupPercent: Number(result?.pricingConfig?.markupPercent) || 0
+        };
+        pricingConfigRef.current = nextPricing;
+        setPricingConfig(nextPricing);
 
         const pkgList = Array.isArray(result)
           ? result
@@ -639,7 +823,7 @@ export default function EsimPage({
           const mockFlag = Boolean(
             result.isMock || String(result.source || "").includes("mock_fallback")
           );
-          const formatted = transformAiraloPackages(pkgList, currentCurrency);
+          const formatted = transformAiraloPackages(pkgList, currentCurrency, nextPricing);
           if (formatted.length > 0) {
             setRawApiPackages(pkgList);
             setIsMockCatalog(mockFlag);
@@ -663,7 +847,10 @@ export default function EsimPage({
           );
         }
       } finally {
-        if (isMountedRef.current) setIsLoadingPackages(false);
+        if (isMountedRef.current) {
+          setHasCatalogSettled(true);
+          setIsLoadingPackages(false);
+        }
       }
     },
     [currentCurrency, transformAiraloPackages]
@@ -671,17 +858,37 @@ export default function EsimPage({
 
   const fetchUserHistory = useCallback(
     async (targetUserId, signal = undefined) => {
-      if (isGuest) return;
-      const activeId = targetUserId || resolvedUserId || userId;
-      if (!activeId) return;
+      if (isGuest) {
+        if (isMountedRef.current) {
+          setIsLoadingHistory(false);
+          setHasHistorySettled(true);
+        }
+        return;
+      }
+      const activeId = parsePositiveIntId(targetUserId || resolvedUserId || userId);
+      if (!activeId) {
+        if (isMountedRef.current) {
+          setIsLoadingHistory(false);
+          setHasHistorySettled(true);
+        }
+        return;
+      }
 
+      const seq = ++historySeqRef.current;
       if (isMountedRef.current) setIsLoadingHistory(true);
       try {
-        const res = await fetch(`${API_BASE}/api/esim/history/${activeId}`, { signal });
-        const result = await res.json();
-        if (!isMountedRef.current) return;
+        const res = await fetchWithTimeout(
+          `${API_BASE}/api/esim/history/${encodeURIComponent(activeId)}`,
+          { signal, headers: buildAuthHeaders() }
+        );
+        if (res.status === 401) {
+          triggerAuthPrompt("History");
+          return;
+        }
+        const result = await safeParseJson(res);
+        if (!isMountedRef.current || seq !== historySeqRef.current) return;
 
-        if (result.success && Array.isArray(result.history)) {
+        if (res.ok && result?.success && Array.isArray(result.history)) {
           setPurchaseHistory(result.history);
 
           const topupBonusByIccid = {};
@@ -703,6 +910,12 @@ export default function EsimPage({
             const lpa = order.lpa || "lpa.airalo.com";
             const matchingCode = order.matching_code || `CN-${(order.iccid || "").slice(-8)}`;
             const fallbackUrls = buildDirectInstallUrls(lpa, matchingCode, order.iccid);
+            const statusLower = String(order.status || "").toLowerCase();
+            const simStatus = statusLower.includes("pending")
+              ? "Provisioning"
+              : statusLower.includes("failed")
+                ? "Failed"
+                : "Active";
 
             return {
               id: `sim-${order.id}`,
@@ -710,24 +923,20 @@ export default function EsimPage({
               country: order.country_name || "Global",
               flag: getFlagFromCountryName(order.country_name),
               plan: order.plan_size || "1 GB",
-              status: "Active",
+              status: simStatus,
               dataUsed: 0.0,
               dataTotal: Number((baseGb + extraGb).toFixed(2)),
               expiry: expiryMatch ? expiryMatch[1] : "30 Days",
               iccid: order.iccid,
               lpa,
               matchingCode,
-              qrCodeUrl:
-                order.qr_code_url ||
-                `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=LPA:1$${lpa}$${matchingCode}`,
-              directAppleInstallationUrl:
-                order.direct_apple_installation_url ||
-                order.directAppleInstallationUrl ||
-                fallbackUrls.appleUrl,
-              directAndroidInstallationUrl:
-                order.direct_android_installation_url ||
-                order.directAndroidInstallationUrl ||
-                fallbackUrls.androidUrl
+              qrCodeUrl: isSafeHttpUrl(order.qr_code_url) ? order.qr_code_url : "",
+              directAppleInstallationUrl: isSafeHttpUrl(order.direct_apple_installation_url)
+                ? order.direct_apple_installation_url
+                : fallbackUrls.appleUrl,
+              directAndroidInstallationUrl: isSafeHttpUrl(order.direct_android_installation_url)
+                ? order.direct_android_installation_url
+                : fallbackUrls.androidUrl
             };
           });
 
@@ -737,32 +946,43 @@ export default function EsimPage({
         if (err?.name === "AbortError") return;
         console.error("Could not fetch purchase history:", err);
       } finally {
-        if (isMountedRef.current) setIsLoadingHistory(false);
+        if (isMountedRef.current && seq === historySeqRef.current) {
+          setHasHistorySettled(true);
+          setIsLoadingHistory(false);
+        }
       }
     },
-    [isGuest, resolvedUserId, userId, getFlagFromCountryName]
+    [isGuest, resolvedUserId, userId, getFlagFromCountryName, buildAuthHeaders, triggerAuthPrompt]
   );
 
   const fetchUserBalance = useCallback(
     async (targetUserId, signal = undefined) => {
       if (isGuest) return;
-      const activeId = targetUserId || resolvedUserId || userId;
+      const activeId = parsePositiveIntId(targetUserId || resolvedUserId || userId);
       if (!activeId) return;
 
       try {
-        let res = await fetch(`${API_BASE}/api/wallet/balance/${activeId}`, { signal });
-        if (!res.ok) {
-          res = await fetch(`${API_BASE}/api/esim/wallet/${activeId}`, { signal });
+        let res = await fetchWithTimeout(
+          `${API_BASE}/api/wallet/balance/${encodeURIComponent(activeId)}`,
+          { signal, headers: buildAuthHeaders() }
+        );
+        if (!res.ok && res.status !== 401 && res.status !== 403) {
+          res = await fetchWithTimeout(
+            `${API_BASE}/api/esim/wallet/${encodeURIComponent(activeId)}`,
+            { signal, headers: buildAuthHeaders() }
+          );
         }
-        const result = await res.json();
+        const result = await safeParseJson(res);
         if (!isMountedRef.current) return;
 
-        if (result.success && result.walletBalance !== undefined) {
-          const bal = parseFloat(result.walletBalance) || 0;
-          setUserBalanceNgn(bal);
-          syncWalletCacheAndEvent(bal);
-          if (typeof onWalletSync === "function") {
-            onWalletSync(bal);
+        if (res.ok && result?.success && result.walletBalance !== undefined) {
+          const bal = Number(result.walletBalance);
+          if (Number.isFinite(bal) && bal >= 0) {
+            setUserBalanceNgn(bal);
+            syncWalletCacheAndEvent(bal, null, pricingConfigRef.current.ngnPerUsd);
+            if (typeof onWalletSync === "function") {
+              onWalletSync(bal);
+            }
           }
         }
       } catch (err) {
@@ -770,12 +990,11 @@ export default function EsimPage({
         console.error("Could not fetch user balance:", err);
       }
     },
-    [isGuest, resolvedUserId, userId, onWalletSync]
+    [isGuest, resolvedUserId, userId, onWalletSync, buildAuthHeaders]
   );
 
   useEffect(() => {
     const controller = new AbortController();
-
     fetchCatalog(false, controller.signal);
 
     if (isGuest) {
@@ -784,12 +1003,16 @@ export default function EsimPage({
       setActiveEsims([]);
       setPurchaseHistory([]);
       setPurchaseSuccess(false);
+      setIsLoadingHistory(false);
+      setHasHistorySettled(true);
       return () => controller.abort();
     }
 
     const activeUserId = resolvedUserId;
     if (!activeUserId) {
       setUserId(null);
+      setIsLoadingHistory(false);
+      setHasHistorySettled(true);
       return () => controller.abort();
     }
     setUserId(activeUserId);
@@ -802,14 +1025,11 @@ export default function EsimPage({
 
   useEffect(() => {
     if (rawApiPackages.length > 0) {
-      const formatted = transformAiraloPackages(rawApiPackages, currentCurrency);
-      setEsimPackages(formatted);
+      setEsimPackages(
+        transformAiraloPackages(rawApiPackages, currentCurrency, pricingConfigRef.current)
+      );
     }
-  }, [currentCurrency, rawApiPackages, transformAiraloPackages]);
-
-  const formatPriceFromUsd = (usdAmount) => formatUsd(usdAmount);
-  const formatConvertedFromNgn = (ngnAmount) => formatNgn(ngnAmount);
-  const formatWalletBalance = () => formatNgn(isGuest ? 0 : userBalanceNgn);
+  }, [currentCurrency, pricingConfig, rawApiPackages, transformAiraloPackages]);
 
   const handleTopRefresh = async () => {
     if (isGuest) {
@@ -820,8 +1040,7 @@ export default function EsimPage({
     if (activeTab === "Store") {
       await fetchCatalog(true);
     } else if (activeTab === "My eSIMs" || activeTab === "History") {
-      await fetchUserHistory(userId);
-      await fetchUserBalance(userId);
+      await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
     }
   };
 
@@ -836,14 +1055,21 @@ export default function EsimPage({
       triggerAuthPrompt("Usage");
       return;
     }
-    if (!sim?.iccid) return;
+    if (!sim?.iccid || !ICCID_REGEX.test(sim.iccid)) return;
     setRefreshingIccid(sim.iccid);
     try {
-      const res = await fetch(`${API_BASE}/api/esim/usage/${sim.iccid}`);
-      const result = await res.json();
+      const res = await fetchWithTimeout(
+        `${API_BASE}/api/esim/usage/${encodeURIComponent(sim.iccid)}`,
+        { headers: buildAuthHeaders() }
+      );
+      if (res.status === 401) {
+        triggerAuthPrompt("Usage");
+        return;
+      }
+      const result = await safeParseJson(res);
       if (!isMountedRef.current) return;
 
-      if (result.success && result.usage) {
+      if (res.ok && result?.success && result.usage) {
         setActiveEsims(prev =>
           prev.map(item => {
             if (item.iccid !== sim.iccid) return item;
@@ -864,63 +1090,77 @@ export default function EsimPage({
   };
 
   const handlePurchase = async () => {
-    if (isGuest || !userId || userId === "null" || userId === "undefined") {
-      triggerAuthPrompt(
-        selectedPackage ? `${selectedPackage.country} eSIM` : "Buy eSIM"
-      );
+    if (purchaseInFlightRef.current || isPurchasing) return;
+    if (isGuest || !userId || !selectedPackage || !selectedPlan) {
+      triggerAuthPrompt(selectedPackage ? `${selectedPackage.country} eSIM` : "Buy eSIM");
       return;
     }
 
     const safeQty = Math.max(1, Math.min(50, Number(orderQuantity) || 1));
-    const debitNgn = selectedPlan.rawPriceNgn * safeQty;
-    if (parseFloat(userBalanceNgn) < debitNgn) {
+    const estimatedDebitNgn = Number(selectedPlan.rawPriceNgn || 0) * safeQty;
+    if (Number(userBalanceNgn) < estimatedDebitNgn) {
       setPurchaseErrorCode("");
       setPurchaseError("Low wallet balance. Fund wallet first.");
       return;
     }
 
+    if (!pendingBuyIdempotencyKeyRef.current) {
+      pendingBuyIdempotencyKeyRef.current = createIdempotencyKey("buy");
+    }
+    const idemKey = pendingBuyIdempotencyKeyRef.current;
+
+    purchaseInFlightRef.current = true;
     setIsPurchasing(true);
     setPurchaseError("");
     setPurchaseErrorCode("");
 
     const payload = {
       userId: Number(userId),
-      packageId: selectedPlan.id || selectedPackage.id,
-      priceNgn: debitNgn,
-      countryName: selectedPackage.country,
+      packageId: String(selectedPlan.id || selectedPackage.id),
+      countryName: String(selectedPackage.country || "International"),
       planSize: `${selectedPlan.size} · ${selectedPlan.validity}`,
-      quantity: safeQty
+      quantity: safeQty,
+      idempotencyKey: idemKey
     };
     if (orderDescription.trim()) {
-      payload.description = orderDescription.trim();
+      payload.description = orderDescription.trim().slice(0, 255);
     }
     if (brandSettingsName.trim()) {
-      payload.brandSettingsName = brandSettingsName.trim();
+      payload.brandSettingsName = brandSettingsName.trim().slice(0, 120);
     }
 
     try {
-      const response = await fetch(`${API_BASE}/api/esim/buy`, {
+      const response = await fetchWithTimeout(`${API_BASE}/api/esim/buy`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: buildAuthHeaders({
+          "Content-Type": "application/json",
+          "Idempotency-Key": idemKey
+        }),
         body: JSON.stringify(payload)
       });
 
-      const result = await response.json();
+      if (response.status === 401) {
+        triggerAuthPrompt("Buy eSIM");
+        setPurchaseError("Session expired. Please sign in again.");
+        return;
+      }
+
+      const result = await safeParseJson(response);
       if (!isMountedRef.current) return;
 
-      if (result.success && result.sim) {
-        const nextBal =
-          result.newBalance !== undefined
-            ? parseFloat(result.newBalance)
-            : Math.max(0, parseFloat(userBalanceNgn) - debitNgn);
+      if (response.ok && result?.success) {
+        pendingBuyIdempotencyKeyRef.current = "";
+
+        const serverBal = Number(result.newBalance);
+        const nextBal = Number.isFinite(serverBal) && serverBal >= 0 ? serverBal : userBalanceNgn;
+        const txRef = result.transactionRef || `ESIM-${Date.now()}`;
+        const issuedList = Array.isArray(result.sims) && result.sims.length > 0
+          ? result.sims
+          : result.sim ? [result.sim] : [];
 
         setUserBalanceNgn(nextBal);
         setLastTxRef(result.transactionRef || "");
-        setLastIssuedSims(
-          Array.isArray(result.sims) && result.sims.length > 0
-            ? result.sims
-            : [result.sim]
-        );
+        setLastIssuedSims(issuedList);
         setPurchaseSuccess(true);
         triggerPurchaseRain();
 
@@ -928,29 +1168,32 @@ export default function EsimPage({
           onWalletSync(nextBal);
         }
 
-        syncWalletCacheAndEvent(nextBal, {
-          id: result.transactionRef || `ESIM-${Date.now()}`,
-          reference: result.transactionRef || `ESIM-${Date.now()}`,
-          type: "ESIM_PURCHASE",
-          amount: debitNgn,
-          currency: "NGN",
-          status: "SUCCESS",
-          created_at: new Date().toISOString()
-        });
+        syncWalletCacheAndEvent(
+          nextBal,
+          {
+            id: txRef,
+            reference: txRef,
+            type: "ESIM_PURCHASE",
+            amount: estimatedDebitNgn,
+            currency: "NGN",
+            status: "SUCCESS",
+            created_at: new Date().toISOString()
+          },
+          pricingConfigRef.current.ngnPerUsd
+        );
 
-        await fetchUserHistory(userId);
-        await fetchUserBalance(userId);
+        await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
       } else {
-        const code = String(result.code || "");
+        const code = String(result?.code || "");
         setPurchaseErrorCode(code);
-        setPurchaseError(formatClassyErrorMessage(result.message, code));
+        setPurchaseError(formatClassyErrorMessage(result?.message, code));
 
         if (code === "34") {
+          pendingBuyIdempotencyKeyRef.current = "";
           clearCachedCatalog();
           fetchCatalog(true);
         } else if (code === "83") {
-          fetchUserHistory(userId);
-          fetchUserBalance(userId);
+          await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
         }
       }
     } catch (err) {
@@ -960,11 +1203,13 @@ export default function EsimPage({
         setPurchaseError("Connection error. Retry.");
       }
     } finally {
+      purchaseInFlightRef.current = false;
       if (isMountedRef.current) setIsPurchasing(false);
     }
   };
 
   const closePurchaseModal = () => {
+    pendingBuyIdempotencyKeyRef.current = "";
     setSelectedPackage(null);
     setSelectedPlan(null);
     setOrderQuantity(1);
@@ -982,6 +1227,9 @@ export default function EsimPage({
       triggerAuthPrompt("Top Up");
       return;
     }
+    if (!sim?.iccid || !ICCID_REGEX.test(sim.iccid)) return;
+
+    pendingTopupIdempotencyKeyRef.current = "";
     setTopupModalSim(sim);
     setSelectedTopup(null);
     setTopupSuccess(false);
@@ -990,26 +1238,36 @@ export default function EsimPage({
     setIsLoadingTopups(true);
 
     try {
-      const res = await fetch(`${API_BASE}/api/esim/topups/${sim.iccid}`);
-      const result = await res.json();
+      const res = await fetchWithTimeout(
+        `${API_BASE}/api/esim/topups/${encodeURIComponent(sim.iccid)}`,
+        { headers: buildAuthHeaders() }
+      );
+      if (res.status === 401) {
+        triggerAuthPrompt("Top Up");
+        return;
+      }
+      const result = await safeParseJson(res);
       if (!isMountedRef.current) return;
 
-      if (result.success && Array.isArray(result.topups)) {
+      if (res.ok && result?.success && Array.isArray(result.topups)) {
+        const ngnRate = Number(pricingConfigRef.current.ngnPerUsd) || DEFAULT_NGN_PER_USD;
+        const markupMult = 1 + Math.max(0, Number(pricingConfigRef.current.markupPercent) || 0) / 100;
         const formattedTopups = result.topups.map(t => {
-          const usd = parseFloat(t.price || 5.0);
+          const usd = Number(t.price ?? 5.0);
+          const safeUsd = Number.isFinite(usd) && usd > 0 ? usd : 5.0;
           return {
-            id: t.id,
+            id: String(t.id),
             title: t.title || `${t.data} Top-Up`,
             data: t.data || "1 GB",
             validity: t.day ? `${t.day} Days` : "7 Days",
-            rawPriceUsd: usd,
-            rawPriceNgn: Math.round(usd * NGN_PER_USD)
+            rawPriceUsd: safeUsd,
+            rawPriceNgn: Number((safeUsd * ngnRate * markupMult).toFixed(2))
           };
         });
         setTopupPackages(formattedTopups);
         if (formattedTopups.length > 0) setSelectedTopup(formattedTopups[0]);
       } else {
-        setTopupError("No top-ups available.");
+        setTopupError(result?.message || "No top-ups available.");
       }
     } catch (err) {
       console.error("Topup fetch error:", err);
@@ -1022,40 +1280,57 @@ export default function EsimPage({
   };
 
   const handleConfirmTopup = async () => {
+    if (topupInFlightRef.current || isProcessingTopup) return;
     if (isGuest || !topupModalSim || !selectedTopup || !userId) return;
 
-    if (parseFloat(userBalanceNgn) < selectedTopup.rawPriceNgn) {
+    if (Number(userBalanceNgn) < Number(selectedTopup.rawPriceNgn || 0)) {
       setTopupErrorCode("");
       setTopupError("Low wallet balance. Fund wallet first.");
       return;
     }
 
+    if (!pendingTopupIdempotencyKeyRef.current) {
+      pendingTopupIdempotencyKeyRef.current = createIdempotencyKey("topup");
+    }
+    const idemKey = pendingTopupIdempotencyKeyRef.current;
+
+    topupInFlightRef.current = true;
     setIsProcessingTopup(true);
     setTopupError("");
     setTopupErrorCode("");
 
     try {
-      const res = await fetch(`${API_BASE}/api/esim/topup/buy`, {
+      const res = await fetchWithTimeout(`${API_BASE}/api/esim/topup/buy`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: buildAuthHeaders({
+          "Content-Type": "application/json",
+          "Idempotency-Key": idemKey
+        }),
         body: JSON.stringify({
           userId: Number(userId),
-          iccid: topupModalSim.iccid,
-          packageId: selectedTopup.id,
-          priceNgn: selectedTopup.rawPriceNgn,
+          iccid: String(topupModalSim.iccid),
+          packageId: String(selectedTopup.id),
           countryName: `${topupModalSim.country} (Top-Up)`,
-          planSize: `${selectedTopup.data} · ${selectedTopup.validity}`
+          planSize: `${selectedTopup.data} · ${selectedTopup.validity}`,
+          idempotencyKey: idemKey
         })
       });
 
-      const result = await res.json();
+      if (res.status === 401) {
+        triggerAuthPrompt("Top Up");
+        setTopupError("Session expired. Please sign in again.");
+        return;
+      }
+
+      const result = await safeParseJson(res);
       if (!isMountedRef.current) return;
 
-      if (result.success) {
-        const nextBal =
-          result.newBalance !== undefined
-            ? parseFloat(result.newBalance)
-            : Math.max(0, parseFloat(userBalanceNgn) - selectedTopup.rawPriceNgn);
+      if (res.ok && result?.success) {
+        pendingTopupIdempotencyKeyRef.current = "";
+
+        const serverBal = Number(result.newBalance);
+        const nextBal = Number.isFinite(serverBal) && serverBal >= 0 ? serverBal : userBalanceNgn;
+        const txRef = result.transactionRef || `TOPUP-${Date.now()}`;
 
         setUserBalanceNgn(nextBal);
         setTopupSuccess(true);
@@ -1065,26 +1340,28 @@ export default function EsimPage({
           onWalletSync(nextBal);
         }
 
-        syncWalletCacheAndEvent(nextBal, {
-          id: result.transactionRef || `TOPUP-${Date.now()}`,
-          reference: result.transactionRef || `TOPUP-${Date.now()}`,
-          type: "ESIM_TOPUP",
-          amount: selectedTopup.rawPriceNgn,
-          currency: "NGN",
-          status: "SUCCESS",
-          created_at: new Date().toISOString()
-        });
+        syncWalletCacheAndEvent(
+          nextBal,
+          {
+            id: txRef,
+            reference: txRef,
+            type: "ESIM_TOPUP",
+            amount: selectedTopup.rawPriceNgn,
+            currency: "NGN",
+            status: "SUCCESS",
+            created_at: new Date().toISOString()
+          },
+          pricingConfigRef.current.ngnPerUsd
+        );
 
-        await fetchUserHistory(userId);
-        await fetchUserBalance(userId);
+        await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
       } else {
-        const code = String(result.code || "");
+        const code = String(result?.code || "");
         setTopupErrorCode(code);
-        setTopupError(formatClassyErrorMessage(result.message, code));
+        setTopupError(formatClassyErrorMessage(result?.message, code));
 
         if (code === "83") {
-          fetchUserHistory(userId);
-          fetchUserBalance(userId);
+          await Promise.all([fetchUserHistory(userId), fetchUserBalance(userId)]);
         }
       }
     } catch (err) {
@@ -1094,6 +1371,7 @@ export default function EsimPage({
         setTopupError("Connection error. Retry.");
       }
     } finally {
+      topupInFlightRef.current = false;
       if (isMountedRef.current) setIsProcessingTopup(false);
     }
   };
@@ -1125,7 +1403,7 @@ export default function EsimPage({
     );
     const safeFilenameRef = txRef.replace(/[^a-zA-Z0-9_-]/g, "_");
     const ngnAmount = parseFloat(item.price) || 0;
-    const formattedAmount = formatConvertedFromNgn(ngnAmount);
+    const formattedAmount = formatNgn(ngnAmount);
     const createdDate = item.created_at ? new Date(item.created_at) : null;
     const dateStr =
       createdDate && !Number.isNaN(createdDate.getTime())
@@ -1186,30 +1464,12 @@ export default function EsimPage({
       </div>
 
       <table class="meta-table">
-        <tr>
-          <td class="meta-key">Destination</td>
-          <td class="meta-val">${escapeHtml(item.country_name || "eSIM")}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Plan</td>
-          <td class="meta-val">${escapeHtml(item.plan_size || "Standard")}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">ICCID</td>
-          <td class="meta-val mono">${escapeHtml(item.iccid || "Pending")}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Reference</td>
-          <td class="meta-val mono">${escapeHtml(txRef)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Date</td>
-          <td class="meta-val">${escapeHtml(dateStr)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">User</td>
-          <td class="meta-val mono">#${escapeHtml(invoiceAccountId)}</td>
-        </tr>
+        <tr><td class="meta-key">Destination</td><td class="meta-val">${escapeHtml(item.country_name || "eSIM")}</td></tr>
+        <tr><td class="meta-key">Plan</td><td class="meta-val">${escapeHtml(item.plan_size || "Standard")}</td></tr>
+        <tr><td class="meta-key">ICCID</td><td class="meta-val mono">${escapeHtml(item.iccid || "Pending")}</td></tr>
+        <tr><td class="meta-key">Reference</td><td class="meta-val mono">${escapeHtml(txRef)}</td></tr>
+        <tr><td class="meta-key">Date</td><td class="meta-val">${escapeHtml(dateStr)}</td></tr>
+        <tr><td class="meta-key">User</td><td class="meta-val mono">#${escapeHtml(invoiceAccountId)}</td></tr>
       </table>
     </div>
 
@@ -1246,8 +1506,7 @@ export default function EsimPage({
   const displayedSims = isGuest ? [] : activeEsims;
   const displayedHistory = isGuest ? [] : purchaseHistory;
   const filteredPackages = esimPackages.filter(pkg => {
-    const matchesScope =
-      catalogScope === "all" || pkg.coverageType === catalogScope;
+    const matchesScope = catalogScope === "all" || pkg.coverageType === catalogScope;
     const query = searchQuery.toLowerCase().trim();
     if (!query) return matchesScope;
     const matchesCountry = pkg.country.toLowerCase().includes(query);
@@ -1265,6 +1524,7 @@ export default function EsimPage({
       matchesCountry || matchesSlug || matchesCode || matchesOperator || matchesPlan
     );
   });
+
   const totalSpentNgn = displayedHistory.reduce(
     (sum, item) => sum + (parseFloat(item.price) || 0),
     0
@@ -1273,24 +1533,31 @@ export default function EsimPage({
   const effectiveQty = Math.max(1, Math.min(50, Number(orderQuantity) || 1));
   const totalOrderUsd = selectedPlan ? selectedPlan.rawPriceUsd * effectiveQty : 0;
   const totalOrderNgn = selectedPlan ? selectedPlan.rawPriceNgn * effectiveQty : 0;
-  const formattedTotalOrder = selectedPlan
-    ? formatCurrencyValue(totalOrderUsd, currentCurrency)
-    : "";
+  const formattedTotalOrder = selectedPlan ? formatUsd(totalOrderUsd) : "";
 
   const activePlatformInfo = extractPlatformInstruction(simInstructions, instructionPlatform);
   const hasRoamingFlag =
     activePlatformInfo?.isRoaming !== null &&
     activePlatformInfo?.isRoaming !== undefined;
-  const resolvedQrImageUrl =
-    activePlatformInfo?.qrCodeUrl || qrModalSim?.qrCodeUrl || "";
-  const resolvedAppleUrl =
+
+  const candidateQrUrl = activePlatformInfo?.qrCodeUrl || qrModalSim?.qrCodeUrl || "";
+  const resolvedQrImageUrl = isSafeHttpUrl(candidateQrUrl) ? candidateQrUrl : "";
+
+  const candidateAppleUrl =
     activePlatformInfo?.directUrl && instructionPlatform === "ios"
       ? activePlatformInfo.directUrl
       : qrModalSim?.directAppleInstallationUrl || "";
-  const resolvedAndroidUrl =
+  const resolvedAppleUrl = isSafeHttpUrl(candidateAppleUrl) ? candidateAppleUrl : "";
+
+  const candidateAndroidUrl =
     activePlatformInfo?.directUrl && instructionPlatform === "android"
       ? activePlatformInfo.directUrl
       : qrModalSim?.directAndroidInstallationUrl || "";
+  const resolvedAndroidUrl = isSafeHttpUrl(candidateAndroidUrl) ? candidateAndroidUrl : "";
+
+  const showStoreLoader = isLoadingPackages || (!hasCatalogSettled && esimPackages.length === 0);
+  const showSimsLoader = !isGuest && isLoadingHistory && !hasHistorySettled;
+  const showHistoryLoader = !isGuest && isLoadingHistory && !hasHistorySettled;
 
   return (
     <div className="esim-page-container">
@@ -1360,7 +1627,7 @@ export default function EsimPage({
 
           <div className="wallet-compact-pill" title="Wallet">
             <Wallet size={12.5} />
-            <b>{formatWalletBalance()}</b>
+            <b>{formatNgn(isGuest ? 0 : userBalanceNgn)}</b>
           </div>
         </div>
       </div>
@@ -1413,10 +1680,12 @@ export default function EsimPage({
             </div>
           </div>
 
-          {!isLoadingPackages && esimPackages.length > 0 && (
-            <div className="catalog-results-meta">
+          {!showStoreLoader && esimPackages.length > 0 && (
+            <div className="catalog-results-meta esim-drop-card" style={{ "--drop-delay": "0ms" }}>
               <span>{filteredPackages.length.toLocaleString()} destinations</span>
-              <span>{esimPackages.reduce((count, item) => count + (item.plans?.length || 0), 0).toLocaleString()} available plans</span>
+              <span>
+                {esimPackages.reduce((count, item) => count + (item.plans?.length || 0), 0).toLocaleString()} available plans
+              </span>
             </div>
           )}
 
@@ -1427,18 +1696,26 @@ export default function EsimPage({
             </div>
           )}
 
-          {apiError && (
+          {apiError && !showStoreLoader && (
             <div className="error-alert" style={{ marginTop: "6px" }}>
               <AlertCircle size={16} />
-              <span>{apiError}</span>
+              <div className="error-alert-body">
+                <span>{apiError}</span>
+                <div className="error-action-row">
+                  <button
+                    type="button"
+                    className="error-action-link"
+                    onClick={() => fetchCatalog(true)}
+                  >
+                    Retry Catalog
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
-          {isLoadingPackages ? (
-            <div className="loading-state">
-              <Loader2 size={26} className="spin" />
-              <span>Loading plans...</span>
-            </div>
+          {showStoreLoader ? (
+            <SleekCircleLoader label="Loading eSIM plans..." />
           ) : filteredPackages.length === 0 ? (
             <div className="empty-esim-state">
               <Globe2 size={32} />
@@ -1447,18 +1724,20 @@ export default function EsimPage({
             </div>
           ) : (
             <div className="esim-grid">
-              {filteredPackages.map(pkg => {
+              {filteredPackages.map((pkg, index) => {
                 const isExpanded = expandedCardId === pkg.id;
                 const startingPrice =
                   pkg.startingPrice ||
                   pkg.plans?.[0]?.price ||
                   `${activeCurrency.symbol || "₦"}5,000`;
                 const hasMultiplePlans = (pkg.plans?.length || 0) > 3;
+                const dropDelay = `${Math.min(index, 16) * 42}ms`;
 
                 return (
                   <div
-                    className={`card esim-card ${isExpanded ? "expanded" : ""}`}
+                    className={`card esim-card esim-drop-card ${isExpanded ? "expanded" : ""}`}
                     key={pkg.id}
+                    style={{ "--drop-delay": dropDelay }}
                   >
                     <div
                       className="esim-card-main"
@@ -1531,6 +1810,7 @@ export default function EsimPage({
                                   className="buy-plan-btn"
                                   onClick={e => {
                                     e.stopPropagation();
+                                    pendingBuyIdempotencyKeyRef.current = "";
                                     setSelectedPackage(pkg);
                                     setSelectedPlan(plan);
                                     setOrderQuantity(1);
@@ -1560,11 +1840,8 @@ export default function EsimPage({
 
       {activeTab === "My eSIMs" && (
         <div className="my-esims-layout">
-          {!isGuest && isLoadingHistory ? (
-            <div className="loading-state">
-              <Loader2 size={24} className="spin" />
-              <span>Loading SIMs...</span>
-            </div>
+          {showSimsLoader ? (
+            <SleekCircleLoader label="Loading SIMs..." />
           ) : displayedSims.length === 0 ? (
             <div className="empty-esim-state">
               <Smartphone size={32} />
@@ -1580,21 +1857,26 @@ export default function EsimPage({
             </div>
           ) : (
             <div className="my-esims-grid">
-              {displayedSims.map(sim => {
+              {displayedSims.map((sim, index) => {
                 const usagePercent =
                   sim.dataTotal > 0
                     ? Math.min(100, Math.round((sim.dataUsed / sim.dataTotal) * 100))
                     : 0;
                 const isRefreshing = refreshingIccid === sim.iccid;
+                const dropDelay = `${Math.min(index, 12) * 55}ms`;
 
                 return (
-                  <div className="card my-sim-card" key={sim.id}>
+                  <div
+                    className="card my-sim-card esim-drop-card"
+                    key={sim.id}
+                    style={{ "--drop-delay": dropDelay }}
+                  >
                     <div className="sim-card-top">
                       <div className="sim-flag-wrap">
                         <span className="sim-flag">{sim.flag}</span>
                         <div>
                           <h4>{sim.country}</h4>
-                          <small>{sim.iccid}</small>
+                          <small>{sim.iccid || "Pending ICCID"}</small>
                         </div>
                       </div>
                       <span className={`sim-status-pill ${sim.status.toLowerCase()}`}>
@@ -1626,7 +1908,7 @@ export default function EsimPage({
                           type="button"
                           className="qr-button"
                           onClick={() => refreshSimUsage(sim)}
-                          disabled={isRefreshing}
+                          disabled={isRefreshing || !sim.iccid}
                           title="Usage"
                         >
                           <RefreshCw size={12} className={isRefreshing ? "spin" : ""} />{" "}
@@ -1636,6 +1918,7 @@ export default function EsimPage({
                           type="button"
                           className="qr-button topup-btn"
                           onClick={() => openTopupModal(sim)}
+                          disabled={!sim.iccid}
                         >
                           <PlusCircle size={12} /> Top Up
                         </button>
@@ -1646,6 +1929,7 @@ export default function EsimPage({
                             setInstructionsError("");
                             setQrModalSim(sim);
                           }}
+                          disabled={!sim.iccid}
                         >
                           <Download size={12} /> QR
                         </button>
@@ -1673,17 +1957,14 @@ export default function EsimPage({
                     Orders: <b>{displayedHistory.length}</b>
                   </span>
                   <span className="history-chip accent">
-                    Spent ({currentCurrency}): <b>{formatConvertedFromNgn(totalSpentNgn)}</b>
+                    Spent ({currentCurrency}): <b>{formatNgn(totalSpentNgn)}</b>
                   </span>
                 </div>
               )}
             </div>
 
-            {!isGuest && isLoadingHistory ? (
-              <div className="loading-state">
-                <Loader2 size={20} className="spin" />
-                <span>Loading...</span>
-              </div>
+            {showHistoryLoader ? (
+              <SleekCircleLoader label="Loading history..." />
             ) : displayedHistory.length === 0 ? (
               <p className="no-history">
                 {isGuest ? "Sign in to view history." : "No orders yet."}
@@ -1717,9 +1998,14 @@ export default function EsimPage({
                   const ngnAmount = parseFloat(item.price) || 0;
                   const flag = getFlagFromCountryName(item.country_name);
                   const isSummaryOpen = openSummaryKey === itemKey;
+                  const dropDelay = `${Math.min(idx, 12) * 48}ms`;
 
                   return (
-                    <div className="history-entry-card" key={itemKey}>
+                    <div
+                      className="history-entry-card esim-drop-card"
+                      key={itemKey}
+                      style={{ "--drop-delay": dropDelay }}
+                    >
                       <div className="history-entry-header">
                         <div className="history-entry-title-wrap">
                           <span className="history-flag">{flag}</span>
@@ -1742,7 +2028,7 @@ export default function EsimPage({
 
                         <div className="history-amount-actions-wrap">
                           <div className="history-amount-block">
-                            <strong>{formatConvertedFromNgn(ngnAmount)}</strong>
+                            <strong>{formatNgn(ngnAmount)}</strong>
                             {currentCurrency !== "NGN" && (
                               <small>₦{ngnAmount.toLocaleString()}</small>
                             )}
@@ -1751,9 +2037,7 @@ export default function EsimPage({
                             type="button"
                             className={`tx-summary-btn ${isSummaryOpen ? "active" : ""}`}
                             onClick={() =>
-                              setOpenSummaryKey(prev =>
-                                prev === itemKey ? null : itemKey
-                              )
+                              setOpenSummaryKey(prev => (prev === itemKey ? null : itemKey))
                             }
                           >
                             <FileText size={12} /> <span>Summary</span>
@@ -1785,7 +2069,7 @@ export default function EsimPage({
                           <p className="tx-single-summary-text">
                             {isTopup ? "Top-up" : "Order"} ·{" "}
                             <b>{item.country_name || "eSIM"}</b> ({item.plan_size || "Standard"}) ·{" "}
-                            <b>{formatConvertedFromNgn(ngnAmount)}</b> · {formattedDate}
+                            <b>{formatNgn(ngnAmount)}</b> · {formattedDate}
                             {item.iccid ? (
                               <>
                                 {" "}
@@ -1844,7 +2128,7 @@ export default function EsimPage({
                         <div className="history-meta-cell">
                           <span className="meta-label">Debit ({currentCurrency})</span>
                           <div className="meta-plain-value">
-                            <b>{formatConvertedFromNgn(ngnAmount)}</b>
+                            <b>{formatNgn(ngnAmount)}</b>
                             {currentCurrency !== "NGN" && (
                               <small className="meta-sub-currency">
                                 (₦{ngnAmount.toLocaleString()})
@@ -1943,37 +2227,39 @@ export default function EsimPage({
                     {lastIssuedSims.map((issued, idx) => (
                       <div key={issued.iccid || idx} className="issued-sim-chip">
                         <span>
-                          <code>{issued.iccid}</code>
+                          <code>{issued.iccid || "Provisioning"}</code>
                         </span>
-                        <button
-                          type="button"
-                          className="qr-button install-btn"
-                          onClick={() => {
-                            const fallbackUrls = buildDirectInstallUrls(
-                              issued.lpa,
-                              issued.matchingCode,
-                              issued.iccid
-                            );
-                            setInstructionsError("");
-                            setQrModalSim({
-                              country: selectedPackage.country,
-                              flag: selectedPackage.flag,
-                              iccid: issued.iccid,
-                              lpa: issued.lpa,
-                              matchingCode: issued.matchingCode,
-                              qrCodeUrl: issued.qrCodeUrl,
-                              directAppleInstallationUrl:
-                                issued.directAppleInstallationUrl ||
-                                fallbackUrls.appleUrl,
-                              directAndroidInstallationUrl:
-                                issued.directAndroidInstallationUrl ||
-                                fallbackUrls.androidUrl
-                            });
-                            closePurchaseModal();
-                          }}
-                        >
-                          QR
-                        </button>
+                        {issued.iccid && (
+                          <button
+                            type="button"
+                            className="qr-button install-btn"
+                            onClick={() => {
+                              const fallbackUrls = buildDirectInstallUrls(
+                                issued.lpa,
+                                issued.matchingCode,
+                                issued.iccid
+                              );
+                              setInstructionsError("");
+                              setQrModalSim({
+                                country: selectedPackage.country,
+                                flag: selectedPackage.flag,
+                                iccid: issued.iccid,
+                                lpa: issued.lpa,
+                                matchingCode: issued.matchingCode,
+                                qrCodeUrl: isSafeHttpUrl(issued.qrCodeUrl) ? issued.qrCodeUrl : "",
+                                directAppleInstallationUrl: isSafeHttpUrl(issued.directAppleInstallationUrl)
+                                  ? issued.directAppleInstallationUrl
+                                  : fallbackUrls.appleUrl,
+                                directAndroidInstallationUrl: isSafeHttpUrl(issued.directAndroidInstallationUrl)
+                                  ? issued.directAndroidInstallationUrl
+                                  : fallbackUrls.androidUrl
+                              });
+                              closePurchaseModal();
+                            }}
+                          >
+                            QR
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2049,7 +2335,7 @@ export default function EsimPage({
                     <span style={{ color: "#10b981", fontWeight: 600 }}>Free</span>
                   </div>
                   <div className="summary-row total">
-                    <span>Total</span>
+                    <span>Est. Total</span>
                     <strong>
                       {formattedTotalOrder}
                       {currentCurrency !== "NGN" && (
@@ -2061,7 +2347,7 @@ export default function EsimPage({
                             fontWeight: 500
                           }}
                         >
-                          ₦{totalOrderNgn.toLocaleString()}
+                          ~₦{totalOrderNgn.toLocaleString()}
                         </small>
                       )}
                     </strong>
@@ -2069,7 +2355,7 @@ export default function EsimPage({
                 </div>
 
                 <p className="secure-note">
-                  <ShieldCheck size={14} /> Instant debit &amp; delivery.
+                  <ShieldCheck size={14} /> Server-verified pricing &amp; instant debit.
                 </p>
 
                 <button
@@ -2385,10 +2671,7 @@ export default function EsimPage({
                 </button>
               </div>
             ) : isLoadingTopups ? (
-              <div className="loading-state" style={{ padding: "30px 0" }}>
-                <Loader2 size={24} className="spin" />
-                <span>Loading...</span>
-              </div>
+              <SleekCircleLoader label="Loading top-ups..." />
             ) : (
               <>
                 <div className="plans-list">
@@ -2414,7 +2697,7 @@ export default function EsimPage({
                           <span>{tp.validity}</span>
                         </div>
                         <div className="plan-buy">
-                          <strong>{formatPriceFromUsd(tp.rawPriceUsd)}</strong>
+                          <strong>{formatUsd(tp.rawPriceUsd)}</strong>
                         </div>
                       </div>
                     );
@@ -2433,7 +2716,7 @@ export default function EsimPage({
                         <Loader2 size={16} className="spin" /> Topping Up...
                       </span>
                     ) : (
-                      `Top Up (${formatPriceFromUsd(selectedTopup.rawPriceUsd)})`
+                      `Top Up (${formatUsd(selectedTopup.rawPriceUsd)})`
                     )}
                   </button>
                 )}
@@ -2445,353 +2728,195 @@ export default function EsimPage({
 
       <style>{`
         .esim-page-container { display: flex; flex-direction: column; gap: 14px; width: 100%; box-sizing: border-box; font-family: inherit; position: relative; }
-
-        .esim-page-container input,
-        .esim-page-container textarea,
-        .esim-page-container select {
-          font-size: 16px;
-        }
-
+        .esim-page-container input, .esim-page-container textarea, .esim-page-container select { font-size: 16px; }
         .purchase-rain-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 1200; overflow: hidden; background: radial-gradient(circle at 50% 10%, rgba(243, 223, 202, 0.08), transparent 70%); }
         .rain-drop { position: absolute; top: -30px; width: 1.5px; border-radius: 999px; background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(217, 167, 115, 0.85) 65%, rgba(255, 255, 255, 0.95) 100%); animation-name: rainFall; animation-timing-function: linear; animation-iteration-count: infinite; }
-        @keyframes rainFall {
-          0% { transform: translate3d(0, -24px, 0); }
-          100% { transform: translate3d(-12px, 105vh, 0); }
+        @keyframes rainFall { 0% { transform: translate3d(0, -24px, 0); } 100% { transform: translate3d(-12px, 105vh, 0); } }
+
+        /* Dark-brown concentric circle loader */
+        .sleek-loader-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 15px; padding: 64px 16px; min-height: 220px; }
+        .sleek-circle-loader { position: relative; width: 56px; height: 56px; display: grid; place-items: center; }
+        .sleek-circle-loader .ring { position: absolute; border-radius: 50%; border-style: solid; border-color: transparent; }
+        .sleek-circle-loader .ring-outer { inset: 0; border-width: 3px; border-top-color: #3b1f0e; border-right-color: rgba(59, 31, 14, 0.22); animation: sleekSpinCW 0.95s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite; }
+        .sleek-circle-loader .ring-mid { inset: 8px; border-width: 2.5px; border-bottom-color: #5d3513; border-left-color: rgba(93, 53, 19, 0.25); animation: sleekSpinCCW 0.78s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite; }
+        .sleek-circle-loader .ring-inner { inset: 16px; border-width: 2px; border-top-color: #241107; animation: sleekSpinCW 0.58s linear infinite; }
+        .sleek-circle-loader .ring-core { width: 7px; height: 7px; border-radius: 50%; background: #3b1f0e; animation: sleekPulse 1.05s ease-in-out infinite; }
+        .sleek-loader-label { font-size: 12.5px; font-weight: 700; color: #3b1f0e; letter-spacing: 0.2px; }
+        @keyframes sleekSpinCW { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes sleekSpinCCW { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+        @keyframes sleekPulse { 0%, 100% { transform: scale(0.8); opacity: 0.65; } 50% { transform: scale(1.25); opacity: 1; } }
+
+        /* Synced cascading fall-in entrance */
+        .esim-drop-card {
+          opacity: 0;
+          transform: translate3d(0, -18px, 0) scale(0.98);
+          animation: esimDropIn 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          animation-delay: var(--drop-delay, 0ms);
+          will-change: transform, opacity;
+        }
+        @keyframes esimDropIn {
+          0% { opacity: 0; transform: translate3d(0, -18px, 0) scale(0.98); }
+          70% { opacity: 1; transform: translate3d(0, 2px, 0) scale(1.005); }
+          100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .esim-drop-card { opacity: 1; transform: none; animation: none; }
         }
 
         .scroll-top-fab { position: fixed; right: 20px; bottom: 20px; width: 40px; height: 40px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.22); background: #5d3513; color: #fff; display: grid; place-items: center; cursor: pointer; z-index: 950; box-shadow: 0 10px 24px rgba(43, 29, 12, 0.28); transition: all .2s cubic-bezier(0.16, 1, 0.3, 1); animation: fabPopIn 0.2s ease-out; }
         .scroll-top-fab:hover { background: #42250d; transform: translateY(-3px); box-shadow: 0 14px 28px rgba(43, 29, 12, 0.36); }
-        .scroll-top-fab:active { transform: scale(0.95); }
-        @keyframes fabPopIn {
-          from { opacity: 0; transform: translateY(10px) scale(0.92); }
-          to { opacity: 1; transform: translateY(0) scale(1); }
-        }
-
+        @keyframes fabPopIn { from { opacity: 0; transform: translateY(10px) scale(0.92); } to { opacity: 1; transform: translateY(0) scale(1); } }
         .esim-top-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid #e5e7eb; }
-
         .segmented-tabs { display: inline-flex; align-items: center; background: #f3f0ea; padding: 3px; border-radius: 11px; border: 1px solid #e6e1d8; gap: 2px; }
         .seg-tab-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 8.5px; border: 0; background: transparent; color: #6b7280; font-size: 12px; font-weight: 700; cursor: pointer; transition: all .18s ease; white-space: nowrap; }
-        .seg-tab-btn:hover { color: #5d3513; }
         .seg-tab-btn.active { background: #5d3513; color: #fff; box-shadow: 0 3px 10px rgba(93, 53, 19, 0.2); }
-
         .compact-utility-strip { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-        .icon-pill-btn { display: inline-flex; align-items: center; gap: 5px; padding: 7px 10px; background: #fff; border: 1px solid #e5e7eb; border-radius: 9.5px; font-size: 11.5px; color: #374151; font-weight: 700; cursor: pointer; transition: all .18s ease; white-space: nowrap; }
-        .icon-pill-btn:hover:not(:disabled) { border-color: #5d3513; color: #5d3513; }
+        .icon-pill-btn { display: inline-flex; align-items: center; gap: 5px; padding: 7px 10px; background: #fff; border: 1px solid #e5e7eb; border-radius: 9.5px; font-size: 11.5px; color: #374151; font-weight: 700; cursor: pointer; white-space: nowrap; }
         .icon-pill-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-
-        .custom-dropdown-container { position: relative; user-select: none; }
-        .currency-dropdown-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 7px 10px; background: #faf9f6; border: 1px solid #e5e7eb; border-radius: 9.5px; font-size: 11.5px; color: #5d3513; font-weight: 750; cursor: pointer; transition: all .18s ease; white-space: nowrap; }
-        .currency-dropdown-toggle:hover, .currency-dropdown-toggle.open { border-color: #5d3513; background: #fff; }
-        .chevron-icon { transition: transform .2s ease; color: #9ca3af; }
-        .chevron-icon.rotate { transform: rotate(180deg); color: #5d3513; }
-
-        .currency-dropdown-menu { position: absolute; right: 0; top: calc(100% + 6px); width: 210px; background: #fff; border: 1px solid #e5e7eb; border-radius: 13px; box-shadow: 0 14px 32px rgba(0,0,0,0.12); z-index: 100; overflow: hidden; animation: fadeInMenu 0.16s ease-out; }
-        @keyframes fadeInMenu { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
-
-        .dropdown-menu-header { padding: 9px 12px; font-size: 10px; font-weight: 800; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.8px; border-bottom: 1px solid #f3f4f6; background: #faf9f6; }
-        .currency-dropdown-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; cursor: pointer; transition: background .15s; border-bottom: 1px solid #f9fafb; }
-        .currency-dropdown-item:last-child { border-bottom: 0; }
-        .currency-dropdown-item:hover { background: #fdf5ef; }
-        .currency-dropdown-item.selected { background: #faf2ec; }
-
-        .currency-info-meta { display: flex; flex-direction: column; gap: 1px; }
-        .currency-info-meta strong { font-size: 12.5px; color: #111827; font-weight: 750; }
-        .currency-info-meta span { font-size: 10.5px; color: #6b7280; font-weight: 500; }
-        .currency-symbol-tag { font-size: 12px; font-weight: 800; color: #5d3513; background: #f7e6d4; padding: 2px 7px; border-radius: 6px; }
-
         .wallet-compact-pill { display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px; background: #fdf8f3; border: 1px solid #e8d5c2; border-radius: 9.5px; font-size: 11.5px; color: #5d3513; font-weight: 650; white-space: nowrap; }
         .wallet-compact-pill b { font-weight: 800; }
-
         .esim-store-layout, .my-esims-layout, .history-layout { display: flex; flex-direction: column; gap: 10px; width: 100%; }
         .esim-search-card { padding: 10px 12px; overflow: hidden; display: flex; flex-direction: column; gap: 8px; }
-        .esim-search-input { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 12px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fcfbf9; transition: border-color .2s; box-sizing: border-box; width: 100%; min-width: 0; }
-        .esim-search-input:focus-within { border-color: #5d3513; box-shadow: 0 0 0 3px rgba(93, 53, 19, 0.08); }
-        .esim-search-input input { border: 0; outline: 0; width: 100%; min-width: 0; background: transparent; font-size: 16px; color: #111827; box-sizing: border-box; }
-        .clear-search-btn { border: 0; background: #f3f0ea; color: #6b7280; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
-        .clear-search-btn:hover { background: #e6e1d8; color: #111827; }
-
+        .esim-search-input { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 12px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fcfbf9; width: 100%; min-width: 0; box-sizing: border-box; }
+        .esim-search-input input { border: 0; outline: 0; width: 100%; min-width: 0; background: transparent; font-size: 16px; color: #111827; }
+        .clear-search-btn { border: 0; background: #f3f0ea; color: #6b7280; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; cursor: pointer; }
         .scope-filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-        .scope-pill-btn { padding: 5px 10px; border-radius: 8px; border: 1px solid #e5e7eb; background: #faf9f6; color: #4b5563; font-size: 11px; font-weight: 700; cursor: pointer; transition: all .15s ease; }
-        .scope-pill-btn:hover { border-color: #5d3513; color: #5d3513; }
+        .scope-pill-btn { padding: 5px 10px; border-radius: 8px; border: 1px solid #e5e7eb; background: #faf9f6; color: #4b5563; font-size: 11px; font-weight: 700; cursor: pointer; }
         .scope-pill-btn.active { background: #5d3513; color: #fff; border-color: #5d3513; }
-
         .mock-catalog-banner { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 11px; font-size: 12px; font-weight: 600; }
-
-        .catalog-results-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 1px 2px 0; color: #78716c; font-size: 11px; font-weight: 650; }
-        .esim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); gap: 13px; margin-top: 2px; align-items: start; width: 100%; }
+        .catalog-results-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: #78716c; font-size: 11px; font-weight: 650; }
+        .esim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); gap: 13px; align-items: start; }
         @media (max-width: 640px) { .esim-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
-        @media (max-width: 400px) { .esim-grid { grid-template-columns: 1fr; } }
-
-        .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 13px; box-shadow: 0 3px 14px rgba(0,0,0,0.02); box-sizing: border-box; transition: all .2s cubic-bezier(0.16, 1, 0.3, 1); }
-        .card:hover { border-color: #e2cbb5; box-shadow: 0 8px 22px rgba(93, 53, 19, 0.06); }
-
-        .esim-card { display: flex; flex-direction: column; overflow: hidden; border-color: #e5e7eb; }
-        .esim-card:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(93, 53, 19, 0.09); border-color: #d7b697; }
-        .esim-card.expanded { border-color: #5d3513; box-shadow: 0 10px 26px rgba(93, 53, 19, 0.12); }
-
-        .esim-card-main { padding: 14px 15px; cursor: pointer; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; transition: background .2s ease; outline: none; }
-        .esim-card-main:focus-visible { box-shadow: inset 0 0 0 2px #8b5e3c; }
-        .esim-card:hover .esim-card-main { background: linear-gradient(180deg, #fffdfb 0%, #fdf8f3 100%); }
+        .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 13px; box-shadow: 0 3px 14px rgba(0,0,0,0.02); box-sizing: border-box; }
+        .esim-card { display: flex; flex-direction: column; overflow: hidden; }
+        .esim-card.expanded { border-color: #5d3513; }
+        .esim-card-main { padding: 14px 15px; cursor: pointer; display: flex; flex-direction: column; gap: 10px; }
         .esim-card-header { display: flex; align-items: center; gap: 10px; min-width: 0; }
-        .country-flag { font-size: 24px; line-height: 1; transition: transform .22s cubic-bezier(0.16, 1, 0.3, 1); flex-shrink: 0; }
-        .esim-card:hover .country-flag { transform: scale(1.06); }
+        .country-flag { font-size: 24px; line-height: 1; flex-shrink: 0; }
         .country-title-meta { min-width: 0; flex: 1; }
-        .country-title-meta h3 { margin: 0 0 2px; font-size: 13.5px; font-weight: 750; color: #111827; transition: color .2s ease; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .esim-card:hover .country-title-meta h3 { color: #5d3513; }
-        .country-title-meta small { display: flex; align-items: center; gap: 4px; color: #6b7280; font-size: 10px; font-weight: 500; white-space: nowrap; }
-
+        .country-title-meta h3 { margin: 0 0 2px; font-size: 13.5px; font-weight: 750; color: #111827; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .country-title-meta small { display: flex; align-items: center; gap: 4px; color: #6b7280; font-size: 10px; }
         .esim-card-action-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; border-top: 1px solid #f3f4f6; padding-top: 8px; }
-        .starting-price-tag { min-width: 0; }
-        .starting-price-tag span { display: block; font-size: 8.5px; color: #9ca3af; font-weight: 650; text-transform: uppercase; letter-spacing: 0.5px; }
-        .starting-price-tag strong { font-size: 12px; color: #5d3513; font-weight: 800; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-        .expand-toggle-btn { display: inline-flex; align-items: center; gap: 3px; padding: 5px 8.5px; border-radius: 7.5px; background: #fdf5ef; color: #5d3513; font-size: 10.5px; font-weight: 700; border: 0; cursor: pointer; transition: all .18s ease; flex-shrink: 0; }
-        .expand-toggle-btn:hover, .esim-card:hover .expand-toggle-btn { background: #f5e0ca; }
-
-        .plans-drawer { background: #faf9f6; border-top: 1px solid #e5e7eb; padding: 10px 11px 12px; display: flex; flex-direction: column; gap: 7px; animation: slideDown 0.2s ease-out; box-sizing: border-box; }
-        @keyframes slideDown { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
-
-        .drawer-header-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-        .drawer-title { margin: 0; font-size: 9.5px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.7px; }
-        .drawer-scroll-hint { font-size: 9.5px; font-weight: 600; color: #9ca3af; }
-
-        .plans-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #d6c4b3 transparent; }
-        .plans-list::-webkit-scrollbar { display: none; }
-
-        .plan-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 9px; border: 1px solid #e5e7eb; border-radius: 9px; background: #fff; transition: all .16s ease; box-sizing: border-box; }
-        .plan-item:hover { border-color: #5d3513; background: #fffdfb; }
-        .plan-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-        .plan-meta strong { font-size: 11.5px; font-weight: 750; color: #111827; }
-        .plan-meta span { font-size: 9.5px; color: #6b7280; font-weight: 500; }
-        .fup-note { color: #92400e !important; font-weight: 600 !important; line-height: 1.3; margin-top: 2px; }
-        .plan-buy { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-        .plan-buy strong { font-size: 11px; font-weight: 750; color: #5d3513; }
-        .buy-plan-btn { padding: 4.5px 8.5px; border-radius: 7px; background: #5d3513; color: #fff; font-size: 10px; font-weight: 700; cursor: pointer; border: 0; transition: all .15s ease; }
-        .buy-plan-btn:hover { background: #42250d; }
-
+        .starting-price-tag span { display: block; font-size: 8.5px; color: #9ca3af; font-weight: 650; text-transform: uppercase; }
+        .starting-price-tag strong { font-size: 12px; color: #5d3513; font-weight: 800; }
+        .expand-toggle-btn { display: inline-flex; align-items: center; gap: 3px; padding: 5px 8.5px; border-radius: 7.5px; background: #fdf5ef; color: #5d3513; font-size: 10.5px; font-weight: 700; border: 0; cursor: pointer; }
+        .plans-drawer { background: #faf9f6; border-top: 1px solid #e5e7eb; padding: 10px 11px 12px; display: flex; flex-direction: column; gap: 7px; }
+        .drawer-header-row { display: flex; align-items: center; justify-content: space-between; }
+        .drawer-title { margin: 0; font-size: 9.5px; font-weight: 700; color: #6b7280; text-transform: uppercase; }
+        .drawer-scroll-hint { font-size: 9.5px; color: #9ca3af; }
+        .plans-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
+        .plan-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 9px; border: 1px solid #e5e7eb; border-radius: 9px; background: #fff; }
+        .plan-meta { display: flex; flex-direction: column; gap: 1px; }
+        .plan-meta strong { font-size: 11.5px; color: #111827; }
+        .plan-meta span { font-size: 9.5px; color: #6b7280; }
+        .fup-note { color: #92400e !important; font-weight: 600 !important; }
+        .plan-buy { display: flex; align-items: center; gap: 6px; }
+        .plan-buy strong { font-size: 11px; color: #5d3513; }
+        .buy-plan-btn { padding: 4.5px 8.5px; border-radius: 7px; background: #5d3513; color: #fff; font-size: 10px; font-weight: 700; border: 0; cursor: pointer; }
         .loading-state, .empty-esim-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 50px 16px; color: #6b7280; font-size: 13px; text-align: center; }
         .spin { animation: spin 1s linear infinite; }
         @keyframes spin { 100% { transform: rotate(360deg); } }
-
-        .my-esims-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+        .my-esims-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
         @media (max-width: 768px) { .my-esims-grid { grid-template-columns: 1fr; gap: 10px; } }
-        .my-sim-card { display: flex; flex-direction: column; gap: 12px; padding: 15px; box-sizing: border-box; }
-        .my-sim-card:hover { transform: translateY(-2px); border-color: #d7b697; box-shadow: 0 10px 24px rgba(93, 53, 19, 0.08); }
+        .my-sim-card { display: flex; flex-direction: column; gap: 12px; padding: 15px; }
         .sim-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .sim-flag-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
-        .sim-flag { font-size: 24px; transition: transform .22s ease; flex-shrink: 0; }
-        .my-sim-card:hover .sim-flag { transform: scale(1.06); }
+        .sim-flag { font-size: 24px; }
         .sim-card-top h4 { margin: 0 0 2px; font-size: 13.5px; font-weight: 750; }
         .sim-card-top small { color: #6b7280; font-size: 10px; font-family: monospace; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 175px; }
-        .sim-status-pill { padding: 4px 9px; border-radius: 7px; font-size: 10px; font-weight: 700; flex-shrink: 0; }
+        .sim-status-pill { padding: 4px 9px; border-radius: 7px; font-size: 10px; font-weight: 700; }
         .sim-status-pill.active { background: #e9f8f0; color: #10b981; }
         .sim-status-pill.topup { background: #eff6ff; color: #2563eb; }
-        .sim-status-pill.expired { background: #fef2f2; color: #dc2626; }
-
-        .data-usage-box { display: flex; flex-direction: column; gap: 7px; background: #faf9f6; padding: 11px; border-radius: 10px; box-sizing: border-box; }
-        .usage-labels { display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; gap: 8px; flex-wrap: wrap; }
-        .usage-labels strong { color: #111827; }
+        .sim-status-pill.expired, .sim-status-pill.failed { background: #fef2f2; color: #dc2626; }
+        .sim-status-pill.provisioning { background: #fffbeb; color: #92400e; }
+        .data-usage-box { display: flex; flex-direction: column; gap: 7px; background: #faf9f6; padding: 11px; border-radius: 10px; }
+        .usage-labels { display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; gap: 8px; }
         .progress-bar-bg { height: 7px; border-radius: 4px; background: #e5e3db; overflow: hidden; }
-        .progress-bar-fill { height: 100%; background: #5d3513; border-radius: 4px; transition: width .3s ease; }
-
-        .sim-meta-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #e5e7eb; padding-top: 10px; font-size: 11px; color: #6b7280; flex-wrap: wrap; gap: 6px; }
+        .progress-bar-fill { height: 100%; background: #5d3513; border-radius: 4px; }
+        .sim-meta-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #e5e7eb; padding-top: 10px; font-size: 11px; color: #6b7280; gap: 6px; flex-wrap: wrap; }
         .sim-card-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-        .qr-button { display: inline-flex; align-items: center; gap: 4px; padding: 6px 9px; border-radius: 8px; background: #f5f3ef; color: #111827; font-size: 10.5px; font-weight: 650; cursor: pointer; border: 0; transition: all .16s ease; }
-        .qr-button:hover { background: #ebd8c8; transform: translateY(-1px); }
+        .qr-button { display: inline-flex; align-items: center; gap: 4px; padding: 6px 9px; border-radius: 8px; background: #f5f3ef; color: #111827; font-size: 10.5px; font-weight: 650; cursor: pointer; border: 0; }
+        .qr-button:disabled { opacity: 0.5; cursor: not-allowed; }
         .qr-button.topup-btn { background: #fdf5ef; color: #5d3513; }
-        .qr-button.topup-btn:hover { background: #f5e0ca; }
         .qr-button.install-btn { background: #5d3513; color: #fff; }
-        .qr-button.install-btn:hover { background: #42250d; }
-
-        .history-card-container { padding: 18px; display: flex; flex-direction: column; gap: 13px; box-sizing: border-box; }
+        .history-card-container { padding: 18px; display: flex; flex-direction: column; gap: 13px; }
         .history-top-banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 11px; border-bottom: 1px solid #f0ece4; }
-        .history-card-container h3 { margin: 0 0 3px; font-size: 15.5px; color: #111827; font-weight: 800; }
-        .history-sub { font-size: 11.5px; color: #6b7280; margin: 0; }
         .history-summary-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-        .history-chip { padding: 6px 11px; border-radius: 9px; background: #faf9f6; border: 1px solid #e5e7eb; font-size: 11px; color: #4b5563; font-weight: 600; }
-        .history-chip b { color: #111827; font-weight: 800; }
+        .history-chip { padding: 6px 11px; border-radius: 9px; background: #faf9f6; border: 1px solid #e5e7eb; font-size: 11px; color: #4b5563; }
         .history-chip.accent { background: #fdf5ef; border-color: #ead3bc; color: #5d3513; }
-        .history-chip.accent b { color: #5d3513; }
-
-        .history-feed { display: flex; flex-direction: column; gap: 9px; width: 100%; }
-        .history-entry-card { border: 1px solid #ece8e0; background: linear-gradient(180deg, #ffffff 0%, #fcfbfa 100%); border-radius: 12px; padding: 13px 15px; display: flex; flex-direction: column; gap: 10px; transition: all .2s ease; box-sizing: border-box; }
-        .history-entry-card:hover { border-color: #d8b99a; box-shadow: 0 8px 22px rgba(93, 53, 19, 0.06); }
-
+        .history-feed { display: flex; flex-direction: column; gap: 9px; }
+        .history-entry-card { border: 1px solid #ece8e0; background: #fff; border-radius: 12px; padding: 13px 15px; display: flex; flex-direction: column; gap: 10px; }
         .history-entry-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-        .history-entry-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 240px; }
-        .history-flag { font-size: 22px; line-height: 1; flex-shrink: 0; }
-        .history-title-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .history-entry-title-wrap { display: flex; align-items: center; gap: 10px; flex: 1 1 240px; }
+        .history-flag { font-size: 22px; }
+        .history-title-stack { display: flex; flex-direction: column; gap: 2px; }
         .history-name-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-        .history-name-line b { font-size: 13px; color: #111827; font-weight: 800; }
         .history-plan-sub { font-size: 11px; color: #6b7280; }
-        .history-plan-sub strong { color: #374151; font-weight: 700; }
-
         .history-amount-actions-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-        .history-amount-block { text-align: right; display: flex; flex-direction: column; gap: 1px; margin-right: 2px; }
-        .history-amount-block strong { font-size: 14px; color: #5d3513; font-weight: 850; }
-        .history-amount-block small { font-size: 10px; color: #6b7280; font-weight: 600; }
-
-        .tx-summary-btn { display: inline-flex; align-items: center; gap: 5px; padding: 7px 10px; border-radius: 8.5px; border: 1px solid #e5e7eb; background: #faf9f6; color: #374151; font-size: 11px; font-weight: 750; cursor: pointer; transition: all .16s ease; white-space: nowrap; }
-        .tx-summary-btn:hover, .tx-summary-btn.active { border-color: #5d3513; background: #fdf5ef; color: #5d3513; }
-
-        .tx-single-summary-box { background: #faf8f4; border: 1px solid #e8dfd1; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; }
-        .tx-single-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #5d3513; }
-        .tx-single-summary-head code { background: #fff; border: 1px solid #e5e7eb; padding: 2px 6px; border-radius: 5px; font-size: 10px; color: #374151; text-transform: none; }
-        .tx-single-summary-text { margin: 0; font-size: 11.5px; line-height: 1.5; color: #374151; }
-        .tx-single-summary-text b { color: #111827; font-weight: 750; }
-        .tx-single-summary-text code { background: #fff; border: 1px solid #e5e7eb; padding: 1px 5px; border-radius: 5px; font-size: 10.5px; color: #111827; }
-
-        .invoice-download-btn { display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px; border-radius: 8.5px; border: 1px solid #e2cbb5; background: #fdf5ef; color: #5d3513; font-size: 11px; font-weight: 750; cursor: pointer; transition: all .16s ease; white-space: nowrap; }
-        .invoice-download-btn:hover { background: #5d3513; color: #fff; border-color: #5d3513; }
-
+        .history-amount-block { text-align: right; display: flex; flex-direction: column; }
+        .history-amount-block strong { font-size: 14px; color: #5d3513; }
+        .history-amount-block small { font-size: 10px; color: #6b7280; }
+        .tx-summary-btn, .invoice-download-btn { display: inline-flex; align-items: center; gap: 5px; padding: 7px 10px; border-radius: 8.5px; border: 1px solid #e5e7eb; background: #faf9f6; color: #374151; font-size: 11px; font-weight: 750; cursor: pointer; }
+        .invoice-download-btn { border-color: #e2cbb5; background: #fdf5ef; color: #5d3513; }
+        .tx-single-summary-box { background: #faf8f4; border: 1px solid #e8dfd1; border-radius: 10px; padding: 10px 12px; }
+        .tx-single-summary-head { display: flex; justify-content: space-between; font-size: 10px; font-weight: 800; color: #5d3513; margin-bottom: 4px; }
+        .tx-single-summary-text { margin: 0; font-size: 11.5px; color: #374151; }
         .history-entry-meta-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; padding-top: 9px; border-top: 1px dashed #e6e1d8; }
         @media (max-width: 820px) { .history-entry-meta-grid { grid-template-columns: 1fr; gap: 7px; } }
-
-        .history-meta-cell { display: flex; flex-direction: column; gap: 3px; background: #faf9f6; padding: 7px 9px; border-radius: 9px; border: 1px solid #f0ece4; min-width: 0; }
-        .meta-label { font-size: 9px; font-weight: 750; color: #8c867d; text-transform: uppercase; letter-spacing: 0.6px; }
-        .meta-value-with-copy { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-        .history-meta-cell code { background: #fff; border: 1px solid #e5e7eb; padding: 3px 6px; border-radius: 6px; font-size: 10.5px; font-family: monospace; color: #111827; overflow-wrap: anywhere; word-break: break-word; flex: 1; }
-        .meta-plain-value { font-size: 11.5px; color: #111827; padding-top: 2px; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
-        .meta-sub-currency { font-size: 10px; color: #6b7280; font-weight: 600; }
+        .history-meta-cell { display: flex; flex-direction: column; gap: 3px; background: #faf9f6; padding: 7px 9px; border-radius: 9px; border: 1px solid #f0ece4; }
+        .meta-label { font-size: 9px; font-weight: 750; color: #8c867d; text-transform: uppercase; }
+        .meta-value-with-copy { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .history-meta-cell code { background: #fff; border: 1px solid #e5e7eb; padding: 3px 6px; border-radius: 6px; font-size: 10.5px; font-family: monospace; color: #111827; flex: 1; overflow-wrap: anywhere; }
+        .meta-plain-value { font-size: 11.5px; color: #111827; display: flex; align-items: baseline; gap: 4px; }
+        .meta-sub-currency { font-size: 10px; color: #6b7280; }
         .no-history { font-size: 12.5px; color: #6b7280; text-align: center; padding: 32px; }
-
-        @media (max-width: 640px) {
-          .esim-page-container { gap: 10px; }
-          .esim-top-bar { flex-direction: column; align-items: stretch; gap: 7px; padding-bottom: 8px; }
-          .segmented-tabs { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 2.5px; border-radius: 10px; }
-          .seg-tab-btn { padding: 6px 6px; font-size: 11px; gap: 4px; justify-content: center; border-radius: 7.5px; }
-
-          .compact-utility-strip { width: 100%; display: grid; grid-template-columns: auto auto 1fr; gap: 6px; }
-          .icon-pill-btn, .currency-dropdown-toggle, .wallet-compact-pill { justify-content: center; padding: 6px 8px; border-radius: 8.5px; font-size: 11px; gap: 4px; }
-          .pill-label-desktop { display: none; }
-          .currency-dropdown-menu { left: 0; right: auto; width: 195px; }
-
-          .card { border-radius: 11px; }
-          .esim-search-card { padding: 8px 10px; }
-          .esim-search-input { height: 42px; padding: 0 10px; border-radius: 9px; gap: 7px; }
-          .esim-search-input input { font-size: 16px; }
-
-          .catalog-results-meta { font-size: 10.5px; }
-          .esim-card-main { padding: 11px 12px; gap: 8px; }
-          .esim-card-header { gap: 8px; }
-          .country-flag { font-size: 21px; }
-          .country-title-meta h3 { font-size: 12.5px; margin-bottom: 1px; }
-          .country-title-meta small { font-size: 9.5px; }
-          .esim-card-action-row { padding-top: 7px; }
-          .starting-price-tag span { font-size: 8px; }
-          .starting-price-tag strong { font-size: 11px; }
-          .expand-toggle-btn { padding: 4px 7px; border-radius: 6.5px; font-size: 10px; }
-
-          .plans-drawer { padding: 8px 9px 10px; gap: 5px; }
-          .plans-list { max-height: 190px; gap: 5px; }
-          .plan-item { padding: 6.5px 8px; border-radius: 8px; }
-          .plan-meta strong { font-size: 11px; }
-          .plan-meta span { font-size: 9px; }
-          .plan-buy { gap: 5px; }
-          .plan-buy strong { font-size: 10.5px; }
-          .buy-plan-btn { padding: 4px 7.5px; border-radius: 6.5px; font-size: 9.5px; }
-
-          .my-sim-card { padding: 12px; gap: 10px; }
-          .sim-flag { font-size: 22px; }
-          .sim-card-top h4 { font-size: 12.5px; }
-          .sim-card-top small { max-width: 130px; font-size: 9.5px; }
-          .data-usage-box { padding: 9px; gap: 6px; }
-          .usage-labels { font-size: 10.5px; }
-          .sim-meta-footer { padding-top: 9px; font-size: 10.5px; }
-          .qr-button { padding: 5.5px 8px; font-size: 10px; }
-
-          .history-card-container { padding: 12px; gap: 10px; }
-          .history-card-container h3 { font-size: 14px; }
-          .history-sub { font-size: 10.5px; }
-          .history-chip { padding: 5px 8px; font-size: 10px; }
-          .history-entry-card { padding: 11px 12px; gap: 8px; border-radius: 10px; }
-          .history-flag { font-size: 20px; }
-          .history-name-line b { font-size: 12px; }
-          .history-plan-sub { font-size: 10.5px; }
-          .history-amount-actions-wrap { width: 100%; justify-content: space-between; }
-          .history-amount-block { text-align: left; }
-          .history-amount-block strong { font-size: 12.5px; }
-          .tx-summary-btn, .invoice-download-btn { padding: 6px 9px; font-size: 10px; }
-          .history-meta-cell { padding: 6px 8px; }
-          .history-meta-cell code { font-size: 10px; }
-
-          .scroll-top-fab { right: 14px; bottom: 16px; width: 36px; height: 36px; }
-          .modal { padding: 18px; border-radius: 15px; gap: 13px; }
-          .modal-header h2 { font-size: 17px; }
-        }
-
-        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; z-index: 999; padding: 16px; box-sizing: border-box; }
-        .modal { background: #fff; width: 100%; max-width: 460px; max-height: 88vh; border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 18px; position: relative; box-shadow: 0 25px 50px rgba(0,0,0,0.2); box-sizing: border-box; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
-        .modal::-webkit-scrollbar { display: none; }
-        .modal-header { display: flex; justify-content: space-between; align-items: flex-start; flex-shrink: 0; }
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; z-index: 999; padding: 16px; }
+        .modal { background: #fff; width: 100%; max-width: 460px; max-height: 88vh; border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 18px; position: relative; overflow-y: auto; }
+        .modal-header { display: flex; justify-content: space-between; align-items: flex-start; }
         .modal-kicker { font-size: 10px; font-weight: 800; color: #5d3513; letter-spacing: 1px; }
-        .modal-header h2 { margin: 4px 0 3px; font-size: 20px; font-weight: 750; }
+        .modal-header h2 { margin: 4px 0 3px; font-size: 20px; }
         .modal-header p { margin: 0; font-size: 12.5px; color: #6b7280; }
-        .modal-close { background: #f5f3ef; border: 0; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #6b7280; transition: background .15s; flex-shrink: 0; }
-        .modal-close:hover { background: #e5e3db; }
-
-        .booking-summary-box { display: flex; flex-direction: column; gap: 11px; padding: 16px; background: #faf9f6; border-radius: 12px; font-size: 13px; border: 1px solid #e5e7eb; box-sizing: border-box; }
+        .modal-close { background: #f5f3ef; border: 0; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #6b7280; }
+        .booking-summary-box { display: flex; flex-direction: column; gap: 11px; padding: 16px; background: #faf9f6; border-radius: 12px; font-size: 13px; border: 1px solid #e5e7eb; }
         .summary-row { display: flex; justify-content: space-between; color: #6b7280; gap: 10px; }
         .summary-row.align-center { align-items: center; }
         .summary-row.total { border-top: 1px solid #e5e3db; padding-top: 12px; font-weight: 750; color: #111827; font-size: 14px; text-align: right; }
-
-        .qty-inline-input { width: 82px; padding: 7px 8px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; font-size: 16px; font-weight: 700; color: #111827; text-align: center; }
-        .qty-inline-input:focus { outline: none; border-color: #5d3513; }
-
-        .order-optional-fields { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
-        .optional-meta-input { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; font-size: 16px; color: #111827; box-sizing: border-box; }
-        .optional-meta-input:focus { outline: none; border-color: #5d3513; }
-
-        .issued-sims-list { width: 100%; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+        .qty-inline-input { width: 82px; padding: 7px 8px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; font-size: 16px; font-weight: 700; text-align: center; }
+        .order-optional-fields { display: flex; flex-direction: column; gap: 8px; }
+        .optional-meta-input { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; font-size: 16px; box-sizing: border-box; }
+        .issued-sims-list { width: 100%; display: flex; flex-direction: column; gap: 6px; }
         .issued-sim-chip { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 9px; background: #faf9f6; border: 1px solid #e5e7eb; font-size: 11.5px; }
-
         .instructions-controls-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .platform-toggle-group { display: inline-flex; background: #f3f0ea; padding: 3px; border-radius: 9px; border: 1px solid #e6e1d8; gap: 2px; }
-        .platform-toggle-btn { padding: 5px 12px; border-radius: 7px; border: 0; background: transparent; color: #6b7280; font-size: 11.5px; font-weight: 750; cursor: pointer; transition: all .15s ease; }
+        .platform-toggle-btn { padding: 5px 12px; border-radius: 7px; border: 0; background: transparent; color: #6b7280; font-size: 11.5px; font-weight: 750; cursor: pointer; }
         .platform-toggle-btn.active { background: #5d3513; color: #fff; }
-        .lang-select-input { padding: 6px 10px; border-radius: 8px; border: 1px solid #e5e7eb; background: #faf9f6; color: #111827; font-size: 16px; font-weight: 700; cursor: pointer; }
-        .lang-select-input:focus { outline: none; border-color: #5d3513; }
-
-        .instructions-status-row { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 11.5px; color: #5d3513; font-weight: 600; }
-        .instructions-notice-row { font-size: 11px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 7px 10px; text-align: left; }
-
+        .lang-select-input { padding: 6px 10px; border-radius: 8px; border: 1px solid #e5e7eb; background: #faf9f6; font-size: 16px; font-weight: 700; }
+        .instructions-status-row { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 11.5px; color: #5d3513; }
+        .instructions-notice-row { font-size: 11px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 7px 10px; }
         .direct-install-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-        @media (max-width: 420px) { .direct-install-actions { grid-template-columns: 1fr; } }
-        .direct-install-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 750; text-decoration: none; transition: all .16s ease; }
+        .direct-install-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 750; text-decoration: none; }
         .direct-install-btn.apple { background: #111827; color: #fff; }
-        .direct-install-btn.apple:hover { background: #27272a; }
         .direct-install-btn.android { background: #fdf5ef; color: #5d3513; border: 1px solid #e2cbb5; }
-        .direct-install-btn.android:hover { background: #5d3513; color: #fff; }
-
         .secure-note { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #6b7280; margin: 0; }
-        .modal-submit { padding: 14px; border-radius: 12px; background: #5d3513; color: #fff; font-size: 14px; font-weight: 750; border: 0; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 8px; transition: all .16s ease; box-shadow: 0 4px 14px rgba(93, 53, 19, 0.25); box-sizing: border-box; }
-        .modal-submit:hover { background: #42250d; transform: translateY(-1px); }
+        .modal-submit { padding: 14px; border-radius: 12px; background: #5d3513; color: #fff; font-size: 14px; font-weight: 750; border: 0; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 8px; }
         .modal-submit:disabled { opacity: 0.75; cursor: not-allowed; }
-
         .btn-loading { display: inline-flex; align-items: center; gap: 8px; }
-        .error-alert { display: flex; align-items: flex-start; gap: 8px; padding: 13px 16px; background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; border-radius: 12px; font-size: 13px; font-weight: 500; box-sizing: border-box; }
+        .error-alert { display: flex; align-items: flex-start; gap: 8px; padding: 13px 16px; background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; border-radius: 12px; font-size: 13px; }
         .error-alert-body { display: flex; flex-direction: column; gap: 7px; flex: 1; }
-        .error-action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-        .error-action-link { align-self: flex-start; padding: 4px 9px; border-radius: 7px; border: 1px solid #d4a373; background: #fff; color: #5d3513; font-size: 11px; font-weight: 750; cursor: pointer; transition: all .15s ease; }
-        .error-action-link:hover { background: #5d3513; color: #fff; border-color: #5d3513; }
-        .classy-low-balance-alert { background: #fdf8f3; border: 1px solid #e7c9a9; color: #6b3a12; font-weight: 600; border-radius: 12px; padding: 12px 15px; }
-
+        .error-action-row { display: flex; align-items: center; gap: 8px; }
+        .error-action-link { padding: 4px 9px; border-radius: 7px; border: 1px solid #d4a373; background: #fff; color: #5d3513; font-size: 11px; font-weight: 750; cursor: pointer; }
+        .classy-low-balance-alert { background: #fdf8f3; border: 1px solid #e7c9a9; color: #6b3a12; font-weight: 600; }
         .success-state-box { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 14px 0; }
-        .success-icon { width: 60px; height: 60px; border-radius: 50%; background: #e9f8f0; color: #10b981; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(16, 185, 129, 0.25); }
-        .success-state-box h3 { margin: 0; font-size: 19px; font-weight: 750; }
-        .success-state-box p { margin: 0; font-size: 13px; color: #6b7280; line-height: 1.5; }
-        .success-state-box code { background: #f5f3ef; padding: 3px 8px; border-radius: 6px; font-size: 12px; }
-
+        .success-icon { width: 60px; height: 60px; border-radius: 50%; background: #e9f8f0; color: #10b981; display: flex; align-items: center; justify-content: center; }
         .qr-modal { text-align: center; }
-        .qr-box { display: flex; flex-direction: column; align-items: center; gap: 14px; margin: 4px 0; padding: 20px; border: 1px solid #e5e7eb; border-radius: 14px; background: #faf9f6; box-sizing: border-box; }
-        .qr-box img { width: 190px; height: 190px; border-radius: 10px; background: #fff; padding: 8px; border: 1px solid #e5e3db; box-shadow: 0 4px 12px rgba(0,0,0,0.04); }
+        .qr-box { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 20px; border: 1px solid #e5e7eb; border-radius: 14px; background: #faf9f6; }
+        .qr-box img { width: 190px; height: 190px; border-radius: 10px; background: #fff; padding: 8px; border: 1px solid #e5e3db; }
         .manual-codes-wrap { width: 100%; display: flex; flex-direction: column; gap: 6px; text-align: left; }
-        .manual-code-row { display: flex; align-items: center; justify-content: space-between; background: #fff; padding: 8px 10px; border-radius: 8px; border: 1px solid #e5e7eb; font-size: 11.5px; color: #374151; }
-        .copy-mini-btn { background: #f5f3ef; border: 0; border-radius: 6px; padding: 5px 7px; cursor: pointer; color: #5d3513; display: grid; place-items: center; flex-shrink: 0; }
-        .copy-mini-btn:hover { background: #ebd8c8; }
-        .qr-steps { text-align: left; font-size: 12px; color: #6b7280; display: flex; flex-direction: column; gap: 8px; background: #fdfcfb; padding: 14px; border-radius: 12px; border: 1px solid #e5e7eb; box-sizing: border-box; }
+        .manual-code-row { display: flex; align-items: center; justify-content: space-between; background: #fff; padding: 8px 10px; border-radius: 8px; border: 1px solid #e5e7eb; font-size: 11.5px; }
+        .copy-mini-btn { background: #f5f3ef; border: 0; border-radius: 6px; padding: 5px 7px; cursor: pointer; color: #5d3513; display: grid; place-items: center; }
+        .qr-steps { text-align: left; font-size: 12px; color: #6b7280; display: flex; flex-direction: column; gap: 8px; background: #fdfcfb; padding: 14px; border-radius: 12px; border: 1px solid #e5e7eb; }
         .qr-steps p { margin: 0; }
-        .steps-section-title { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #5d3513; }
+        .steps-section-title { font-size: 10.5px; font-weight: 800; text-transform: uppercase; color: #5d3513; }
         .steps-sub-group { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px dashed #e6e1d8; }
         .network-tags-row { display: flex; flex-wrap: wrap; gap: 6px; }
         .net-badge { background: #fdf5ef; border: 1px solid #e2cbb5; color: #5d3513; padding: 4px 8px; border-radius: 7px; font-size: 10.5px; font-weight: 600; }
