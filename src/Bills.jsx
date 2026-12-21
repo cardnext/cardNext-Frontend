@@ -39,6 +39,7 @@ const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 const BILLS_ACTIVE_STATE_KEY = "cardnext_bills_active_state";
 const BILLS_CATALOG_CACHE_KEY = "cardnext_sogo_bills_catalog_cache";
+const MIN_ELECTRICITY_AMOUNT = 1000;
 
 const VERIFY_ENDPOINT_BY_SERVICE = {
   electricity: "/api/bills/electricity/verify-meter",
@@ -549,7 +550,7 @@ function normalizeCatalogPlansResponse(payload, fallbackProvider) {
 function normalizeBillStatus(rawStatus, pendingFlag = false) {
   const s = String(rawStatus || "").trim().toLowerCase();
   if (s === "refunded") return "REFUNDED";
-  if (s === "failed" || s === "reversed" || s === "error") return "FAILED";
+  if (s === "failed" || s === "reversed" || s === "error" || s === "cancelled") return "FAILED";
   if (s === "completed" || s === "success" || s === "successful" || s === "settled") return "COMPLETED";
   if (pendingFlag || s === "processing" || s === "pending" || s === "queued" || s === "in_progress") {
     return "PROCESSING";
@@ -719,6 +720,7 @@ export default function BillsPage({
   const [isProcessing, setIsProcessing] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [lastSettledTx, setLastSettledTx] = useState(null);
+  const [settledNotice, setSettledNotice] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [copiedCode, setCopiedCode] = useState("");
   const [voucherImageUrl, setVoucherImageUrl] = useState("");
@@ -1247,6 +1249,11 @@ export default function BillsPage({
         };
 
         setLastSettledTx(prev => (prev && prev.reference === reference ? { ...prev, ...updatedRecord } : prev));
+        if (nextStatus === "REFUNDED") {
+          setSettledNotice("Provider refunded this transaction back to your wallet.");
+        } else if (nextStatus === "FAILED") {
+          setSettledNotice("Provider reported this transaction as failed.");
+        }
         setRecentBills(prev =>
           prev.map(item => (item.reference === reference ? { ...item, ...updatedRecord } : item))
         );
@@ -1273,6 +1280,7 @@ export default function BillsPage({
       setRecentBills([]);
       setPaymentSuccess(false);
       setLastSettledTx(null);
+      setSettledNotice("");
       return;
     }
 
@@ -1435,6 +1443,11 @@ export default function BillsPage({
 
     if ((activeCategoryObj.requiresCustomerRef && !customerRef.trim()) || !numericAmt || numericAmt <= 0) return;
 
+    if (selectedCategory === "electricity" && numericAmt < MIN_ELECTRICITY_AMOUNT) {
+      setErrorMessage(`Minimum electricity purchase is ₦${MIN_ELECTRICITY_AMOUNT.toLocaleString()}.`);
+      return;
+    }
+
     if (
       selectedCategory !== "data" &&
       activeCategoryObj.requiresCustomerRef &&
@@ -1451,6 +1464,7 @@ export default function BillsPage({
 
     setIsProcessing(true);
     setErrorMessage("");
+    setSettledNotice("");
     setVoucherImageUrl(prev => {
       if (prev) URL.revokeObjectURL(prev);
       return "";
@@ -1550,6 +1564,7 @@ export default function BillsPage({
         setWalletBalance(nextBalance);
         syncWalletBalanceCache(nextBalance);
         setLastSettledTx(settledRecord);
+        setSettledNotice(result?.message || "");
         if (voucherId) fetchVoucherImage(voucherId);
         setRecentBills(prev => {
           const filtered = prev.filter(isBillsPageTransaction);
@@ -1575,12 +1590,42 @@ export default function BillsPage({
         if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
           resetAttemptIdempotencyKey();
         }
+        const syncedBal =
+          result?.newBalance !== undefined ? Number(result.newBalance) : Number(walletBalance || 0);
         if (result?.newBalance !== undefined) {
-          const syncedBal = Number(result.newBalance);
           setWalletBalance(syncedBal);
           syncWalletBalanceCache(syncedBal);
         }
-        setErrorMessage(result?.message || "Transaction failed.");
+
+        const failureMsg = result?.message || "Bill provider rejected the transaction.";
+        setErrorMessage(failureMsg);
+
+        const rejectedStatus = normalizeBillStatus(result?.status, false);
+        if (rejectedStatus === "REFUNDED" || rejectedStatus === "FAILED" || result?.refunded) {
+          const finalStatus = rejectedStatus === "REFUNDED" || result?.refunded ? "REFUNDED" : "FAILED";
+          const failedRecord = {
+            id: `failed-${Date.now()}`,
+            reference: attemptKey,
+            type: "bill_payment",
+            amount: numericAmt,
+            currency: "NGN",
+            status: finalStatus,
+            metadata: {
+              provider: selectedProvider.id,
+              serviceType: selectedCategory,
+              customerId: trimmedRef,
+              meterType: selectedCategory === "electricity" ? meterType : undefined,
+              planCode: resolvedVariationCode || undefined,
+              planName: resolvedPlanName || undefined,
+              refunded: Boolean(result?.refunded || finalStatus === "REFUNDED")
+            },
+            created_at: new Date().toISOString()
+          };
+          setLastSettledTx(failedRecord);
+          setSettledNotice(failureMsg);
+          setPaymentSuccess(true);
+          await fetchWalletAndTransactions(userId);
+        }
       }
     } catch (err) {
       console.error("Bill Purchase Error:", err);
@@ -1651,6 +1696,11 @@ export default function BillsPage({
     const txTokens = normalizeStringList(tx.tokens ?? meta.tokens);
     const txPins = normalizeStringList(tx.pins ?? meta.pins);
 
+    const isBadStatus = statusLabel === "FAILED" || statusLabel === "REFUNDED";
+    const isPendingStatus = statusLabel === "PROCESSING";
+    const pillBg = isBadStatus ? "#fee2e2" : isPendingStatus ? "#fef3c7" : "#e9f8f0";
+    const pillColor = isBadStatus ? "#dc2626" : isPendingStatus ? "#d97706" : "#16a34a";
+
     const invoiceHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1671,7 +1721,7 @@ export default function BillsPage({
     .amount-banner { background: #faf8f5; border: 1px solid #ece6dc; border-radius: 14px; padding: 20px; text-align: center; margin-bottom: 24px; }
     .amount-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: #6b7280; }
     .amount-value { font-size: 32px; font-weight: 900; margin-top: 6px; color: #5d3513; }
-    .status-pill { display: inline-block; margin-top: 8px; padding: 4px 12px; border-radius: 999px; background: #e9f8f0; color: #16a34a; font-size: 11px; font-weight: 800; }
+    .status-pill { display: inline-block; margin-top: 8px; padding: 4px 12px; border-radius: 999px; background: ${pillBg}; color: ${pillColor}; font-size: 11px; font-weight: 800; }
     .meta-table { width: 100%; border-collapse: collapse; font-size: 13px; }
     .meta-table tr { border-bottom: 1px solid #f0ece6; }
     .meta-table tr:last-child { border-bottom: 0; }
@@ -1753,6 +1803,7 @@ export default function BillsPage({
     resetAttemptIdempotencyKey();
     setPaymentSuccess(false);
     setLastSettledTx(null);
+    setSettledNotice("");
     setVoucherImageUrl(prev => {
       if (prev) URL.revokeObjectURL(prev);
       return "";
@@ -1773,6 +1824,8 @@ export default function BillsPage({
       : Number(amount || 0);
   const settledAmount = lastSettledTx ? Number(lastSettledTx.amount || numericAmount) : numericAmount;
   const settledStatus = normalizeBillStatus(lastSettledTx?.status);
+  const isFailureOrRefund = settledStatus === "FAILED" || settledStatus === "REFUNDED";
+  const isProcessingStatus = settledStatus === "PROCESSING";
   const settledMeta = parseTxMetadata(lastSettledTx?.metadata);
   const settledTokens = normalizeStringList(lastSettledTx?.tokens ?? settledMeta.tokens);
   const settledPins = normalizeStringList(lastSettledTx?.pins ?? settledMeta.pins);
@@ -1788,6 +1841,9 @@ export default function BillsPage({
     [billServiceMap]
   );
 
+  const belowElectricityMinimum =
+    selectedCategory === "electricity" && numericAmount > 0 && numericAmount < MIN_ELECTRICITY_AMOUNT;
+
   const isFormInvalid =
     !activeCategoryObj ||
     !selectedProvider ||
@@ -1798,6 +1854,7 @@ export default function BillsPage({
     Boolean(verificationError) ||
     !numericAmount ||
     numericAmount <= 0 ||
+    belowElectricityMinimum ||
     isProcessing;
 
   return (
@@ -2251,7 +2308,10 @@ export default function BillsPage({
                 </div>
               ) : (
                 <div className="form-group">
-                  <label>Amount (NGN)</label>
+                  <label>
+                    Amount (NGN)
+                    {selectedCategory === "electricity" ? ` · Min ₦${MIN_ELECTRICITY_AMOUNT.toLocaleString()}` : ""}
+                  </label>
                   <div className="bills-input-wrap amount-wrap">
                     <span>₦</span>
                     <input
@@ -2265,9 +2325,16 @@ export default function BillsPage({
                         resetAttemptIdempotencyKey();
                         setSelectedServicePlan(null);
                         setAmount(e.target.value.replace(/[^\d.]/g, ""));
+                        setErrorMessage("");
                       }}
                     />
                   </div>
+
+                  {belowElectricityMinimum && (
+                    <span className="verification-error-text animate-pop">
+                      <AlertCircle size={12} /> Minimum electricity purchase is ₦{MIN_ELECTRICITY_AMOUNT.toLocaleString()}.
+                    </span>
+                  )}
 
                   {selectedCategory !== "epin" && (
                     <div className="quick-amounts-grid">
@@ -2280,6 +2347,7 @@ export default function BillsPage({
                             resetAttemptIdempotencyKey();
                             setSelectedServicePlan(null);
                             setAmount(val.toString());
+                            setErrorMessage("");
                           }}
                         >
                           ₦{val.toLocaleString()}
@@ -2411,8 +2479,10 @@ export default function BillsPage({
                               </div>
                               <p>
                                 <b>{title}</b> for account <code>{meta.customerId || "N/A"}</code> is{" "}
-                                <b>{statusLabel}</b> on <b>{txDate}</b>, debiting{" "}
-                                <b>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> from your CardNext wallet.
+                                <b>{statusLabel}</b> on <b>{txDate}</b>,{" "}
+                                {statusLabel === "REFUNDED"
+                                  ? <>refunding <b>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> to your CardNext wallet.</>
+                                  : <>debiting <b>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> from your CardNext wallet.</>}
                               </p>
                               {txTokens.length > 0 && (
                                 <p>Token: <code>{txTokens.join(", ")}</code></p>
@@ -2442,15 +2512,15 @@ export default function BillsPage({
           <div className="modal luxury-modal animate-scale-up" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <span className="modal-kicker">
-                  {settledStatus === "PROCESSING"
+                <span className={`modal-kicker ${isFailureOrRefund ? "is-failed" : isProcessingStatus ? "is-processing" : ""}`}>
+                  {isProcessingStatus
                     ? "PROCESSING ASYNCHRONOUSLY"
-                    : settledStatus === "REFUNDED" || settledStatus === "FAILED"
+                    : isFailureOrRefund
                       ? `STATUS: ${settledStatus}`
                       : "PAYMENT COMPLETE"}
                 </span>
                 <h2>
-                  {settledStatus === "PROCESSING"
+                  {isProcessingStatus
                     ? "Bill Queued"
                     : settledStatus === "REFUNDED"
                       ? "Refunded to Wallet"
@@ -2466,11 +2536,11 @@ export default function BillsPage({
 
             <div className="modal-scrollable-body">
               <div className="success-state-container">
-                <div className="success-icon-glow-ring">
+                <div className={`success-icon-glow-ring ${isFailureOrRefund ? "is-failed" : isProcessingStatus ? "is-processing" : ""}`}>
                   <div className="success-icon-inner">
-                    {settledStatus === "PROCESSING" ? (
+                    {isProcessingStatus ? (
                       <Loader2 size={24} className="spinning-loader" />
-                    ) : settledStatus === "FAILED" || settledStatus === "REFUNDED" ? (
+                    ) : isFailureOrRefund ? (
                       <AlertCircle size={24} />
                     ) : (
                       <Check size={26} strokeWidth={2.8} />
@@ -2486,6 +2556,11 @@ export default function BillsPage({
                         ? `${selectedProvider.name} · ${epinQty}x ₦${epinDenom} Pack (${epinQty * 10} PINs)`
                         : `${selectedProvider.name} · ${customerRef || "Direct Top-up"}`}
                   </p>
+                  {settledNotice && (
+                    <p className={`modal-status-reason ${isFailureOrRefund ? "is-failed" : ""}`}>
+                      {settledNotice}
+                    </p>
+                  )}
                   {lastSettledTx?.reference && (
                     <small className="modal-tx-ref">Ref: {lastSettledTx.reference}</small>
                   )}
@@ -2516,12 +2591,14 @@ export default function BillsPage({
                 </div>
               </div>
 
-              <div className="vault-info-banner">
+              <div className={`vault-info-banner ${isFailureOrRefund ? "is-failed" : isProcessingStatus ? "is-processing" : ""}`}>
                 <ShieldCheck size={15} className="banner-ico" />
                 <span>
-                  {settledStatus === "PROCESSING"
+                  {isProcessingStatus
                     ? "Queued asynchronously. Final tokens, PINs, or wallet refunds update automatically via webhook and polling."
-                    : "Wallet balance and bill history synced. Summary & CardNEXT Invoice are ready under Recent Bills."}
+                    : isFailureOrRefund
+                      ? "Transaction was not completed. Wallet balance and bill history have been synced."
+                      : "Wallet balance and bill history synced. Summary & CardNEXT Invoice are ready under Recent Bills."}
                 </span>
               </div>
             </div>
@@ -2744,6 +2821,8 @@ export default function BillsPage({
 
         .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 16px; flex-shrink: 0; }
         .modal-kicker { font-size: 9px; font-weight: 800; color: #5d3513; letter-spacing: 1.2px; display: block; margin-bottom: 3px; }
+        .modal-kicker.is-failed { color: #dc2626; }
+        .modal-kicker.is-processing { color: #d97706; }
         .modal-header h2 { margin: 0; font-size: 17px; font-weight: 800; color: #2b1b12; }
         .modal-close { background: #f7f3ed; border: 1px solid #e8dfd3; color: #2b1b12; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; cursor: pointer; transition: 0.2s; flex-shrink: 0; }
         .modal-close:hover { background: #efe7dc; }
@@ -2751,8 +2830,14 @@ export default function BillsPage({
         .success-state-container { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 8px 0; }
         .success-icon-glow-ring { width: 62px; height: 62px; border-radius: 50%; background: #dcfce7; border: 1px solid #bbf7d0; display: grid; place-items: center; margin-bottom: 14px; }
         .success-icon-inner { width: 44px; height: 44px; border-radius: 50%; background: linear-gradient(135deg, #16a34a 0%, #15803d 100%); color: #fff; display: grid; place-items: center; }
+        .success-icon-glow-ring.is-failed { background: #fee2e2; border-color: #fecaca; }
+        .success-icon-glow-ring.is-failed .success-icon-inner { background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); }
+        .success-icon-glow-ring.is-processing { background: #fef3c7; border-color: #fde68a; }
+        .success-icon-glow-ring.is-processing .success-icon-inner { background: linear-gradient(135deg, #d97706 0%, #b45309 100%); }
         .success-text-block h3 { margin: 0 0 4px; font-size: 17px; font-weight: 850; color: #2b1b12; }
         .success-text-block p { margin: 0; font-size: 11.5px; color: #7c6b5e; }
+        .modal-status-reason { margin-top: 6px !important; font-weight: 700; color: #5d3513 !important; }
+        .modal-status-reason.is-failed { color: #dc2626 !important; }
         .modal-tx-ref { display: inline-block; margin-top: 6px; font-family: monospace; font-size: 10px; color: #5d3513; background: #faf4ed; padding: 2px 7px; border-radius: 6px; }
         .token-box-row { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 5px 9px; border-radius: 8px; background: #faf8f5; border: 1px solid #e2cbb5; font-size: 10.5px; color: #2b1b12; word-break: break-all; }
         .copy-code-btn { border: 0; background: #ebd8c5; color: #5d3513; border-radius: 5px; padding: 3px 6px; display: inline-flex; align-items: center; cursor: pointer; flex-shrink: 0; }
@@ -2761,6 +2846,10 @@ export default function BillsPage({
 
         .vault-info-banner { display: flex; align-items: center; gap: 8px; background: #faf4ed; border: 1px solid #ebd8c5; padding: 10px 12px; border-radius: 11px; text-align: left; font-size: 10.5px; color: #6e594a; line-height: 1.35; margin-top: 12px; box-sizing: border-box; }
         .vault-info-banner .banner-ico { color: #5d3513; flex-shrink: 0; }
+        .vault-info-banner.is-failed { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+        .vault-info-banner.is-failed .banner-ico { color: #dc2626; }
+        .vault-info-banner.is-processing { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+        .vault-info-banner.is-processing .banner-ico { color: #d97706; }
 
         .premium-btn { width: 100%; padding: 12px; margin-top: 14px; background: linear-gradient(135deg, #5d3513 0%, #3d210b 100%); color: #fff; font-weight: 800; border-radius: 12px; border: 0; cursor: pointer; font-size: 12.5px; box-shadow: 0 6px 20px rgba(93, 53, 19, 0.25); transition: all 0.2s ease; box-sizing: border-box; }
         .premium-btn:hover { background: linear-gradient(135deg, #7c481e, #5d3513); }
