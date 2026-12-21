@@ -1222,7 +1222,13 @@ export default function BillsPage({
 
       const filterFn = isBillsPageTransactionRef.current;
       if (billHistData?.success && Array.isArray(billHistData.transactions)) {
-        setRecentBills(billHistData.transactions.filter(filterFn));
+        const filtered = billHistData.transactions.filter(filterFn);
+        setRecentBills(filtered);
+        setLastSettledTx(prev => {
+          if (!prev?.reference) return prev;
+          const matched = filtered.find(item => item.reference === prev.reference);
+          return matched ? { ...prev, ...matched } : prev;
+        });
       } else {
         const txRes = await fetch(`${API_BASE}/api/wallet/transactions/${encodeURIComponent(activeId)}`, {
           headers: authHeaders,
@@ -1287,6 +1293,8 @@ export default function BillsPage({
           setSettledNotice("Provider refunded this transaction back to your wallet.");
         } else if (nextStatus === "FAILED") {
           setSettledNotice("Provider reported this transaction as failed.");
+        } else if (nextStatus === "COMPLETED" && extracted.tokens.length > 0) {
+          setSettledNotice("Token delivered and transaction confirmed.");
         }
         setRecentBills(prev =>
           prev.map(item => (item.reference === reference ? { ...item, ...updatedRecord } : item))
@@ -1329,6 +1337,14 @@ export default function BillsPage({
     fetchWalletAndTransactions(activeUserId, controller.signal);
     return () => controller.abort();
   }, [isGuest, resolvedUserId, fetchWalletAndTransactions]);
+
+  useEffect(() => {
+    if (!historyDropdownOpen || isGuest || !userId) return;
+    const newestProcessing = recentBills.find(tx => !isTerminalBillStatus(tx.status));
+    if (newestProcessing?.reference) {
+      pollTransactionReference(newestProcessing.reference, userId, 0);
+    }
+  }, [historyDropdownOpen, isGuest, userId, recentBills, pollTransactionReference]);
 
   useEffect(() => {
     if (!activeCategoryObj?.requiresCustomerRef || !selectedProvider?.id) {
@@ -1646,7 +1662,12 @@ export default function BillsPage({
         setOpenSummaryKey(getTxKey(settledRecord, 0));
         setPaymentSuccess(true);
 
-        if (!isTerminalBillStatus(normalizedStatus)) {
+        const needsTokenPoll =
+          selectedCategory === "electricity" &&
+          meterType === "prepaid" &&
+          extracted.tokens.length === 0;
+
+        if (!isTerminalBillStatus(normalizedStatus) || needsTokenPoll) {
           pollTransactionReference(settledRecord.reference, userId, 0);
         }
 
@@ -1812,7 +1833,7 @@ export default function BillsPage({
     </div>
     <div class="invoice-body">
       <div class="amount-banner">
-        <div class="amount-label">Wallet Debit (${escapeHtml(displayCurrencyCode)})</div>
+        <div class="amount-label">${statusLabel === "REFUNDED" ? "Refunded Amount" : "Wallet Debit"} (${escapeHtml(displayCurrencyCode)})</div>
         <div class="amount-value">${escapeHtml(invoiceDisplayAmount)}</div>
         <div class="status-pill">${escapeHtml(statusLabel)}</div>
       </div>
@@ -1820,6 +1841,7 @@ export default function BillsPage({
         <tr><td class="meta-key">Service / Provider</td><td class="meta-val">${escapeHtml(title)}</td></tr>
         <tr><td class="meta-key">Recipient / Account ID</td><td class="meta-val mono">${escapeHtml(customerAccount)}</td></tr>
         <tr><td class="meta-key">Reference ID</td><td class="meta-val mono">${escapeHtml(txRef)}</td></tr>
+        <tr><td class="meta-key">Settlement Note</td><td class="meta-val">${statusLabel === "REFUNDED" ? "Refunded to CardNext wallet" : statusLabel === "PROCESSING" ? "Awaiting provider confirmation" : "Settled"}</td></tr>
         ${txTokens.length ? `<tr><td class="meta-key">Electricity Token / PIN</td><td class="meta-val mono">${escapeHtml(txTokens.join(", "))}</td></tr>` : ""}
         ${txPins.length ? `<tr><td class="meta-key">Voucher PINs</td><td class="meta-val mono">${escapeHtml(txPins.join(", "))}</td></tr>` : ""}
         <tr><td class="meta-key">Date &amp; Time</td><td class="meta-val">${escapeHtml(dateStr)}</td></tr>
