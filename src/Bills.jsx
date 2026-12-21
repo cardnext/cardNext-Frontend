@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import {
   Zap, Tv, Wifi, Smartphone, ShieldCheck,
   Check, X, ArrowRight, History, AlertCircle, CheckCircle2,
-  Ticket, Trophy, GraduationCap, Loader2, FileText, Download, RefreshCw, ChevronDown
+  Ticket, Trophy, GraduationCap, Loader2, FileText, Download, RefreshCw, ChevronDown, Copy
 } from "lucide-react";
 
 const resolveApiBase = () => {
@@ -39,6 +39,23 @@ const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 const BILLS_ACTIVE_STATE_KEY = "cardnext_bills_active_state";
 const BILLS_CATALOG_CACHE_KEY = "cardnext_sogo_bills_catalog_cache";
+
+const VERIFY_ENDPOINT_BY_SERVICE = {
+  electricity: "/api/bills/electricity/verify-meter",
+  tv: "/api/bills/cable-tv/verify-smartcard",
+  education: "/api/bills/education/verify-jamb",
+  bet_funding: "/api/bills/bet-funding/verify-account"
+};
+
+const PURCHASE_ENDPOINT_BY_SERVICE = {
+  airtime: "/api/bills/airtime",
+  data: "/api/bills/data",
+  electricity: "/api/bills/electricity",
+  tv: "/api/bills/cable-tv",
+  education: "/api/bills/education",
+  epin: "/api/bills/epin",
+  bet_funding: "/api/bills/bet-funding"
+};
 
 function readAuthToken(currentUser) {
   const candidateProps = [
@@ -529,6 +546,22 @@ function normalizeCatalogPlansResponse(payload, fallbackProvider) {
     .filter(Boolean);
 }
 
+function normalizeBillStatus(rawStatus, pendingFlag = false) {
+  const s = String(rawStatus || "").trim().toLowerCase();
+  if (s === "refunded") return "REFUNDED";
+  if (s === "failed" || s === "reversed" || s === "error") return "FAILED";
+  if (s === "completed" || s === "success" || s === "successful" || s === "settled") return "COMPLETED";
+  if (pendingFlag || s === "processing" || s === "pending" || s === "queued" || s === "in_progress") {
+    return "PROCESSING";
+  }
+  return rawStatus ? String(rawStatus).toUpperCase() : "COMPLETED";
+}
+
+function isTerminalBillStatus(status) {
+  const normalized = normalizeBillStatus(status);
+  return normalized === "COMPLETED" || normalized === "FAILED" || normalized === "REFUNDED";
+}
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -546,6 +579,12 @@ function parseTxMetadata(rawMeta) {
   } catch (_) {
     return {};
   }
+}
+
+function normalizeStringList(val) {
+  if (Array.isArray(val)) return val.map(v => String(v || "").trim()).filter(Boolean);
+  if (typeof val === "string" && val.trim()) return val.split(",").map(v => v.trim()).filter(Boolean);
+  return [];
 }
 
 function getTxKey(tx, idx) {
@@ -638,6 +677,8 @@ export default function BillsPage({
   const [billCategories, setBillCategories] = useState(() => initialCategories);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(() => initialCategories.length === 0);
   const [catalogError, setCatalogError] = useState("");
+  const [discountRates, setDiscountRates] = useState(null);
+  const [epinStock, setEpinStock] = useState(null);
 
   const [selectedCategory, setSelectedCategory] = useState(() => initialSelection.category?.id || "");
   const [activeCategoryObj, setActiveCategoryObj] = useState(() => initialSelection.category);
@@ -679,6 +720,8 @@ export default function BillsPage({
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [lastSettledTx, setLastSettledTx] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
+  const [copiedCode, setCopiedCode] = useState("");
+  const [voucherImageUrl, setVoucherImageUrl] = useState("");
 
   const [openSummaryKey, setOpenSummaryKey] = useState(null);
   const [downloadedInvoiceKey, setDownloadedInvoiceKey] = useState("");
@@ -689,24 +732,91 @@ export default function BillsPage({
   const currentUserRef = useRef(currentUser);
   const userIdRef = useRef(userId);
   const purchaseIdempotencyKeyRef = useRef("");
+  const pollTimerRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => { billCategoriesRef.current = billCategories; }, [billCategories]);
   useEffect(() => { selectedCategoryRef.current = selectedCategory; }, [selectedCategory]);
   useEffect(() => { currentUserRef.current = currentUser; }, [currentUser]);
   useEffect(() => { userIdRef.current = userId; }, [userId]);
 
+  const stopPollingReference = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
   const resetAttemptIdempotencyKey = useCallback(() => {
     purchaseIdempotencyKeyRef.current = "";
   }, []);
+
+  const copyCodeValue = useCallback(async (val) => {
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(String(val));
+      setCopiedCode(String(val));
+      setTimeout(() => {
+        if (mountedRef.current) setCopiedCode("");
+      }, 2000);
+    } catch {}
+  }, []);
+
+  const fetchVoucherImage = useCallback(async (voucherId) => {
+    if (!voucherId || isGuest) return;
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/bills/epin/vouchers/${encodeURIComponent(voucherId)}/image`,
+        { headers: buildAuthHeaders(currentUserRef.current) }
+      );
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      setVoucherImageUrl(prev => {
+        if (prev) URL.revokeObjectURL(prev);
+        return url;
+      });
+    } catch {}
+  }, [isGuest]);
+
+  useEffect(() => {
+    return () => {
+      if (voucherImageUrl) URL.revokeObjectURL(voucherImageUrl);
+    };
+  }, [voucherImageUrl]);
 
   const syncLiveCatalogFromSogo = useCallback(async ({ forceRefresh = false, signal } = {}) => {
     setIsLoadingCatalog(prev => (billCategoriesRef.current.length === 0 ? true : prev));
     try {
       const query = forceRefresh ? "?refresh=1" : "";
-      const res = await fetch(`${API_BASE}/api/bills/catalog${query}`, { signal });
+      const [res, discountRes, stockRes] = await Promise.all([
+        fetch(`${API_BASE}/api/bills/catalog${query}`, { signal }),
+        fetch(`${API_BASE}/api/bills/discount-rates`, { signal }).catch(() => null),
+        fetch(`${API_BASE}/api/bills/epin-stock`, { signal }).catch(() => null)
+      ]);
       const body = await res.json().catch(() => null);
       if (!res.ok || !body?.success) {
         throw new Error(body?.message || "Unable to load bill services right now.");
+      }
+
+      if (discountRes?.ok) {
+        const discountBody = await discountRes.json().catch(() => null);
+        if (discountBody?.data) setDiscountRates(discountBody.data);
+      }
+      if (stockRes?.ok) {
+        const stockBody = await stockRes.json().catch(() => null);
+        if (stockBody?.data) setEpinStock(stockBody.data);
       }
 
       const liveCats = normalizeLiveCategories(body.categories);
@@ -738,7 +848,7 @@ export default function BillsPage({
         setCatalogError(err.message || "Unable to load live services.");
       }
     } finally {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && mountedRef.current) {
         setIsLoadingCatalog(false);
       }
     }
@@ -868,7 +978,7 @@ export default function BillsPage({
         setDataPlansError(err.message || "Could not load data bundles.");
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && mountedRef.current) {
           setIsLoadingPlans(false);
         }
       });
@@ -917,7 +1027,7 @@ export default function BillsPage({
         setServicePlansError(err.message || "Could not load plans; enter amount manually.");
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && mountedRef.current) {
           setIsLoadingServicePlans(false);
         }
       });
@@ -1097,9 +1207,64 @@ export default function BillsPage({
         console.error("Failed to sync wallet data:", err);
       }
     } finally {
-      setIsSyncingLedger(false);
+      if (!signal?.aborted && mountedRef.current) {
+        setIsSyncingLedger(false);
+      }
     }
   }, [resolvedUserId, isGuest]);
+
+  const pollTransactionReference = useCallback(async (reference, targetUserId, attempt = 0) => {
+    stopPollingReference();
+    if (!reference || isGuest || !mountedRef.current) return;
+    const maxAttempts = 12;
+    if (attempt >= maxAttempts) return;
+
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/bills/transactions/${encodeURIComponent(reference)}`,
+        { headers: buildAuthHeaders(currentUserRef.current) }
+      );
+      const body = await res.json().catch(() => null);
+      const txPayload = body?.transaction || body?.data || body;
+      const nextStatus = normalizeBillStatus(txPayload?.status || body?.status, Boolean(body?.pending));
+
+      if (res.ok && txPayload && mountedRef.current) {
+        const prevMeta = parseTxMetadata(txPayload.metadata);
+        const tokens = normalizeStringList(body?.tokens ?? txPayload?.tokens ?? prevMeta.tokens);
+        const pins = normalizeStringList(body?.pins ?? txPayload?.pins ?? prevMeta.pins);
+        const voucherId = String(prevMeta.voucherId || txPayload?.voucherId || "").trim();
+        const mergedMeta = {
+          ...prevMeta,
+          ...(tokens.length ? { tokens } : {}),
+          ...(pins.length ? { pins } : {}),
+          ...(voucherId ? { voucherId } : {})
+        };
+        const updatedRecord = {
+          ...txPayload,
+          reference,
+          status: nextStatus,
+          metadata: mergedMeta
+        };
+
+        setLastSettledTx(prev => (prev && prev.reference === reference ? { ...prev, ...updatedRecord } : prev));
+        setRecentBills(prev =>
+          prev.map(item => (item.reference === reference ? { ...item, ...updatedRecord } : item))
+        );
+        if (voucherId) fetchVoucherImage(voucherId);
+
+        if (isTerminalBillStatus(nextStatus)) {
+          await fetchWalletAndTransactions(targetUserId);
+          return;
+        }
+      }
+    } catch (err) {
+      console.error("Transaction poll error:", err);
+    }
+
+    pollTimerRef.current = setTimeout(() => {
+      pollTransactionReference(reference, targetUserId, attempt + 1);
+    }, 3000);
+  }, [isGuest, stopPollingReference, fetchVoucherImage, fetchWalletAndTransactions]);
 
   useEffect(() => {
     if (isGuest) {
@@ -1154,7 +1319,8 @@ export default function BillsPage({
       setVerifiedCustomerName(null);
 
       try {
-        const response = await fetch(`${API_BASE}/api/bills/verify`, {
+        const endpoint = VERIFY_ENDPOINT_BY_SERVICE[selectedCategory] || "/api/bills/verify";
+        const response = await fetch(`${API_BASE}${endpoint}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
@@ -1285,6 +1451,10 @@ export default function BillsPage({
 
     setIsProcessing(true);
     setErrorMessage("");
+    setVoucherImageUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return "";
+    });
 
     const attemptKey = purchaseIdempotencyKeyRef.current || createIdempotencyKey();
     purchaseIdempotencyKeyRef.current = attemptKey;
@@ -1295,9 +1465,10 @@ export default function BillsPage({
       activePlan?.name ||
       activeCatalogPlan?.name ||
       (selectedCategory === "epin" ? `${epinQty}x ₦${epinDenom} Pack (10 pcs)` : "");
+    const purchaseEndpoint = PURCHASE_ENDPOINT_BY_SERVICE[selectedCategory] || "/api/bills/purchase";
 
     try {
-      const response = await fetch(`${API_BASE}/api/bills/purchase`, {
+      const response = await fetch(`${API_BASE}${purchaseEndpoint}`, {
         method: "POST",
         headers: buildAuthHeaders(currentUser, {
           "Content-Type": "application/json",
@@ -1333,37 +1504,53 @@ export default function BillsPage({
         return;
       }
 
-      if (response.ok && result?.success) {
+      const accepted = response.status === 201 || (response.ok && Boolean(result?.success));
+      if (accepted) {
         resetAttemptIdempotencyKey();
         if (selectedCategory === "airtime" || selectedCategory === "data") {
           saveRecentAirtimeNumber(trimmedRef, selectedProvider.id);
         }
         const nextBalance =
-          result.newBalance !== undefined
+          result?.newBalance !== undefined
             ? Number(result.newBalance)
             : Math.max(0, Number(walletBalance || 0) - numericAmt);
 
-        const settledRecord = result.transaction || {
-          id: `local-${Date.now()}`,
-          reference: result.data?.reference || attemptKey,
+        const normalizedStatus = normalizeBillStatus(
+          result?.transaction?.status || result?.status,
+          response.status === 201 || Boolean(result?.pending)
+        );
+        const txMeta = parseTxMetadata(result?.transaction?.metadata);
+        const tokens = normalizeStringList(result?.tokens ?? txMeta.tokens);
+        const pins = normalizeStringList(result?.pins ?? txMeta.pins);
+        const voucherId = String(txMeta.voucherId || "").trim();
+
+        const settledRecord = {
+          ...(result?.transaction || {}),
+          id: result?.transaction?.id || `local-${Date.now()}`,
+          reference: result?.transaction?.reference || result?.data?.reference || attemptKey,
           type: "bill_payment",
           amount: numericAmt,
           currency: "NGN",
-          status: result.pending ? "PENDING" : "SUCCESS",
+          status: normalizedStatus,
           metadata: {
+            ...txMeta,
             provider: selectedProvider.id,
             serviceType: selectedCategory,
             customerId: trimmedRef,
             meterType: selectedCategory === "electricity" ? meterType : undefined,
             planCode: resolvedVariationCode || undefined,
-            planName: resolvedPlanName || undefined
+            planName: resolvedPlanName || undefined,
+            ...(tokens.length ? { tokens } : {}),
+            ...(pins.length ? { pins } : {}),
+            ...(voucherId ? { voucherId } : {})
           },
-          created_at: new Date().toISOString()
+          created_at: result?.transaction?.created_at || new Date().toISOString()
         };
 
         setWalletBalance(nextBalance);
         syncWalletBalanceCache(nextBalance);
         setLastSettledTx(settledRecord);
+        if (voucherId) fetchVoucherImage(voucherId);
         setRecentBills(prev => {
           const filtered = prev.filter(isBillsPageTransaction);
           const exists = filtered.some(
@@ -1378,6 +1565,10 @@ export default function BillsPage({
         });
         setOpenSummaryKey(getTxKey(settledRecord, 0));
         setPaymentSuccess(true);
+
+        if (!isTerminalBillStatus(normalizedStatus)) {
+          pollTransactionReference(settledRecord.reference, userId, 0);
+        }
 
         await fetchWalletAndTransactions(userId);
       } else {
@@ -1395,7 +1586,7 @@ export default function BillsPage({
       console.error("Bill Purchase Error:", err);
       setErrorMessage("Network timeout or connection error. You can retry safely without double-charging.");
     } finally {
-      setIsProcessing(false);
+      if (mountedRef.current) setIsProcessing(false);
     }
   }, [
     isProcessing,
@@ -1419,7 +1610,9 @@ export default function BillsPage({
     subscriptionType,
     resetAttemptIdempotencyKey,
     saveRecentAirtimeNumber,
+    fetchVoucherImage,
     isBillsPageTransaction,
+    pollTransactionReference,
     fetchWalletAndTransactions
   ]);
 
@@ -1453,8 +1646,10 @@ export default function BillsPage({
         ? createdDate.toLocaleString()
         : new Date().toLocaleString();
     const customerAccount = meta.customerId || tx.customerId || "Direct Top-up";
-    const statusLabel = String(tx.status || "Completed").toUpperCase();
+    const statusLabel = normalizeBillStatus(tx.status);
     const accountLabel = userId ? `User #${escapeHtml(userId)}` : "Authenticated Account";
+    const txTokens = normalizeStringList(tx.tokens ?? meta.tokens);
+    const txPins = normalizeStringList(tx.pins ?? meta.pins);
 
     const invoiceHtml = `<!DOCTYPE html>
 <html lang="en">
@@ -1464,152 +1659,28 @@ export default function BillsPage({
   <title>CardNEXT Bill Invoice - ${escapeHtml(txRef)}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #f5f3ef;
-      color: #19110d;
-      padding: 32px 16px;
-    }
-    .invoice-shell {
-      max-width: 600px;
-      margin: 0 auto;
-      background: #ffffff;
-      border: 1px solid #e6e0d6;
-      border-radius: 20px;
-      overflow: hidden;
-      box-shadow: 0 20px 50px rgba(25, 17, 13, 0.08);
-    }
-    .invoice-header {
-      background: linear-gradient(145deg, #19110d 0%, #3d210b 60%, #2b1b12 100%);
-      color: #ffffff;
-      padding: 28px 32px;
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-    }
-    .brand-mark {
-      font-size: 20px;
-      font-weight: 900;
-      letter-spacing: -0.5px;
-      color: #f3c77c;
-    }
-    .brand-sub {
-      font-size: 11px;
-      color: #d8c7b4;
-      margin-top: 4px;
-    }
-    .invoice-tag {
-      text-align: right;
-    }
-    .invoice-tag span {
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(243, 199, 124, 0.16);
-      border: 1px solid rgba(243, 199, 124, 0.35);
-      color: #f3c77c;
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 1px;
-      text-transform: uppercase;
-    }
-    .invoice-tag p {
-      font-size: 11px;
-      color: #d8c7b4;
-      margin-top: 8px;
-      font-family: monospace;
-    }
-    .invoice-body {
-      padding: 28px 32px;
-    }
-    .amount-banner {
-      background: #faf8f5;
-      border: 1px solid #ece6dc;
-      border-radius: 14px;
-      padding: 20px;
-      text-align: center;
-      margin-bottom: 24px;
-    }
-    .amount-label {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
-      color: #6b7280;
-    }
-    .amount-value {
-      font-size: 32px;
-      font-weight: 900;
-      margin-top: 6px;
-      color: #5d3513;
-    }
-    .status-pill {
-      display: inline-block;
-      margin-top: 8px;
-      padding: 4px 12px;
-      border-radius: 999px;
-      background: #e9f8f0;
-      color: #16a34a;
-      font-size: 11px;
-      font-weight: 800;
-    }
-    .meta-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
-    .meta-table tr {
-      border-bottom: 1px solid #f0ece6;
-    }
-    .meta-table tr:last-child {
-      border-bottom: 0;
-    }
-    .meta-table td {
-      padding: 12px 4px;
-      vertical-align: top;
-    }
-    .meta-key {
-      color: #6b7280;
-      font-weight: 600;
-      width: 38%;
-    }
-    .meta-val {
-      color: #111827;
-      font-weight: 700;
-      text-align: right;
-      word-break: break-all;
-    }
-    .mono {
-      font-family: monospace;
-      font-size: 12px;
-    }
-    .invoice-footer {
-      background: #faf8f5;
-      border-top: 1px solid #ece6dc;
-      padding: 18px 32px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      font-size: 11px;
-      color: #6b7280;
-    }
-    .print-btn {
-      background: #5d3513;
-      color: #ffffff;
-      border: 0;
-      border-radius: 8px;
-      padding: 8px 14px;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    @media print {
-      body { background: #ffffff; padding: 0; }
-      .invoice-shell { box-shadow: none; border: 0; border-radius: 0; }
-      .print-btn { display: none; }
-    }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f3ef; color: #19110d; padding: 32px 16px; }
+    .invoice-shell { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e6e0d6; border-radius: 20px; overflow: hidden; box-shadow: 0 20px 50px rgba(25, 17, 13, 0.08); }
+    .invoice-header { background: linear-gradient(145deg, #19110d 0%, #3d210b 60%, #2b1b12 100%); color: #ffffff; padding: 28px 32px; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+    .brand-mark { font-size: 20px; font-weight: 900; letter-spacing: -0.5px; color: #f3c77c; }
+    .brand-sub { font-size: 11px; color: #d8c7b4; margin-top: 4px; }
+    .invoice-tag { text-align: right; }
+    .invoice-tag span { display: inline-block; padding: 4px 10px; border-radius: 999px; background: rgba(243, 199, 124, 0.16); border: 1px solid rgba(243, 199, 124, 0.35); color: #f3c77c; font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+    .invoice-tag p { font-size: 11px; color: #d8c7b4; margin-top: 8px; font-family: monospace; }
+    .invoice-body { padding: 28px 32px; }
+    .amount-banner { background: #faf8f5; border: 1px solid #ece6dc; border-radius: 14px; padding: 20px; text-align: center; margin-bottom: 24px; }
+    .amount-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: #6b7280; }
+    .amount-value { font-size: 32px; font-weight: 900; margin-top: 6px; color: #5d3513; }
+    .status-pill { display: inline-block; margin-top: 8px; padding: 4px 12px; border-radius: 999px; background: #e9f8f0; color: #16a34a; font-size: 11px; font-weight: 800; }
+    .meta-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .meta-table tr { border-bottom: 1px solid #f0ece6; }
+    .meta-table tr:last-child { border-bottom: 0; }
+    .meta-table td { padding: 12px 4px; vertical-align: top; }
+    .meta-key { color: #6b7280; font-weight: 600; width: 38%; }
+    .meta-val { color: #111827; font-weight: 700; text-align: right; word-break: break-all; }
+    .mono { font-family: monospace; font-size: 12px; }
+    .invoice-footer { background: #faf8f5; border-top: 1px solid #ece6dc; padding: 18px 32px; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 11px; color: #6b7280; }
+    .print-btn { background: #5d3513; color: #ffffff; border: 0; border-radius: 8px; padding: 8px 14px; font-size: 11px; font-weight: 700; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -1624,38 +1695,22 @@ export default function BillsPage({
         <p>${escapeHtml(txRef)}</p>
       </div>
     </div>
-
     <div class="invoice-body">
       <div class="amount-banner">
         <div class="amount-label">Wallet Debit (${escapeHtml(displayCurrencyCode)})</div>
         <div class="amount-value">${escapeHtml(invoiceDisplayAmount)}</div>
         <div class="status-pill">${escapeHtml(statusLabel)}</div>
       </div>
-
       <table class="meta-table">
-        <tr>
-          <td class="meta-key">Service / Provider</td>
-          <td class="meta-val">${escapeHtml(title)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Recipient / Account ID</td>
-          <td class="meta-val mono">${escapeHtml(customerAccount)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Reference ID</td>
-          <td class="meta-val mono">${escapeHtml(txRef)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Date &amp; Time</td>
-          <td class="meta-val">${escapeHtml(dateStr)}</td>
-        </tr>
-        <tr>
-          <td class="meta-key">Account ID</td>
-          <td class="meta-val mono">${accountLabel}</td>
-        </tr>
+        <tr><td class="meta-key">Service / Provider</td><td class="meta-val">${escapeHtml(title)}</td></tr>
+        <tr><td class="meta-key">Recipient / Account ID</td><td class="meta-val mono">${escapeHtml(customerAccount)}</td></tr>
+        <tr><td class="meta-key">Reference ID</td><td class="meta-val mono">${escapeHtml(txRef)}</td></tr>
+        ${txTokens.length ? `<tr><td class="meta-key">Token</td><td class="meta-val mono">${escapeHtml(txTokens.join(", "))}</td></tr>` : ""}
+        ${txPins.length ? `<tr><td class="meta-key">Voucher PINs</td><td class="meta-val mono">${escapeHtml(txPins.join(", "))}</td></tr>` : ""}
+        <tr><td class="meta-key">Date &amp; Time</td><td class="meta-val">${escapeHtml(dateStr)}</td></tr>
+        <tr><td class="meta-key">Account ID</td><td class="meta-val mono">${accountLabel}</td></tr>
       </table>
     </div>
-
     <div class="invoice-footer">
       <span>Generated by CardNEXT · support@cardnext.ng</span>
       <button type="button" class="print-btn" onclick="window.print()">Print / Save PDF</button>
@@ -1686,16 +1741,22 @@ export default function BillsPage({
 
   const handleSyncClick = () => {
     syncLiveCatalogFromSogo({ forceRefresh: true });
-    if (isGuest) {
-      return;
-    }
+    if (isGuest) return;
     fetchWalletAndTransactions(userId);
+    if (lastSettledTx?.reference && !isTerminalBillStatus(lastSettledTx.status)) {
+      pollTransactionReference(lastSettledTx.reference, userId, 0);
+    }
   };
 
   const closeModal = () => {
+    stopPollingReference();
     resetAttemptIdempotencyKey();
     setPaymentSuccess(false);
     setLastSettledTx(null);
+    setVoucherImageUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return "";
+    });
     setAmount(selectedCategory === "epin" ? String(epinDenom * 10 * epinQty) : "");
     setCustomerRef("");
     setSelectedDataPlan(null);
@@ -1711,6 +1772,10 @@ export default function BillsPage({
       ? Number(epinDenom * 10 * epinQty)
       : Number(amount || 0);
   const settledAmount = lastSettledTx ? Number(lastSettledTx.amount || numericAmount) : numericAmount;
+  const settledStatus = normalizeBillStatus(lastSettledTx?.status);
+  const settledMeta = parseTxMetadata(lastSettledTx?.metadata);
+  const settledTokens = normalizeStringList(lastSettledTx?.tokens ?? settledMeta.tokens);
+  const settledPins = normalizeStringList(lastSettledTx?.pins ?? settledMeta.pins);
   const filteredBillHistory = isGuest ? [] : recentBills.filter(isBillsPageTransaction);
 
   const activeAirtimeProviders = useMemo(
@@ -1741,6 +1806,9 @@ export default function BillsPage({
         <div className="bills-banner-glow" />
         <div className="bills-banner-text">
           <h2>Bills &amp; Utilities{isGuest ? " · Preview" : ""}</h2>
+          {discountRates && (
+            <small className="banner-sub-meta">Live discount rates active</small>
+          )}
         </div>
         <div className="banner-wallet-preview">
           <small>{isGuest ? "Preview Balance" : "Wallet Balance"}</small>
@@ -2064,7 +2132,10 @@ export default function BillsPage({
 
               {selectedCategory === "epin" && (
                 <div className="form-group">
-                  <label>Voucher Denomination &amp; Pack Quantity (10 vouchers per pack)</label>
+                  <label>
+                    Voucher Denomination &amp; Pack Quantity (10 vouchers per pack)
+                    {epinStock ? " · Stock synced" : ""}
+                  </label>
                   <div className="quick-amounts-grid">
                     {epinDenominations.map(denom => (
                       <button
@@ -2288,6 +2359,9 @@ export default function BillsPage({
                     const txRef = tx.reference || tx.ref || tx.id || `BILL-${idx}`;
                     const txAmount = Number(tx.amount || 0);
                     const txDate = new Date(tx.created_at || Date.now()).toLocaleDateString();
+                    const statusLabel = normalizeBillStatus(tx.status);
+                    const txTokens = normalizeStringList(tx.tokens ?? meta.tokens);
+                    const txPins = normalizeStringList(tx.pins ?? meta.pins);
                     const isSummaryOpen = openSummaryKey === txKey;
 
                     return (
@@ -2299,7 +2373,7 @@ export default function BillsPage({
                           </div>
                           <div className="bill-item-right">
                             <strong>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                            <span className={`status-pill ${tx.status || "Successful"}`}>{tx.status || "Successful"}</span>
+                            <span className={`status-pill ${statusLabel.toLowerCase()}`}>{statusLabel}</span>
                           </div>
                         </div>
 
@@ -2336,10 +2410,16 @@ export default function BillsPage({
                                 <code>{txRef}</code>
                               </div>
                               <p>
-                                <b>{title}</b> for account <code>{meta.customerId || "N/A"}</code> was{" "}
-                                <b>{tx.status || "completed"}</b> on <b>{txDate}</b>, debiting{" "}
+                                <b>{title}</b> for account <code>{meta.customerId || "N/A"}</code> is{" "}
+                                <b>{statusLabel}</b> on <b>{txDate}</b>, debiting{" "}
                                 <b>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> from your CardNext wallet.
                               </p>
+                              {txTokens.length > 0 && (
+                                <p>Token: <code>{txTokens.join(", ")}</code></p>
+                              )}
+                              {txPins.length > 0 && (
+                                <p>PINs: <code>{txPins.join(", ")}</code></p>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -2362,8 +2442,22 @@ export default function BillsPage({
           <div className="modal luxury-modal animate-scale-up" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <span className="modal-kicker">PAYMENT COMPLETE</span>
-                <h2>Bill Settled</h2>
+                <span className="modal-kicker">
+                  {settledStatus === "PROCESSING"
+                    ? "PROCESSING ASYNCHRONOUSLY"
+                    : settledStatus === "REFUNDED" || settledStatus === "FAILED"
+                      ? `STATUS: ${settledStatus}`
+                      : "PAYMENT COMPLETE"}
+                </span>
+                <h2>
+                  {settledStatus === "PROCESSING"
+                    ? "Bill Queued"
+                    : settledStatus === "REFUNDED"
+                      ? "Refunded to Wallet"
+                      : settledStatus === "FAILED"
+                        ? "Bill Failed"
+                        : "Bill Settled"}
+                </h2>
               </div>
               <button type="button" className="modal-close" onClick={closeModal} aria-label="Close modal">
                 <X size={18} />
@@ -2374,11 +2468,17 @@ export default function BillsPage({
               <div className="success-state-container">
                 <div className="success-icon-glow-ring">
                   <div className="success-icon-inner">
-                    <Check size={26} strokeWidth={2.8} />
+                    {settledStatus === "PROCESSING" ? (
+                      <Loader2 size={24} className="spinning-loader" />
+                    ) : settledStatus === "FAILED" || settledStatus === "REFUNDED" ? (
+                      <AlertCircle size={24} />
+                    ) : (
+                      <Check size={26} strokeWidth={2.8} />
+                    )}
                   </div>
                 </div>
                 <div className="success-text-block">
-                  <h3>{formatBillAmount(settledAmount)} Paid</h3>
+                  <h3>{formatBillAmount(settledAmount)} · {settledStatus}</h3>
                   <p>
                     {selectedCategory === "data" && selectedDataPlan
                       ? `${selectedProvider.name} · ${selectedDataPlan.name} (${customerRef})`
@@ -2389,12 +2489,40 @@ export default function BillsPage({
                   {lastSettledTx?.reference && (
                     <small className="modal-tx-ref">Ref: {lastSettledTx.reference}</small>
                   )}
+
+                  {settledTokens.length > 0 && (
+                    <div className="token-box-row">
+                      <code>Token: {settledTokens.join(", ")}</code>
+                      <button type="button" className="copy-code-btn" onClick={() => copyCodeValue(settledTokens.join(", "))}>
+                        {copiedCode === settledTokens.join(", ") ? <Check size={12} /> : <Copy size={12} />}
+                      </button>
+                    </div>
+                  )}
+
+                  {settledPins.length > 0 && (
+                    <div className="token-box-row">
+                      <code>PINs: {settledPins.join(", ")}</code>
+                      <button type="button" className="copy-code-btn" onClick={() => copyCodeValue(settledPins.join(", "))}>
+                        {copiedCode === settledPins.join(", ") ? <Check size={12} /> : <Copy size={12} />}
+                      </button>
+                    </div>
+                  )}
+
+                  {voucherImageUrl && (
+                    <div className="voucher-preview-wrap">
+                      <img src={voucherImageUrl} alt="ePIN Voucher" />
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div className="vault-info-banner">
                 <ShieldCheck size={15} className="banner-ico" />
-                <span>Wallet balance and bill history synced. Summary &amp; CardNEXT Invoice are ready under Recent Bills.</span>
+                <span>
+                  {settledStatus === "PROCESSING"
+                    ? "Queued asynchronously. Final tokens, PINs, or wallet refunds update automatically via webhook and polling."
+                    : "Wallet balance and bill history synced. Summary & CardNEXT Invoice are ready under Recent Bills."}
+                </span>
               </div>
             </div>
 
@@ -2437,8 +2565,9 @@ export default function BillsPage({
 
         .bills-banner { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 14px; overflow: hidden; border-radius: 18px; background: linear-gradient(135deg, #3d210b 0%, #5d3513 60%, #7c481e 100%); border: 1px solid #4a280d; color: #fff; padding: 22px 26px; box-shadow: 0 12px 35px rgba(93, 53, 19, 0.15); box-sizing: border-box; }
         .bills-banner-glow { position: absolute; inset: 0; background: radial-gradient(circle at 85% 25%, rgba(255,255,255,0.15) 0%, transparent 65%); pointer-events: none; }
-        .bills-banner-text { z-index: 2; }
+        .bills-banner-text { z-index: 2; display: flex; flex-direction: column; gap: 3px; }
         .bills-banner-text h2 { margin: 0; font-size: 20px; font-weight: 850; letter-spacing: -0.4px; color: #ffffff; }
+        .banner-sub-meta { font-size: 10.5px; color: #fcefe3; opacity: 0.85; font-weight: 600; }
 
         .banner-wallet-preview { z-index: 2; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); padding: 12px 18px; border-radius: 13px; text-align: right; backdrop-filter: blur(10px); box-sizing: border-box; flex-shrink: 0; }
         .banner-wallet-preview small { display: block; color: #fcefe3; font-size: 9.5px; text-transform: uppercase; font-weight: 750; margin-bottom: 2px; opacity: 0.85; }
@@ -2546,29 +2675,7 @@ export default function BillsPage({
         .airtime-network-logo { width: 38px; height: 38px; display: grid; place-items: center; flex-shrink: 0; }
         .airtime-network-logo svg, .airtime-recent-network-logo svg { display: block; }
         .airtime-recent-network-logo { width: 29px; height: 29px; display: grid; place-items: center; flex-shrink: 0; margin-right: 7px; }
-        .airtime-network-select-wrap select {
-          appearance: none;
-          -webkit-appearance: none;
-          position: relative;
-          z-index: 4;
-          display: block;
-          width: 96px;
-          min-width: 82px;
-          height: 38px;
-          padding: 0 25px 0 10px;
-          border: 1px solid #e5d8c9;
-          border-radius: 10px;
-          outline: none;
-          background: linear-gradient(180deg, #ffffff 0%, #fbf7f1 100%);
-          color: #3d210b;
-          opacity: 1;
-          font-size: 11px !important;
-          line-height: 1;
-          font-weight: 800;
-          cursor: pointer;
-          box-shadow: 0 2px 7px rgba(61, 33, 11, 0.06), inset 0 1px 0 rgba(255,255,255,0.9);
-          transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
-        }
+        .airtime-network-select-wrap select { appearance: none; -webkit-appearance: none; position: relative; z-index: 4; display: block; width: 96px; min-width: 82px; height: 38px; padding: 0 25px 0 10px; border: 1px solid #e5d8c9; border-radius: 10px; outline: none; background: linear-gradient(180deg, #ffffff 0%, #fbf7f1 100%); color: #3d210b; opacity: 1; font-size: 11px !important; line-height: 1; font-weight: 800; cursor: pointer; box-shadow: 0 2px 7px rgba(61, 33, 11, 0.06), inset 0 1px 0 rgba(255,255,255,0.9); transition: border-color .18s ease, box-shadow .18s ease, background .18s ease; }
         .airtime-network-select-wrap select:hover { border-color: #cbb9a3; background: #fff; }
         .airtime-network-select-wrap select:focus-visible { border-color: #8a5b2e; box-shadow: 0 0 0 3px rgba(138, 91, 46, 0.14); }
         .airtime-network-select-wrap select option { background: #ffffff; color: #2b1b12; font-weight: 650; padding: 10px; }
@@ -2585,7 +2692,6 @@ export default function BillsPage({
         .airtime-recent-item.active { background: #faf6f0; }
         .airtime-recent-select { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 8px 0; border: 0; background: transparent; text-align: left; color: #40372f; cursor: pointer; }
         .airtime-recent-select span { font-size: 13px; font-weight: 700; letter-spacing: .1px; }
-        .airtime-recent-select small, .airtime-recent-network { font-size: 10px; color: #91857b; }
         .airtime-me-tag { color: #138b62 !important; background: #e5f5ee; border-radius: 20px; padding: 2px 8px; }
         .airtime-recent-remove { border: 0; background: transparent; color: #8f8983; display: grid; place-items: center; padding: 7px; cursor: pointer; }
         .airtime-recent-remove:hover { color: #dc2626; }
@@ -2610,9 +2716,9 @@ export default function BillsPage({
         .bill-item-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
         .bill-item-right strong { font-size: 12px; color: #2b1b12; font-weight: 800; font-variant-numeric: tabular-nums; }
         .status-pill { font-size: 9px; font-weight: 750; padding: 2px 7px; border-radius: 5px; }
-        .status-pill.success, .status-pill.Successful { color: #16a34a; background: #dcfce7; border: 1px solid #bbf7d0; }
-        .status-pill.pending { color: #d97706; background: #fef3c7; }
-        .status-pill.failed { color: #dc2626; background: #fee2e2; }
+        .status-pill.completed, .status-pill.success, .status-pill.successful { color: #16a34a; background: #dcfce7; border: 1px solid #bbf7d0; }
+        .status-pill.processing, .status-pill.pending { color: #d97706; background: #fef3c7; border: 1px solid #fde68a; }
+        .status-pill.failed, .status-pill.refunded { color: #dc2626; background: #fee2e2; border: 1px solid #fecaca; }
 
         .recent-bill-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border-top: 1px dashed #e5ddd0; padding-top: 7px; }
         .tx-summary-btn, .tx-invoice-btn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8.5px; border-radius: 7.5px; font-size: 10px; font-weight: 750; cursor: pointer; transition: 0.15s; border: 1px solid #e5ddd0; }
@@ -2648,6 +2754,10 @@ export default function BillsPage({
         .success-text-block h3 { margin: 0 0 4px; font-size: 17px; font-weight: 850; color: #2b1b12; }
         .success-text-block p { margin: 0; font-size: 11.5px; color: #7c6b5e; }
         .modal-tx-ref { display: inline-block; margin-top: 6px; font-family: monospace; font-size: 10px; color: #5d3513; background: #faf4ed; padding: 2px 7px; border-radius: 6px; }
+        .token-box-row { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 5px 9px; border-radius: 8px; background: #faf8f5; border: 1px solid #e2cbb5; font-size: 10.5px; color: #2b1b12; word-break: break-all; }
+        .copy-code-btn { border: 0; background: #ebd8c5; color: #5d3513; border-radius: 5px; padding: 3px 6px; display: inline-flex; align-items: center; cursor: pointer; flex-shrink: 0; }
+        .voucher-preview-wrap { margin-top: 10px; border-radius: 10px; overflow: hidden; border: 1px solid #e8dfd3; }
+        .voucher-preview-wrap img { display: block; max-width: 100%; height: auto; }
 
         .vault-info-banner { display: flex; align-items: center; gap: 8px; background: #faf4ed; border: 1px solid #ebd8c5; padding: 10px 12px; border-radius: 11px; text-align: left; font-size: 10.5px; color: #6e594a; line-height: 1.35; margin-top: 12px; box-sizing: border-box; }
         .vault-info-banner .banner-ico { color: #5d3513; flex-shrink: 0; }
