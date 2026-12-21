@@ -584,8 +584,34 @@ function parseTxMetadata(rawMeta) {
 
 function normalizeStringList(val) {
   if (Array.isArray(val)) return val.map(v => String(v || "").trim()).filter(Boolean);
-  if (typeof val === "string" && val.trim()) return val.split(",").map(v => v.trim()).filter(Boolean);
+  if (typeof val === "string" && val.trim()) {
+    return val.split(/[\n,;]+/).map(v => v.trim()).filter(Boolean);
+  }
   return [];
+}
+
+function extractBillCodesFromRecord(record, meta = {}) {
+  const gw = parseTxMetadata(record?.gateway_response);
+  const gwData = gw?.data && typeof gw.data === "object" ? gw.data : {};
+  const tokens = Array.from(new Set([
+    ...normalizeStringList(record?.tokens),
+    ...normalizeStringList(meta.tokens),
+    ...normalizeStringList(meta.token),
+    ...normalizeStringList(gw.token),
+    ...normalizeStringList(gw.electricity_token),
+    ...normalizeStringList(gwData.token),
+    ...normalizeStringList(gwData.electricity_token)
+  ]));
+  const pins = Array.from(new Set([
+    ...normalizeStringList(record?.pins),
+    ...normalizeStringList(meta.pins),
+    ...normalizeStringList(meta.pin),
+    ...normalizeStringList(gw.pin),
+    ...normalizeStringList(gw.voucher_pin),
+    ...normalizeStringList(gwData.pin),
+    ...normalizeStringList(gwData.voucher_pin)
+  ]));
+  return { tokens, pins };
 }
 
 function getTxKey(tx, idx) {
@@ -938,13 +964,11 @@ export default function BillsPage({
     });
   }, []);
 
-  // Keep ePIN amount synced to denomination * 10 pieces * quantity
   useEffect(() => {
     if (selectedCategory !== "epin") return;
     setAmount(String(epinDenom * 10 * epinQty));
   }, [selectedCategory, epinDenom, epinQty]);
 
-  // Fetch data plans from backend whenever Data tab is active and provider changes
   useEffect(() => {
     if (selectedCategory !== "data" || !selectedProvider?.id) return;
 
@@ -988,7 +1012,6 @@ export default function BillsPage({
     return () => controller.abort();
   }, [selectedCategory, selectedProvider?.id, selectedProvider?.name]);
 
-  // Fetch Cable TV packages or Education plans when those tabs/providers are active
   useEffect(() => {
     if ((selectedCategory !== "tv" && selectedCategory !== "education") || !selectedProvider?.id) {
       setServicePlans([]);
@@ -1232,19 +1255,24 @@ export default function BillsPage({
 
       if (res.ok && txPayload && mountedRef.current) {
         const prevMeta = parseTxMetadata(txPayload.metadata);
-        const tokens = normalizeStringList(body?.tokens ?? txPayload?.tokens ?? prevMeta.tokens);
-        const pins = normalizeStringList(body?.pins ?? txPayload?.pins ?? prevMeta.pins);
+        const extracted = extractBillCodesFromRecord({
+          ...txPayload,
+          tokens: body?.tokens ?? txPayload?.tokens,
+          pins: body?.pins ?? txPayload?.pins
+        }, prevMeta);
         const voucherId = String(prevMeta.voucherId || txPayload?.voucherId || "").trim();
         const mergedMeta = {
           ...prevMeta,
-          ...(tokens.length ? { tokens } : {}),
-          ...(pins.length ? { pins } : {}),
+          ...(extracted.tokens.length ? { tokens: extracted.tokens } : {}),
+          ...(extracted.pins.length ? { pins: extracted.pins } : {}),
           ...(voucherId ? { voucherId } : {})
         };
         const updatedRecord = {
           ...txPayload,
           reference,
           status: nextStatus,
+          tokens: extracted.tokens,
+          pins: extracted.pins,
           metadata: mergedMeta
         };
 
@@ -1534,8 +1562,12 @@ export default function BillsPage({
           response.status === 201 || Boolean(result?.pending)
         );
         const txMeta = parseTxMetadata(result?.transaction?.metadata);
-        const tokens = normalizeStringList(result?.tokens ?? txMeta.tokens);
-        const pins = normalizeStringList(result?.pins ?? txMeta.pins);
+        const extracted = extractBillCodesFromRecord({
+          ...(result?.transaction || {}),
+          tokens: result?.tokens,
+          pins: result?.pins,
+          gateway_response: result?.data
+        }, txMeta);
         const voucherId = String(txMeta.voucherId || "").trim();
 
         const settledRecord = {
@@ -1546,6 +1578,8 @@ export default function BillsPage({
           amount: numericAmt,
           currency: "NGN",
           status: normalizedStatus,
+          tokens: extracted.tokens,
+          pins: extracted.pins,
           metadata: {
             ...txMeta,
             provider: selectedProvider.id,
@@ -1554,8 +1588,8 @@ export default function BillsPage({
             meterType: selectedCategory === "electricity" ? meterType : undefined,
             planCode: resolvedVariationCode || undefined,
             planName: resolvedPlanName || undefined,
-            ...(tokens.length ? { tokens } : {}),
-            ...(pins.length ? { pins } : {}),
+            ...(extracted.tokens.length ? { tokens: extracted.tokens } : {}),
+            ...(extracted.pins.length ? { pins: extracted.pins } : {}),
             ...(voucherId ? { voucherId } : {})
           },
           created_at: result?.transaction?.created_at || new Date().toISOString()
@@ -1693,8 +1727,7 @@ export default function BillsPage({
     const customerAccount = meta.customerId || tx.customerId || "Direct Top-up";
     const statusLabel = normalizeBillStatus(tx.status);
     const accountLabel = userId ? `User #${escapeHtml(userId)}` : "Authenticated Account";
-    const txTokens = normalizeStringList(tx.tokens ?? meta.tokens);
-    const txPins = normalizeStringList(tx.pins ?? meta.pins);
+    const { tokens: txTokens, pins: txPins } = extractBillCodesFromRecord(tx, meta);
 
     const isBadStatus = statusLabel === "FAILED" || statusLabel === "REFUNDED";
     const isPendingStatus = statusLabel === "PROCESSING";
@@ -1755,7 +1788,7 @@ export default function BillsPage({
         <tr><td class="meta-key">Service / Provider</td><td class="meta-val">${escapeHtml(title)}</td></tr>
         <tr><td class="meta-key">Recipient / Account ID</td><td class="meta-val mono">${escapeHtml(customerAccount)}</td></tr>
         <tr><td class="meta-key">Reference ID</td><td class="meta-val mono">${escapeHtml(txRef)}</td></tr>
-        ${txTokens.length ? `<tr><td class="meta-key">Token</td><td class="meta-val mono">${escapeHtml(txTokens.join(", "))}</td></tr>` : ""}
+        ${txTokens.length ? `<tr><td class="meta-key">Electricity Token / PIN</td><td class="meta-val mono">${escapeHtml(txTokens.join(", "))}</td></tr>` : ""}
         ${txPins.length ? `<tr><td class="meta-key">Voucher PINs</td><td class="meta-val mono">${escapeHtml(txPins.join(", "))}</td></tr>` : ""}
         <tr><td class="meta-key">Date &amp; Time</td><td class="meta-val">${escapeHtml(dateStr)}</td></tr>
         <tr><td class="meta-key">Account ID</td><td class="meta-val mono">${accountLabel}</td></tr>
@@ -1827,8 +1860,7 @@ export default function BillsPage({
   const isFailureOrRefund = settledStatus === "FAILED" || settledStatus === "REFUNDED";
   const isProcessingStatus = settledStatus === "PROCESSING";
   const settledMeta = parseTxMetadata(lastSettledTx?.metadata);
-  const settledTokens = normalizeStringList(lastSettledTx?.tokens ?? settledMeta.tokens);
-  const settledPins = normalizeStringList(lastSettledTx?.pins ?? settledMeta.pins);
+  const { tokens: settledTokens, pins: settledPins } = extractBillCodesFromRecord(lastSettledTx, settledMeta);
   const filteredBillHistory = isGuest ? [] : recentBills.filter(isBillsPageTransaction);
 
   const activeAirtimeProviders = useMemo(
@@ -2428,8 +2460,7 @@ export default function BillsPage({
                     const txAmount = Number(tx.amount || 0);
                     const txDate = new Date(tx.created_at || Date.now()).toLocaleDateString();
                     const statusLabel = normalizeBillStatus(tx.status);
-                    const txTokens = normalizeStringList(tx.tokens ?? meta.tokens);
-                    const txPins = normalizeStringList(tx.pins ?? meta.pins);
+                    const { tokens: txTokens, pins: txPins } = extractBillCodesFromRecord(tx, meta);
                     const isSummaryOpen = openSummaryKey === txKey;
 
                     return (
@@ -2444,6 +2475,38 @@ export default function BillsPage({
                             <span className={`status-pill ${statusLabel.toLowerCase()}`}>{statusLabel}</span>
                           </div>
                         </div>
+
+                        {txTokens.length > 0 && (
+                          <div className="inline-code-strip">
+                            <span className="inline-code-label">Token / PIN:</span>
+                            <code>{txTokens.join(" · ")}</code>
+                            <button
+                              type="button"
+                              className="copy-code-btn"
+                              onClick={() => copyCodeValue(txTokens.join(", "))}
+                              title="Copy electricity token"
+                            >
+                              {copiedCode === txTokens.join(", ") ? <Check size={11} /> : <Copy size={11} />}
+                              <span>{copiedCode === txTokens.join(", ") ? "Copied" : "Copy"}</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {txPins.length > 0 && (
+                          <div className="inline-code-strip">
+                            <span className="inline-code-label">Voucher PIN:</span>
+                            <code>{txPins.join(" · ")}</code>
+                            <button
+                              type="button"
+                              className="copy-code-btn"
+                              onClick={() => copyCodeValue(txPins.join(", "))}
+                              title="Copy voucher PIN"
+                            >
+                              {copiedCode === txPins.join(", ") ? <Check size={11} /> : <Copy size={11} />}
+                              <span>{copiedCode === txPins.join(", ") ? "Copied" : "Copy"}</span>
+                            </button>
+                          </div>
+                        )}
 
                         <div className="recent-bill-actions">
                           <button
@@ -2567,18 +2630,22 @@ export default function BillsPage({
 
                   {settledTokens.length > 0 && (
                     <div className="token-box-row">
-                      <code>Token: {settledTokens.join(", ")}</code>
+                      <span>Token / PIN:</span>
+                      <code>{settledTokens.join(", ")}</code>
                       <button type="button" className="copy-code-btn" onClick={() => copyCodeValue(settledTokens.join(", "))}>
                         {copiedCode === settledTokens.join(", ") ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedCode === settledTokens.join(", ") ? "Copied" : "Copy"}</span>
                       </button>
                     </div>
                   )}
 
                   {settledPins.length > 0 && (
                     <div className="token-box-row">
-                      <code>PINs: {settledPins.join(", ")}</code>
+                      <span>PINs:</span>
+                      <code>{settledPins.join(", ")}</code>
                       <button type="button" className="copy-code-btn" onClick={() => copyCodeValue(settledPins.join(", "))}>
                         {copiedCode === settledPins.join(", ") ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedCode === settledPins.join(", ") ? "Copied" : "Copy"}</span>
                       </button>
                     </div>
                   )}
@@ -2797,6 +2864,10 @@ export default function BillsPage({
         .status-pill.processing, .status-pill.pending { color: #d97706; background: #fef3c7; border: 1px solid #fde68a; }
         .status-pill.failed, .status-pill.refunded { color: #dc2626; background: #fee2e2; border: 1px solid #fecaca; }
 
+        .inline-code-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: #faf4ed; border: 1px solid #e2cbb5; border-radius: 8px; padding: 6px 9px; font-size: 10.5px; color: #2b1b12; }
+        .inline-code-label { font-weight: 800; color: #5d3513; font-size: 9.5px; text-transform: uppercase; }
+        .inline-code-strip code { font-family: monospace; font-weight: 700; word-break: break-all; }
+
         .recent-bill-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border-top: 1px dashed #e5ddd0; padding-top: 7px; }
         .tx-summary-btn, .tx-invoice-btn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8.5px; border-radius: 7.5px; font-size: 10px; font-weight: 750; cursor: pointer; transition: 0.15s; border: 1px solid #e5ddd0; }
         .tx-summary-btn { background: #fff; color: #374151; }
@@ -2839,8 +2910,9 @@ export default function BillsPage({
         .modal-status-reason { margin-top: 6px !important; font-weight: 700; color: #5d3513 !important; }
         .modal-status-reason.is-failed { color: #dc2626 !important; }
         .modal-tx-ref { display: inline-block; margin-top: 6px; font-family: monospace; font-size: 10px; color: #5d3513; background: #faf4ed; padding: 2px 7px; border-radius: 6px; }
-        .token-box-row { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 5px 9px; border-radius: 8px; background: #faf8f5; border: 1px solid #e2cbb5; font-size: 10.5px; color: #2b1b12; word-break: break-all; }
-        .copy-code-btn { border: 0; background: #ebd8c5; color: #5d3513; border-radius: 5px; padding: 3px 6px; display: inline-flex; align-items: center; cursor: pointer; flex-shrink: 0; }
+        .token-box-row { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: #faf8f5; border: 1px solid #e2cbb5; font-size: 11px; color: #2b1b12; word-break: break-all; }
+        .token-box-row span { font-size: 9.5px; font-weight: 800; color: #5d3513; text-transform: uppercase; }
+        .copy-code-btn { border: 0; background: #ebd8c5; color: #5d3513; border-radius: 6px; padding: 4px 7px; display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
         .voucher-preview-wrap { margin-top: 10px; border-radius: 10px; overflow: hidden; border: 1px solid #e8dfd3; }
         .voucher-preview-wrap img { display: block; max-width: 100%; height: auto; }
 
