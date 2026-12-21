@@ -741,6 +741,7 @@ export default function BillsPage({
 
   const [isVerifying, setIsVerifying] = useState(false);
   const [verifiedCustomerName, setVerifiedCustomerName] = useState(null);
+  const [verifiedMeterMeta, setVerifiedMeterMeta] = useState(null);
   const [verificationError, setVerificationError] = useState("");
 
   const [isProcessing, setIsProcessing] = useState(false);
@@ -1092,6 +1093,7 @@ export default function BillsPage({
     setSelectedProvider(provider);
     setAirtimeNetworkManuallySelected(true);
     setVerifiedCustomerName(null);
+    setVerifiedMeterMeta(null);
     setVerificationError("");
   };
 
@@ -1104,6 +1106,7 @@ export default function BillsPage({
     setSelectedProvider(provider);
     setAirtimeNetworkManuallySelected(true);
     setVerifiedCustomerName(null);
+    setVerifiedMeterMeta(null);
     setVerificationError("");
   };
 
@@ -1113,6 +1116,7 @@ export default function BillsPage({
     resetAttemptIdempotencyKey();
     setCustomerRef(normalized);
     setVerifiedCustomerName(null);
+    setVerifiedMeterMeta(null);
     setVerificationError("");
     setErrorMessage("");
     const detected = detectAirtimeNetwork(normalized);
@@ -1133,6 +1137,7 @@ export default function BillsPage({
     resetAttemptIdempotencyKey();
     setCustomerRef(normalized);
     setVerifiedCustomerName(null);
+    setVerifiedMeterMeta(null);
     setVerificationError("");
     setErrorMessage("");
     const detected = detectAirtimeNetwork(normalized);
@@ -1153,6 +1158,7 @@ export default function BillsPage({
     setAirtimeNetworkManuallySelected(true);
     setCustomerRef(normalizeNigerianPhone(item.phone));
     setVerifiedCustomerName(null);
+    setVerifiedMeterMeta(null);
     setVerificationError("");
     setErrorMessage("");
   };
@@ -1328,6 +1334,7 @@ export default function BillsPage({
     if (!activeCategoryObj?.requiresCustomerRef || !selectedProvider?.id) {
       setIsVerifying(false);
       setVerifiedCustomerName(null);
+      setVerifiedMeterMeta(null);
       setVerificationError("");
       return;
     }
@@ -1336,12 +1343,14 @@ export default function BillsPage({
     if (selectedCategory === "airtime" && !airtimeNetworkManuallySelected && !detectAirtimeNetwork(trimmed)) {
       setIsVerifying(false);
       setVerifiedCustomerName(null);
+      setVerifiedMeterMeta(null);
       return;
     }
     const minLen = activeCategoryObj.minRefLength || 4;
     if (!trimmed || trimmed.length < minLen) {
       setIsVerifying(false);
       setVerifiedCustomerName(null);
+      setVerifiedMeterMeta(null);
       setVerificationError("");
       return;
     }
@@ -1353,6 +1362,7 @@ export default function BillsPage({
       setIsVerifying(true);
       setVerificationError("");
       setVerifiedCustomerName(null);
+      setVerifiedMeterMeta(null);
 
       try {
         const endpoint = VERIFY_ENDPOINT_BY_SERVICE[selectedCategory] || "/api/bills/verify";
@@ -1371,12 +1381,24 @@ export default function BillsPage({
         if (currentSeq !== verifySeqRef.current) return;
 
         if (response.ok && result?.success && result?.verified !== false) {
+          const data = result.data || {};
           setVerifiedCustomerName(
-            result.data?.customerName ||
-            result.data?.name ||
-            result.data?.customer_name ||
+            data.customerName ||
+            data.name ||
+            data.customer_name ||
             "Verified Subscriber Account"
           );
+          if (selectedCategory === "electricity") {
+            setVerifiedMeterMeta({
+              minimumPurchaseAmount:
+                data.minimumPurchaseAmount ?? data.minimum_purchase_amount ?? null,
+              customerArrears:
+                data.customerArrears ?? data.customer_arrears ?? null,
+              serviceBand: data.serviceBand || data.service_band || null,
+              accountType: data.accountType || data.account_type || null,
+              address: data.address || null
+            });
+          }
           if (selectedCategory === "airtime" || selectedCategory === "data") {
             saveRecentAirtimeNumber(trimmed, selectedProvider.id);
           }
@@ -1419,6 +1441,7 @@ export default function BillsPage({
     setAirtimeNetworkManuallySelected(false);
     setIsVerifying(false);
     setVerifiedCustomerName(null);
+    setVerifiedMeterMeta(null);
     setVerificationError("");
     setErrorMessage("");
   };
@@ -1429,6 +1452,11 @@ export default function BillsPage({
     setAmount(String(plan.amount));
     setErrorMessage("");
   };
+
+  const effectiveElectricityMinimum = useMemo(() => {
+    const meterMin = Number(verifiedMeterMeta?.minimumPurchaseAmount || 0);
+    return Math.max(MIN_ELECTRICITY_AMOUNT, Number.isFinite(meterMin) ? meterMin : 0);
+  }, [verifiedMeterMeta]);
 
   const executePayment = useCallback(async (planOverride = null) => {
     if (isProcessing || !selectedProvider || !activeCategoryObj) return;
@@ -1471,8 +1499,8 @@ export default function BillsPage({
 
     if ((activeCategoryObj.requiresCustomerRef && !customerRef.trim()) || !numericAmt || numericAmt <= 0) return;
 
-    if (selectedCategory === "electricity" && numericAmt < MIN_ELECTRICITY_AMOUNT) {
-      setErrorMessage(`Minimum electricity purchase is ₦${MIN_ELECTRICITY_AMOUNT.toLocaleString()}.`);
+    if (selectedCategory === "electricity" && numericAmt < effectiveElectricityMinimum) {
+      setErrorMessage(`Minimum electricity purchase for this meter is ₦${effectiveElectricityMinimum.toLocaleString()}.`);
       return;
     }
 
@@ -1525,6 +1553,9 @@ export default function BillsPage({
           meterType,
           subscriptionType,
           idempotencyKey: attemptKey,
+          ...(selectedCategory === "electricity"
+            ? { minimumPurchaseAmount: effectiveElectricityMinimum }
+            : {}),
           ...(selectedCategory === "epin"
             ? { denomination: epinDenom, quantity: epinQty }
             : {}),
@@ -1683,6 +1714,7 @@ export default function BillsPage({
     epinDenom,
     epinQty,
     amount,
+    effectiveElectricityMinimum,
     verifiedCustomerName,
     walletBalance,
     meterType,
@@ -1846,6 +1878,7 @@ export default function BillsPage({
     setSelectedDataPlan(null);
     setSelectedServicePlan(null);
     setVerifiedCustomerName(null);
+    setVerifiedMeterMeta(null);
     setErrorMessage("");
   };
 
@@ -1874,7 +1907,7 @@ export default function BillsPage({
   );
 
   const belowElectricityMinimum =
-    selectedCategory === "electricity" && numericAmount > 0 && numericAmount < MIN_ELECTRICITY_AMOUNT;
+    selectedCategory === "electricity" && numericAmount > 0 && numericAmount < effectiveElectricityMinimum;
 
   const isFormInvalid =
     !activeCategoryObj ||
@@ -2079,6 +2112,7 @@ export default function BillsPage({
                             writePersistedBillsSelection(selectedCategory, prov.id);
                             setSelectedServicePlan(null);
                             setVerifiedCustomerName(null);
+                            setVerifiedMeterMeta(null);
                             setVerificationError("");
                           }}
                           onKeyDown={e => {
@@ -2090,6 +2124,7 @@ export default function BillsPage({
                               writePersistedBillsSelection(selectedCategory, prov.id);
                               setSelectedServicePlan(null);
                               setVerifiedCustomerName(null);
+                              setVerifiedMeterMeta(null);
                               setVerificationError("");
                             }
                           }}
@@ -2164,6 +2199,7 @@ export default function BillsPage({
                         resetAttemptIdempotencyKey();
                         setCustomerRef(e.target.value);
                         setVerifiedCustomerName(null);
+                        setVerifiedMeterMeta(null);
                         setVerificationError("");
                       }}
                     />
@@ -2175,6 +2211,18 @@ export default function BillsPage({
                   </div>
                   {verifiedCustomerName && (
                     <span className="verification-success-text animate-pop"><CheckCircle2 size={12} /> {verifiedCustomerName}</span>
+                  )}
+                  {selectedCategory === "electricity" && verifiedMeterMeta && (
+                    <div className="meter-meta-strip animate-pop">
+                      {verifiedMeterMeta.serviceBand && <span>Band {verifiedMeterMeta.serviceBand}</span>}
+                      {verifiedMeterMeta.accountType && <span>{verifiedMeterMeta.accountType}</span>}
+                      <span>Min ₦{effectiveElectricityMinimum.toLocaleString()}</span>
+                      {Number(verifiedMeterMeta.customerArrears) > 0 && (
+                        <span className="meter-arrears-warn">
+                          Arrears: ₦{Number(verifiedMeterMeta.customerArrears).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
                   )}
                   {verificationError && (
                     <span className="verification-error-text animate-pop"><AlertCircle size={12} /> {verificationError}</span>
@@ -2342,7 +2390,7 @@ export default function BillsPage({
                 <div className="form-group">
                   <label>
                     Amount (NGN)
-                    {selectedCategory === "electricity" ? ` · Min ₦${MIN_ELECTRICITY_AMOUNT.toLocaleString()}` : ""}
+                    {selectedCategory === "electricity" ? ` · Min ₦${effectiveElectricityMinimum.toLocaleString()}` : ""}
                   </label>
                   <div className="bills-input-wrap amount-wrap">
                     <span>₦</span>
@@ -2364,7 +2412,7 @@ export default function BillsPage({
 
                   {belowElectricityMinimum && (
                     <span className="verification-error-text animate-pop">
-                      <AlertCircle size={12} /> Minimum electricity purchase is ₦{MIN_ELECTRICITY_AMOUNT.toLocaleString()}.
+                      <AlertCircle size={12} /> Minimum electricity purchase for this meter is ₦{effectiveElectricityMinimum.toLocaleString()}.
                     </span>
                   )}
 
@@ -2775,6 +2823,10 @@ export default function BillsPage({
 
         .input-status-indicator { display: flex; align-items: center; justify-content: center; width: 20px; flex-shrink: 0; }
         .verified-icon-glow { color: #16a34a; }
+
+        .meter-meta-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+        .meter-meta-strip span { font-size: 10px; font-weight: 750; color: #5d3513; background: #faf4ed; border: 1px solid #e5d6c3; padding: 2px 7px; border-radius: 999px; }
+        .meter-meta-strip .meter-arrears-warn { color: #b45309; background: #fef3c7; border-color: #fde68a; }
 
         .amount-wrap span { font-size: 16px; font-weight: 850; color: #5d3513; }
         .amount-wrap input { font-size: 16px; font-weight: 800; color: #2b1b12; font-variant-numeric: tabular-nums; }
