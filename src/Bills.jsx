@@ -40,6 +40,9 @@ const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 const BILLS_ACTIVE_STATE_KEY = "cardnext_bills_active_state";
 const BILLS_CATALOG_CACHE_KEY = "cardnext_sogo_bills_catalog_cache";
 const MIN_ELECTRICITY_AMOUNT = 1000;
+const MIN_BETTING_AMOUNT = 1;
+const DEFAULT_EPIN_PACK_SIZE = 10;
+const DEFAULT_EPIN_MAX_PACKS = 5;
 
 const VERIFY_ENDPOINT_BY_SERVICE = {
   electricity: "/api/bills/electricity/verify-meter",
@@ -188,10 +191,27 @@ function normalizeCategoryId(rawId) {
   return key;
 }
 
+function extractStatusText(rawStatus) {
+  if (!rawStatus) return "";
+  if (typeof rawStatus === "object") {
+    return String(rawStatus.value ?? rawStatus.status ?? "").trim().toLowerCase();
+  }
+  return String(rawStatus).trim().toLowerCase();
+}
+
+function extractNumericAmount(rawAmount, fallback = 0) {
+  if (rawAmount && typeof rawAmount === "object") {
+    const nested = Number(String(rawAmount.raw ?? rawAmount.amount ?? fallback).replace(/[^\d.-]/g, ""));
+    return Number.isFinite(nested) ? nested : Number(fallback || 0);
+  }
+  const num = Number(String(rawAmount ?? fallback).replace(/[^\d.-]/g, ""));
+  return Number.isFinite(num) ? num : Number(fallback || 0);
+}
+
 function isItemActive(item) {
   if (!item || typeof item !== "object") return false;
   if (item.active === false || item.enabled === false || item.available === false) return false;
-  const status = String(item.status || item.state || "").trim().toLowerCase();
+  const status = extractStatusText(item.status ?? item.state);
   if (["inactive", "disabled", "unavailable", "suspended", "offline", "maintenance", "false"].includes(status)) {
     return false;
   }
@@ -247,7 +267,9 @@ function normalizeLiveCategories(rawCategories) {
           ? rawCat.requiresCustomerRef
           : defaults.requiresCustomerRef,
       refLabel: String(rawCat.refLabel || defaults.refLabel),
-      minRefLength: Number(rawCat.minRefLength ?? defaults.minRefLength),
+      minRefLength: Number.isFinite(Number(rawCat.minRefLength))
+        ? Number(rawCat.minRefLength)
+        : defaults.minRefLength,
       hasMeterType: id === "electricity" || Boolean(rawCat.hasMeterType ?? defaults.hasMeterType)
     });
   }
@@ -309,8 +331,7 @@ function writePersistedBillsSelection(categoryId, providerId) {
 }
 
 const quickAmounts = [1000, 2000, 5000, 10000, 20000];
-const epinDenominations = [50, 100, 200, 500, 1000];
-const epinQuantities = [1, 2, 3, 4, 5];
+const epinDenominations = [100, 200, 500, 1000];
 
 const DATA_BUCKET_META = [
   { id: "daily", label: "Daily Plans" },
@@ -365,14 +386,46 @@ function detectAirtimeNetwork(value) {
 function readRecentAirtimeNumbers() {
   try {
     const value = JSON.parse(localStorage.getItem(AIRTIME_RECENTS_KEY) || "[]");
-    return Array.isArray(value) ? value : [];
-  } catch { return []; }
+    if (!Array.isArray(value)) return [];
+    const seen = new Set();
+    return value
+      .map(item => {
+        const phone = normalizeNigerianPhone(item?.phone);
+        const network = String(item?.network || detectAirtimeNetwork(phone) || "").trim().toLowerCase();
+        if (phone.length !== 11 || !network || seen.has(phone)) return null;
+        seen.add(phone);
+        return { phone, network };
+      })
+      .filter(Boolean)
+      .slice(0, 12);
+  } catch {
+    return [];
+  }
 }
 
 function formatNigerianPhone(value) {
   const digits = normalizeNigerianPhone(value);
   if (digits.length === 11) return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7)}`;
   return digits;
+}
+
+function normalizeEpinStockState(payload) {
+  const root =
+    payload?.stock && typeof payload.stock === "object"
+      ? payload
+      : payload?.data && typeof payload.data === "object"
+        ? payload.data
+        : {};
+  const stockMap = root.stock && typeof root.stock === "object" ? root.stock : {};
+  const packSize = Number(root.pack_size ?? root.packSize);
+  const maxPacks = Number(root.max_packs_per_transaction ?? root.maxPacksPerTransaction);
+
+  return {
+    stock: stockMap,
+    pack_size: Number.isFinite(packSize) && packSize > 0 ? Math.floor(packSize) : DEFAULT_EPIN_PACK_SIZE,
+    max_packs_per_transaction:
+      Number.isFinite(maxPacks) && maxPacks > 0 ? Math.floor(maxPacks) : DEFAULT_EPIN_MAX_PACKS
+  };
 }
 
 function normalizeDataPlansResponse(payload, fallbackNetwork) {
@@ -451,14 +504,6 @@ function normalizeDataPlansResponse(payload, fallbackNetwork) {
         combinedText.includes("1 week")
       ) {
         bucket = "weekly";
-      } else if (
-        combinedText.includes("30 days") ||
-        combinedText.includes("monthly") ||
-        combinedText.includes("1 month") ||
-        combinedText.includes("60 days") ||
-        combinedText.includes("90 days")
-      ) {
-        bucket = "monthly";
       }
 
       return {
@@ -548,14 +593,14 @@ function normalizeCatalogPlansResponse(payload, fallbackProvider) {
 }
 
 function normalizeBillStatus(rawStatus, pendingFlag = false) {
-  const s = String(rawStatus || "").trim().toLowerCase();
+  const s = extractStatusText(rawStatus);
   if (s === "refunded") return "REFUNDED";
   if (s === "failed" || s === "reversed" || s === "error" || s === "cancelled") return "FAILED";
   if (s === "completed" || s === "success" || s === "successful" || s === "settled") return "COMPLETED";
   if (pendingFlag || s === "processing" || s === "pending" || s === "queued" || s === "in_progress") {
     return "PROCESSING";
   }
-  return rawStatus ? String(rawStatus).toUpperCase() : "COMPLETED";
+  return s ? s.toUpperCase() : "COMPLETED";
 }
 
 function isTerminalBillStatus(status) {
@@ -577,41 +622,153 @@ function parseTxMetadata(rawMeta) {
   if (typeof rawMeta === "object") return rawMeta;
   try {
     return JSON.parse(rawMeta);
-  } catch (_) {
+  } catch {
     return {};
   }
 }
 
 function normalizeStringList(val) {
-  if (Array.isArray(val)) return val.map(v => String(v || "").trim()).filter(Boolean);
+  if (!val) return [];
+  if (Array.isArray(val)) {
+    return val
+      .map(v => {
+        if (typeof v === "string") return v.trim();
+        if (v && typeof v === "object") {
+          return String(v.pin || v.exam_pin || v.voucher_pin || v.token || v.code || v.serial || "").trim();
+        }
+        return "";
+      })
+      .filter(Boolean);
+  }
   if (typeof val === "string" && val.trim()) {
     return val.split(/[\n,;]+/).map(v => v.trim()).filter(Boolean);
   }
+  if (typeof val === "object") {
+    const nested = val.pin || val.exam_pin || val.voucher_pin || val.token || val.code;
+    return nested ? [String(nested).trim()] : [];
+  }
   return [];
+}
+
+function pickFirstNonEmpty(containers, keys) {
+  for (const c of containers) {
+    if (!c || typeof c !== "object") continue;
+    for (const k of keys) {
+      const v = c[k];
+      if (v !== undefined && v !== null && String(v).trim() !== "") {
+        return String(v).trim();
+      }
+    }
+  }
+  return "";
+}
+
+function sanitizeVoucherId(raw) {
+  const cleaned = String(raw || "").trim();
+  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(cleaned)) return "";
+  return cleaned;
+}
+
+function extractEpinCardsFromRecord(record, meta = {}) {
+  const gw = parseTxMetadata(record?.gateway_response);
+  const gwData = gw?.data && typeof gw.data === "object" ? gw.data : {};
+  const gwTx = gw?.transaction && typeof gw.transaction === "object" ? gw.transaction : {};
+  const containers = [record, meta, gw, gwData, gwTx, gwTx?.metadata, gwData?.metadata];
+
+  const rawCards = [];
+  for (const c of containers) {
+    if (c && typeof c === "object" && Array.isArray(c.epin_cards)) {
+      rawCards.push(...c.epin_cards);
+    }
+  }
+
+  const seen = new Set();
+  const normalized = [];
+  for (let i = 0; i < rawCards.length; i += 1) {
+    const card = rawCards[i];
+    if (!card || typeof card !== "object") continue;
+    const rawId = String(card.id || card.voucher_id || "").trim();
+    const safeId = sanitizeVoucherId(rawId);
+    const dedupeKey = safeId || rawId || `pack-${i}`;
+    if (!dedupeKey || seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const imageUrl = String(card.image_url || card.imageUrl || "").trim();
+    const safeImageUrl = /^data:image\/(webp|png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/i.test(imageUrl)
+      ? imageUrl
+      : "";
+    const downloadUrl = String(card.download_url || card.downloadUrl || "").trim();
+
+    normalized.push({
+      id: safeId || "",
+      displayId: rawId || `pack-${i}`,
+      network: String(card.network || "").trim().toUpperCase(),
+      denomination: Number(card.denomination || 0),
+      piecesCount: Number(card.pieces_count ?? card.piecesCount ?? DEFAULT_EPIN_PACK_SIZE),
+      imageUrl: safeImageUrl,
+      downloadUrl
+    });
+  }
+
+  return normalized;
 }
 
 function extractBillCodesFromRecord(record, meta = {}) {
   const gw = parseTxMetadata(record?.gateway_response);
   const gwData = gw?.data && typeof gw.data === "object" ? gw.data : {};
+  const gwTx = gw?.transaction && typeof gw.transaction === "object" ? gw.transaction : {};
+  const gwReceipt = gw?.receipt && typeof gw.receipt === "object" ? gw.receipt : {};
+  const containers = [record, meta, gw, gwData, gwTx, gwReceipt];
+
   const tokens = Array.from(new Set([
     ...normalizeStringList(record?.tokens),
     ...normalizeStringList(meta.tokens),
+    ...normalizeStringList(meta.electricity_token),
     ...normalizeStringList(meta.token),
     ...normalizeStringList(gw.token),
     ...normalizeStringList(gw.electricity_token),
     ...normalizeStringList(gwData.token),
-    ...normalizeStringList(gwData.electricity_token)
+    ...normalizeStringList(gwData.electricity_token),
+    ...normalizeStringList(gwReceipt.token),
+    ...normalizeStringList(gwReceipt.electricity_token)
   ]));
+
   const pins = Array.from(new Set([
     ...normalizeStringList(record?.pins),
+    ...normalizeStringList(record?.education_exam_pins),
     ...normalizeStringList(meta.pins),
+    ...normalizeStringList(meta.education_exam_pins),
+    ...normalizeStringList(meta.educationExamPins),
     ...normalizeStringList(meta.pin),
     ...normalizeStringList(gw.pin),
     ...normalizeStringList(gw.voucher_pin),
+    ...normalizeStringList(gw.education_exam_pins),
     ...normalizeStringList(gwData.pin),
-    ...normalizeStringList(gwData.voucher_pin)
+    ...normalizeStringList(gwData.voucher_pin),
+    ...normalizeStringList(gwData.education_exam_pins),
+    ...normalizeStringList(gwTx.education_exam_pins)
   ]));
-  return { tokens, pins };
+
+  const epinCards = extractEpinCardsFromRecord(record, meta);
+
+  const delivery = {
+    electricityUnits: pickFirstNonEmpty(containers, ["electricity_units", "electricityUnits", "units"]),
+    kct1: pickFirstNonEmpty(containers, ["kct1", "kct_1"]),
+    kct2: pickFirstNonEmpty(containers, ["kct2", "kct_2"]),
+    vatAmount: pickFirstNonEmpty(containers, ["vat_amount", "vatAmount"]),
+    electricityValue: pickFirstNonEmpty(containers, ["electricity_value", "electricityValue"]),
+    tariffRate: pickFirstNonEmpty(containers, ["tariff_rate", "tariffRate"]),
+    debtAmount: pickFirstNonEmpty(containers, ["debt_amount", "debtAmount"]),
+    debtAmountPaid: pickFirstNonEmpty(containers, ["debt_amount_paid", "debtAmountPaid"]),
+    debtRemaining: pickFirstNonEmpty(containers, ["debt_remaining", "debtRemaining"]),
+    freeUnits: pickFirstNonEmpty(containers, ["free_units", "freeUnits"]),
+    refundUnits: pickFirstNonEmpty(containers, ["refund_units", "refundUnits"]),
+    customerName: pickFirstNonEmpty(containers, ["customer_name", "customerName"]),
+    address: pickFirstNonEmpty(containers, ["address"]),
+    disco: pickFirstNonEmpty(containers, ["disco"])
+  };
+
+  return { tokens, pins, epinCards, delivery };
 }
 
 function getTxKey(tx, idx) {
@@ -680,7 +837,7 @@ export default function BillsPage({
   const resolvedUserId = isGuest ? null : readStoredUserId(currentUser);
 
   const formatBillAmount = useCallback((amountInNGN, options = {}) => {
-    const numeric = Number(amountInNGN || 0);
+    const numeric = extractNumericAmount(amountInNGN, 0);
     if (typeof formatDisplayCurrency === "function" && globalCurrency) {
       return formatDisplayCurrency(numeric, globalCurrency, options);
     }
@@ -716,6 +873,7 @@ export default function BillsPage({
   const [amount, setAmount] = useState("");
   const [meterType, setMeterType] = useState("prepaid");
   const [subscriptionType, setSubscriptionType] = useState("renew");
+  const [educationServiceType, setEducationServiceType] = useState("result_checker");
 
   // Data bundle catalog state
   const [dataPlans, setDataPlans] = useState([]);
@@ -730,7 +888,7 @@ export default function BillsPage({
   const [servicePlansError, setServicePlansError] = useState("");
   const [selectedServicePlan, setSelectedServicePlan] = useState(null);
 
-  // ePIN pack state (10 pieces per pack * quantity * denomination)
+  // ePIN pack state (pack_size pieces per pack * quantity * denomination)
   const [epinDenom, setEpinDenom] = useState(200);
   const [epinQty, setEpinQty] = useState(1);
 
@@ -743,6 +901,7 @@ export default function BillsPage({
   const [verifiedCustomerName, setVerifiedCustomerName] = useState(null);
   const [verifiedMeterMeta, setVerifiedMeterMeta] = useState(null);
   const [verificationError, setVerificationError] = useState("");
+  const [rateLimitCooldownUntil, setRateLimitCooldownUntil] = useState(0);
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
@@ -750,7 +909,9 @@ export default function BillsPage({
   const [settledNotice, setSettledNotice] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [copiedCode, setCopiedCode] = useState("");
-  const [voucherImageUrl, setVoucherImageUrl] = useState("");
+  const [voucherImagesById, setVoucherImagesById] = useState({});
+  const [loadingVoucherId, setLoadingVoucherId] = useState("");
+  const [voucherImageError, setVoucherImageError] = useState("");
 
   const [openSummaryKey, setOpenSummaryKey] = useState(null);
   const [downloadedInvoiceKey, setDownloadedInvoiceKey] = useState("");
@@ -762,7 +923,36 @@ export default function BillsPage({
   const userIdRef = useRef(userId);
   const purchaseIdempotencyKeyRef = useRef("");
   const pollTimerRef = useRef(null);
+  const copyTimerRef = useRef(null);
+  const voucherImagesRef = useRef({});
   const mountedRef = useRef(true);
+
+  const epinPackSize = epinStock?.pack_size || DEFAULT_EPIN_PACK_SIZE;
+  const epinMaxPacks = epinStock?.max_packs_per_transaction || DEFAULT_EPIN_MAX_PACKS;
+  const epinQuantities = useMemo(
+    () => Array.from({ length: Math.max(1, epinMaxPacks) }, (_, idx) => idx + 1),
+    [epinMaxPacks]
+  );
+
+  const selectedEpinAvailablePacks = useMemo(() => {
+    if (selectedCategory !== "epin" || !selectedProvider?.id || !epinStock?.stock) return null;
+    const netStock = epinStock.stock[String(selectedProvider.id).toUpperCase()];
+    if (!netStock || typeof netStock !== "object") return null;
+    const raw = netStock[String(epinDenom)];
+    if (raw === undefined || raw === null) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : null;
+  }, [selectedCategory, selectedProvider?.id, epinStock, epinDenom]);
+
+  useEffect(() => {
+    if (epinQty > epinMaxPacks) {
+      setEpinQty(epinMaxPacks);
+    }
+  }, [epinQty, epinMaxPacks]);
+
+  useEffect(() => {
+    voucherImagesRef.current = voucherImagesById;
+  }, [voucherImagesById]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -772,6 +962,14 @@ export default function BillsPage({
         clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      Object.values(voucherImagesRef.current).forEach(url => {
+        if (url) URL.revokeObjectURL(url);
+      });
+      voucherImagesRef.current = {};
     };
   }, []);
 
@@ -787,6 +985,17 @@ export default function BillsPage({
     }
   }, []);
 
+  const clearVoucherImages = useCallback(() => {
+    const currentUrls = Object.values(voucherImagesRef.current);
+    voucherImagesRef.current = {};
+    setVoucherImagesById({});
+    currentUrls.forEach(url => {
+      if (url) URL.revokeObjectURL(url);
+    });
+    setVoucherImageError("");
+    setLoadingVoucherId("");
+  }, []);
+
   const resetAttemptIdempotencyKey = useCallback(() => {
     purchaseIdempotencyKeyRef.current = "";
   }, []);
@@ -795,44 +1004,80 @@ export default function BillsPage({
     if (!val) return;
     try {
       await navigator.clipboard.writeText(String(val));
+      if (!mountedRef.current) return;
       setCopiedCode(String(val));
-      setTimeout(() => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setCopiedCode("");
       }, 2000);
     } catch {}
   }, []);
 
-  const fetchVoucherImage = useCallback(async (voucherId) => {
+  const fetchVoucherImage = useCallback(async (rawVoucherId, { download = false } = {}) => {
+    const voucherId = sanitizeVoucherId(rawVoucherId);
     if (!voucherId || isGuest) return;
+    if (!download && voucherImagesRef.current[voucherId]) return;
+
+    setLoadingVoucherId(voucherId);
+    setVoucherImageError("");
     try {
+      const query = download ? "?download=1" : "";
       const res = await fetch(
-        `${API_BASE}/api/bills/epin/vouchers/${encodeURIComponent(voucherId)}/image`,
+        `${API_BASE}/api/bills/epin/vouchers/${encodeURIComponent(voucherId)}/image${query}`,
         { headers: buildAuthHeaders(currentUserRef.current) }
       );
-      if (!res.ok) return;
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(errBody?.message || "Voucher image unavailable.");
+      }
       const blob = await res.blob();
+      if (!mountedRef.current) return;
       const url = URL.createObjectURL(blob);
-      setVoucherImageUrl(prev => {
-        if (prev) URL.revokeObjectURL(prev);
-        return url;
-      });
-    } catch {}
+
+      const previousUrl = voucherImagesRef.current[voucherId];
+      voucherImagesRef.current = { ...voucherImagesRef.current, [voucherId]: url };
+      setVoucherImagesById(prev => ({ ...prev, [voucherId]: url }));
+      if (previousUrl && previousUrl !== url) {
+        URL.revokeObjectURL(previousUrl);
+      }
+
+      if (download) {
+        const link = document.createElement("a");
+        const ext = blob.type.includes("png") ? "png" : blob.type.includes("jpeg") ? "jpg" : "webp";
+        link.href = url;
+        link.download = `CardNEXT-ePIN-${voucherId}.${ext}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setVoucherImageError(err?.message || "Unable to load voucher image.");
+      }
+    } finally {
+      if (mountedRef.current) setLoadingVoucherId("");
+    }
   }, [isGuest]);
 
-  useEffect(() => {
-    return () => {
-      if (voucherImageUrl) URL.revokeObjectURL(voucherImageUrl);
-    };
-  }, [voucherImageUrl]);
+  const refreshEpinStock = useCallback(async ({ forceRefresh = false, signal } = {}) => {
+    try {
+      const query = forceRefresh ? "?refresh=1" : "";
+      const stockRes = await fetch(`${API_BASE}/api/bills/epin-stock${query}`, { signal });
+      if (!stockRes?.ok) return;
+      const stockBody = await stockRes.json().catch(() => null);
+      if (stockBody && mountedRef.current && !signal?.aborted) {
+        setEpinStock(normalizeEpinStockState(stockBody));
+      }
+    } catch {}
+  }, []);
 
   const syncLiveCatalogFromSogo = useCallback(async ({ forceRefresh = false, signal } = {}) => {
     setIsLoadingCatalog(prev => (billCategoriesRef.current.length === 0 ? true : prev));
     try {
       const query = forceRefresh ? "?refresh=1" : "";
-      const [res, discountRes, stockRes] = await Promise.all([
+      const [res, discountRes] = await Promise.all([
         fetch(`${API_BASE}/api/bills/catalog${query}`, { signal }),
-        fetch(`${API_BASE}/api/bills/discount-rates`, { signal }).catch(() => null),
-        fetch(`${API_BASE}/api/bills/epin-stock`, { signal }).catch(() => null)
+        fetch(`${API_BASE}/api/bills/discount-rates`, { signal }).catch(() => null)
       ]);
       const body = await res.json().catch(() => null);
       if (!res.ok || !body?.success) {
@@ -841,14 +1086,16 @@ export default function BillsPage({
 
       if (discountRes?.ok) {
         const discountBody = await discountRes.json().catch(() => null);
-        if (discountBody?.data) setDiscountRates(discountBody.data);
-      }
-      if (stockRes?.ok) {
-        const stockBody = await stockRes.json().catch(() => null);
-        if (stockBody?.data) setEpinStock(stockBody.data);
+        if (discountBody?.data && mountedRef.current && !signal?.aborted) {
+          setDiscountRates(discountBody.data);
+        }
       }
 
+      await refreshEpinStock({ forceRefresh, signal });
+
       const liveCats = normalizeLiveCategories(body.categories);
+      if (!mountedRef.current || signal?.aborted) return;
+
       setBillCategories(liveCats);
       writeCachedCatalog(liveCats);
       setCatalogError(liveCats.length === 0 ? "No active bill services are currently available." : "");
@@ -871,17 +1118,17 @@ export default function BillsPage({
         return matchedCat;
       });
     } catch (err) {
-      if (err.name === "AbortError") return;
+      if (err?.name === "AbortError") return;
       console.error("Failed to sync bills catalog:", err);
-      if (billCategoriesRef.current.length === 0) {
-        setCatalogError(err.message || "Unable to load live services.");
+      if (mountedRef.current && billCategoriesRef.current.length === 0) {
+        setCatalogError(err?.message || "Unable to load live services.");
       }
     } finally {
       if (!signal?.aborted && mountedRef.current) {
         setIsLoadingCatalog(false);
       }
     }
-  }, []);
+  }, [refreshEpinStock]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -959,7 +1206,10 @@ export default function BillsPage({
     const normalized = normalizeNigerianPhone(phone);
     if (normalized.length !== 11 || !networkId) return;
     setRecentAirtimeNumbers(previous => {
-      const next = [{ phone: normalized, network: networkId }, ...previous.filter(item => normalizeNigerianPhone(item.phone) !== normalized)].slice(0, 12);
+      const next = [
+        { phone: normalized, network: networkId },
+        ...previous.filter(item => normalizeNigerianPhone(item.phone) !== normalized)
+      ].slice(0, 12);
       try { localStorage.setItem(AIRTIME_RECENTS_KEY, JSON.stringify(next)); } catch {}
       return next;
     });
@@ -967,8 +1217,8 @@ export default function BillsPage({
 
   useEffect(() => {
     if (selectedCategory !== "epin") return;
-    setAmount(String(epinDenom * 10 * epinQty));
-  }, [selectedCategory, epinDenom, epinQty]);
+    setAmount(String(epinDenom * epinPackSize * epinQty));
+  }, [selectedCategory, epinDenom, epinPackSize, epinQty]);
 
   useEffect(() => {
     if (selectedCategory !== "data" || !selectedProvider?.id) return;
@@ -992,6 +1242,7 @@ export default function BillsPage({
         return body;
       })
       .then(body => {
+        if (controller.signal.aborted || !mountedRef.current) return;
         const parsed = normalizeDataPlansResponse(body, providerId);
         setDataPlans(parsed);
         if (parsed.length === 0) {
@@ -999,10 +1250,10 @@ export default function BillsPage({
         }
       })
       .catch(err => {
-        if (err.name === "AbortError") return;
+        if (err?.name === "AbortError" || !mountedRef.current) return;
         console.error("Failed to load data plans:", err);
         setDataPlans([]);
-        setDataPlansError(err.message || "Could not load data bundles.");
+        setDataPlansError(err?.message || "Could not load data bundles.");
       })
       .finally(() => {
         if (!controller.signal.aborted && mountedRef.current) {
@@ -1022,9 +1273,13 @@ export default function BillsPage({
     }
 
     const controller = new AbortController();
+    const queryParams = new URLSearchParams({ provider: selectedProvider.id });
+    if (selectedCategory === "education" && selectedProvider.id === "waec") {
+      queryParams.set("service_type", educationServiceType);
+    }
     const endpoint = selectedCategory === "tv"
-      ? `${API_BASE}/api/bills/cable-packages?provider=${encodeURIComponent(selectedProvider.id)}`
-      : `${API_BASE}/api/bills/education-plans?provider=${encodeURIComponent(selectedProvider.id)}`;
+      ? `${API_BASE}/api/bills/cable-packages?${queryParams.toString()}`
+      : `${API_BASE}/api/bills/education-plans?${queryParams.toString()}`;
 
     setIsLoadingServicePlans(true);
     setServicePlansError("");
@@ -1040,6 +1295,7 @@ export default function BillsPage({
         return body;
       })
       .then(body => {
+        if (controller.signal.aborted || !mountedRef.current) return;
         const parsed = normalizeCatalogPlansResponse(body, selectedProvider.id);
         setServicePlans(parsed);
         if (parsed.length === 0) {
@@ -1047,10 +1303,10 @@ export default function BillsPage({
         }
       })
       .catch(err => {
-        if (err.name === "AbortError") return;
+        if (err?.name === "AbortError" || !mountedRef.current) return;
         console.error("Failed to load service plans:", err);
         setServicePlans([]);
-        setServicePlansError(err.message || "Could not load plans; enter amount manually.");
+        setServicePlansError(err?.message || "Could not load plans; enter amount manually.");
       })
       .finally(() => {
         if (!controller.signal.aborted && mountedRef.current) {
@@ -1059,7 +1315,7 @@ export default function BillsPage({
       });
 
     return () => controller.abort();
-  }, [selectedCategory, selectedProvider?.id, selectedProvider?.name]);
+  }, [selectedCategory, selectedProvider?.id, selectedProvider?.name, educationServiceType]);
 
   const groupedDataPlans = useMemo(() => {
     const buckets = {
@@ -1095,6 +1351,7 @@ export default function BillsPage({
     setVerifiedCustomerName(null);
     setVerifiedMeterMeta(null);
     setVerificationError("");
+    setRateLimitCooldownUntil(0);
   };
 
   const chooseDataNetwork = (networkId) => {
@@ -1108,6 +1365,7 @@ export default function BillsPage({
     setVerifiedCustomerName(null);
     setVerifiedMeterMeta(null);
     setVerificationError("");
+    setRateLimitCooldownUntil(0);
   };
 
   const handleDataNumberChange = (value) => {
@@ -1118,6 +1376,7 @@ export default function BillsPage({
     setVerifiedCustomerName(null);
     setVerifiedMeterMeta(null);
     setVerificationError("");
+    setRateLimitCooldownUntil(0);
     setErrorMessage("");
     const detected = detectAirtimeNetwork(normalized);
     const provider = detected
@@ -1139,6 +1398,7 @@ export default function BillsPage({
     setVerifiedCustomerName(null);
     setVerifiedMeterMeta(null);
     setVerificationError("");
+    setRateLimitCooldownUntil(0);
     setErrorMessage("");
     const detected = detectAirtimeNetwork(normalized);
     if (detected && !airtimeNetworkManuallySelected) {
@@ -1160,6 +1420,7 @@ export default function BillsPage({
     setVerifiedCustomerName(null);
     setVerifiedMeterMeta(null);
     setVerificationError("");
+    setRateLimitCooldownUntil(0);
     setErrorMessage("");
   };
 
@@ -1214,10 +1475,14 @@ export default function BillsPage({
       const balanceData = balanceRes.ok ? await balanceRes.json().catch(() => null) : null;
       const billHistData = billHistRes.ok ? await billHistRes.json().catch(() => null) : null;
 
+      if (!mountedRef.current || signal?.aborted) return;
+
       if (balanceData?.success && balanceData.walletBalance !== undefined) {
         const parsedBal = Number(balanceData.walletBalance || 0);
-        setWalletBalance(parsedBal);
-        syncWalletBalanceCache(parsedBal);
+        if (Number.isFinite(parsedBal)) {
+          setWalletBalance(parsedBal);
+          syncWalletBalanceCache(parsedBal);
+        }
       }
 
       const filterFn = isBillsPageTransactionRef.current;
@@ -1235,12 +1500,12 @@ export default function BillsPage({
           signal
         });
         const txData = txRes.ok ? await txRes.json().catch(() => null) : null;
-        if (txData?.success && Array.isArray(txData.transactions)) {
+        if (mountedRef.current && !signal?.aborted && txData?.success && Array.isArray(txData.transactions)) {
           setRecentBills(txData.transactions.filter(filterFn));
         }
       }
     } catch (err) {
-      if (err.name !== "AbortError") {
+      if (err?.name !== "AbortError") {
         console.error("Failed to sync wallet data:", err);
       }
     } finally {
@@ -1270,21 +1535,27 @@ export default function BillsPage({
         const extracted = extractBillCodesFromRecord({
           ...txPayload,
           tokens: body?.tokens ?? txPayload?.tokens,
-          pins: body?.pins ?? txPayload?.pins
+          pins: body?.pins ?? txPayload?.pins,
+          epin_cards: body?.epin_cards ?? txPayload?.epin_cards,
+          education_exam_pins: body?.education_exam_pins ?? txPayload?.education_exam_pins
         }, prevMeta);
-        const voucherId = String(prevMeta.voucherId || txPayload?.voucherId || "").trim();
+        const voucherId = sanitizeVoucherId(prevMeta.voucherId || txPayload?.voucherId || extracted.epinCards[0]?.id || "");
         const mergedMeta = {
           ...prevMeta,
           ...(extracted.tokens.length ? { tokens: extracted.tokens } : {}),
           ...(extracted.pins.length ? { pins: extracted.pins } : {}),
+          ...(extracted.epinCards.length ? { epin_cards: extracted.epinCards } : {}),
+          ...(body?.education_exam_pins ? { education_exam_pins: body.education_exam_pins } : {}),
           ...(voucherId ? { voucherId } : {})
         };
         const updatedRecord = {
           ...txPayload,
           reference,
+          amount: extractNumericAmount(txPayload.amount, 0),
           status: nextStatus,
           tokens: extracted.tokens,
           pins: extracted.pins,
+          epin_cards: extracted.epinCards,
           metadata: mergedMeta
         };
 
@@ -1293,13 +1564,23 @@ export default function BillsPage({
           setSettledNotice("Provider refunded this transaction back to your wallet.");
         } else if (nextStatus === "FAILED") {
           setSettledNotice("Provider reported this transaction as failed.");
+        } else if (nextStatus === "COMPLETED" && extracted.epinCards.length > 0) {
+          setSettledNotice("ePIN voucher packs delivered and transaction confirmed.");
         } else if (nextStatus === "COMPLETED" && extracted.tokens.length > 0) {
           setSettledNotice("Token delivered and transaction confirmed.");
+        } else if (nextStatus === "COMPLETED" && extracted.pins.length > 0) {
+          setSettledNotice("Exam PIN delivered and transaction confirmed.");
         }
-        setRecentBills(prev =>
-          prev.map(item => (item.reference === reference ? { ...item, ...updatedRecord } : item))
-        );
-        if (voucherId) fetchVoucherImage(voucherId);
+        setRecentBills(prev => {
+          const exists = prev.some(item => item.reference === reference);
+          if (exists) {
+            return prev.map(item => (item.reference === reference ? { ...item, ...updatedRecord } : item));
+          }
+          return prev;
+        });
+        if (voucherId && !extracted.epinCards.some(c => c.imageUrl)) {
+          fetchVoucherImage(voucherId);
+        }
 
         if (isTerminalBillStatus(nextStatus)) {
           await fetchWalletAndTransactions(targetUserId);
@@ -1310,6 +1591,7 @@ export default function BillsPage({
       console.error("Transaction poll error:", err);
     }
 
+    if (!mountedRef.current) return;
     pollTimerRef.current = setTimeout(() => {
       pollTransactionReference(reference, targetUserId, attempt + 1);
     }, 3000);
@@ -1317,6 +1599,8 @@ export default function BillsPage({
 
   useEffect(() => {
     if (isGuest) {
+      stopPollingReference();
+      clearVoucherImages();
       setUserId(null);
       setWalletBalance(0);
       setRecentBills([]);
@@ -1336,7 +1620,7 @@ export default function BillsPage({
     const controller = new AbortController();
     fetchWalletAndTransactions(activeUserId, controller.signal);
     return () => controller.abort();
-  }, [isGuest, resolvedUserId, fetchWalletAndTransactions]);
+  }, [isGuest, resolvedUserId, fetchWalletAndTransactions, stopPollingReference, clearVoucherImages]);
 
   useEffect(() => {
     if (!historyDropdownOpen || isGuest || !userId) return;
@@ -1347,7 +1631,11 @@ export default function BillsPage({
   }, [historyDropdownOpen, isGuest, userId, recentBills, pollTransactionReference]);
 
   useEffect(() => {
-    if (!activeCategoryObj?.requiresCustomerRef || !selectedProvider?.id) {
+    const needsVerification =
+      activeCategoryObj?.requiresCustomerRef &&
+      !(selectedCategory === "education" && selectedProvider?.id === "waec");
+
+    if (!needsVerification || !selectedProvider?.id) {
       setIsVerifying(false);
       setVerifiedCustomerName(null);
       setVerifiedMeterMeta(null);
@@ -1371,6 +1659,10 @@ export default function BillsPage({
       return;
     }
 
+    if (Date.now() < rateLimitCooldownUntil) {
+      return;
+    }
+
     const currentSeq = ++verifySeqRef.current;
     const controller = new AbortController();
 
@@ -1384,26 +1676,32 @@ export default function BillsPage({
         const endpoint = VERIFY_ENDPOINT_BY_SERVICE[selectedCategory] || "/api/bills/verify";
         const response = await fetch(`${API_BASE}${endpoint}`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: buildAuthHeaders(currentUserRef.current, { "Content-Type": "application/json" }),
           signal: controller.signal,
           body: JSON.stringify({
             serviceType: selectedCategory,
             provider: selectedProvider.id,
             customerId: trimmed,
+            account_id: trimmed,
             meterType
           })
         });
         const result = await response.json().catch(() => null);
-        if (currentSeq !== verifySeqRef.current) return;
+        if (currentSeq !== verifySeqRef.current || !mountedRef.current) return;
 
         if (response.ok && result?.success && result?.verified !== false) {
+          const validation = result.validation || {};
           const data = result.data || {};
-          setVerifiedCustomerName(
+          const resolvedName =
+            validation.name ||
+            validation.username ||
             data.customerName ||
             data.name ||
             data.customer_name ||
-            "Verified Subscriber Account"
-          );
+            "Verified Subscriber Account";
+
+          setVerifiedCustomerName(resolvedName);
+
           if (selectedCategory === "electricity") {
             setVerifiedMeterMeta({
               minimumPurchaseAmount:
@@ -1414,19 +1712,47 @@ export default function BillsPage({
               accountType: data.accountType || data.account_type || null,
               address: data.address || null
             });
+          } else if (selectedCategory === "bet_funding") {
+            const rawMinPayable =
+              validation.min_payable_amount ??
+              validation.minPayableAmount ??
+              data.min_payable_amount ??
+              data.minimumPurchaseAmount ??
+              null;
+            const parsedMinPayable =
+              rawMinPayable !== null && rawMinPayable !== undefined && Number.isFinite(Number(rawMinPayable))
+                ? Number(rawMinPayable)
+                : null;
+
+            setVerifiedMeterMeta({
+              minimumPurchaseAmount: parsedMinPayable,
+              providerLabel: validation.provider_label || data.provider_label || selectedProvider.name,
+              accountIdentifier: validation.account_identifier || data.account_identifier || trimmed,
+              username: validation.username ?? data.username ?? null
+            });
           }
+
           if (selectedCategory === "airtime" || selectedCategory === "data") {
             saveRecentAirtimeNumber(trimmed, selectedProvider.id);
           }
         } else {
-          setVerificationError(result?.message || "Could not verify subscriber or meter details.");
+          if (response.status === 429) {
+            const retryAfterSec = Number(response.headers.get("Retry-After") || 15);
+            const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : 15000;
+            setRateLimitCooldownUntil(Date.now() + waitMs);
+            setVerificationError("Too many verification requests. Please wait a moment and try again.");
+          } else if (response.status === 422) {
+            setVerificationError(result?.message || "Account could not be verified. Check the ID and try again.");
+          } else {
+            setVerificationError(result?.message || "Could not verify subscriber or meter details.");
+          }
         }
       } catch (err) {
-        if (err.name === "AbortError" || currentSeq !== verifySeqRef.current) return;
+        if (err?.name === "AbortError" || currentSeq !== verifySeqRef.current || !mountedRef.current) return;
         console.error("Verification error:", err);
         setVerificationError("Unable to reach verification service.");
       } finally {
-        if (currentSeq === verifySeqRef.current) {
+        if (currentSeq === verifySeqRef.current && mountedRef.current) {
           setIsVerifying(false);
         }
       }
@@ -1436,11 +1762,22 @@ export default function BillsPage({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [customerRef, selectedCategory, selectedProvider, meterType, activeCategoryObj, saveRecentAirtimeNumber, airtimeNetworkManuallySelected]);
+  }, [
+    customerRef,
+    selectedCategory,
+    selectedProvider,
+    meterType,
+    activeCategoryObj,
+    saveRecentAirtimeNumber,
+    airtimeNetworkManuallySelected,
+    rateLimitCooldownUntil
+  ]);
 
   const handleCategoryChange = (catId) => {
     const catObj = billServiceMap.get(catId);
     if (!catObj || !catObj.providers.length) return;
+    stopPollingReference();
+    clearVoucherImages();
     verifySeqRef.current += 1;
     resetAttemptIdempotencyKey();
     setSelectedCategory(catId);
@@ -1449,17 +1786,22 @@ export default function BillsPage({
     setSelectedProvider(nextProvider);
     writePersistedBillsSelection(catObj.id, nextProvider.id);
     setCustomerRef("");
-    setAmount(catId === "epin" ? String(epinDenom * 10 * epinQty) : "");
+    setAmount(catId === "epin" ? String(epinDenom * epinPackSize * epinQty) : "");
     setSelectedDataPlan(null);
     setSelectedServicePlan(null);
     setPlanFilterBucket("all");
     setSubscriptionType("renew");
+    setEducationServiceType(nextProvider.id === "jamb" ? "jamb" : "result_checker");
     setAirtimeNetworkManuallySelected(false);
     setIsVerifying(false);
     setVerifiedCustomerName(null);
     setVerifiedMeterMeta(null);
     setVerificationError("");
+    setRateLimitCooldownUntil(0);
     setErrorMessage("");
+    if (catId === "epin") {
+      refreshEpinStock({ forceRefresh: true });
+    }
   };
 
   const handleSelectServicePlan = (plan) => {
@@ -1473,6 +1815,12 @@ export default function BillsPage({
     const meterMin = Number(verifiedMeterMeta?.minimumPurchaseAmount || 0);
     return Math.max(MIN_ELECTRICITY_AMOUNT, Number.isFinite(meterMin) ? meterMin : 0);
   }, [verifiedMeterMeta]);
+
+  const effectiveBettingMinimum = useMemo(() => {
+    if (selectedCategory !== "bet_funding") return MIN_BETTING_AMOUNT;
+    const betMin = Number(verifiedMeterMeta?.minimumPurchaseAmount || 0);
+    return Math.max(MIN_BETTING_AMOUNT, Number.isFinite(betMin) ? betMin : 0);
+  }, [selectedCategory, verifiedMeterMeta]);
 
   const executePayment = useCallback(async (planOverride = null) => {
     if (isProcessing || !selectedProvider || !activeCategoryObj) return;
@@ -1490,6 +1838,8 @@ export default function BillsPage({
 
     const activePlan = selectedCategory === "data" ? (planOverride || selectedDataPlan) : null;
     const activeCatalogPlan = (selectedCategory === "tv" || selectedCategory === "education") ? selectedServicePlan : null;
+    const isWaecEducation = selectedCategory === "education" && selectedProvider.id === "waec";
+    const needsRefCheck = activeCategoryObj.requiresCustomerRef && !isWaecEducation;
 
     if (selectedCategory === "data") {
       if (!activePlan) {
@@ -1507,22 +1857,47 @@ export default function BillsPage({
       }
     }
 
+    if (selectedCategory === "education" && !activeCatalogPlan?.variationCode) {
+      setErrorMessage(`Please select a ${selectedProvider.name} plan before continuing.`);
+      return;
+    }
+
+    if (selectedCategory === "epin") {
+      if (epinQty > epinMaxPacks) {
+        setErrorMessage(`Maximum ${epinMaxPacks} ePIN packs allowed per transaction.`);
+        return;
+      }
+      if (selectedEpinAvailablePacks !== null && selectedEpinAvailablePacks < epinQty) {
+        setErrorMessage(
+          selectedEpinAvailablePacks === 0
+            ? `${selectedProvider.name} ₦${epinDenom} ePIN packs are currently out of stock.`
+            : `Only ${selectedEpinAvailablePacks} ${selectedProvider.name} ₦${epinDenom} ePIN pack(s) available.`
+        );
+        return;
+      }
+    }
+
     const numericAmt = selectedCategory === "data" && activePlan
       ? Number(activePlan.amount)
       : selectedCategory === "epin"
-        ? Number(epinDenom * 10 * epinQty)
+        ? Number(epinDenom * epinPackSize * epinQty)
         : Number(amount);
 
-    if ((activeCategoryObj.requiresCustomerRef && !customerRef.trim()) || !numericAmt || numericAmt <= 0) return;
+    if ((needsRefCheck && !customerRef.trim()) || (selectedCategory !== "education" && (!Number.isFinite(numericAmt) || numericAmt <= 0))) return;
 
     if (selectedCategory === "electricity" && numericAmt < effectiveElectricityMinimum) {
       setErrorMessage(`Minimum electricity purchase for this meter is ₦${effectiveElectricityMinimum.toLocaleString()}.`);
       return;
     }
 
+    if (selectedCategory === "bet_funding" && numericAmt < effectiveBettingMinimum) {
+      setErrorMessage(`Minimum betting funding amount for this account is ₦${effectiveBettingMinimum.toLocaleString()}.`);
+      return;
+    }
+
     if (
       selectedCategory !== "data" &&
-      activeCategoryObj.requiresCustomerRef &&
+      needsRefCheck &&
       (verificationError || !verifiedCustomerName)
     ) {
       setErrorMessage("Please enter a valid, verified subscriber or meter identifier before paying.");
@@ -1534,13 +1909,11 @@ export default function BillsPage({
       return;
     }
 
+    stopPollingReference();
+    clearVoucherImages();
     setIsProcessing(true);
     setErrorMessage("");
     setSettledNotice("");
-    setVoucherImageUrl(prev => {
-      if (prev) URL.revokeObjectURL(prev);
-      return "";
-    });
 
     const attemptKey = purchaseIdempotencyKeyRef.current || createIdempotencyKey();
     purchaseIdempotencyKeyRef.current = attemptKey;
@@ -1550,30 +1923,47 @@ export default function BillsPage({
     const resolvedPlanName =
       activePlan?.name ||
       activeCatalogPlan?.name ||
-      (selectedCategory === "epin" ? `${epinQty}x ₦${epinDenom} Pack (10 pcs)` : "");
+      (selectedCategory === "epin" ? `${epinQty}x ₦${epinDenom} Pack (${epinPackSize} pcs)` : "");
     const purchaseEndpoint = PURCHASE_ENDPOINT_BY_SERVICE[selectedCategory] || "/api/bills/purchase";
+    const resolvedEduServiceType =
+      selectedProvider.id === "jamb"
+        ? "jamb"
+        : ["result_checker", "registration", "jamb"].includes(educationServiceType)
+          ? educationServiceType
+          : "result_checker";
 
     try {
       const response = await fetch(`${API_BASE}${purchaseEndpoint}`, {
         method: "POST",
         headers: buildAuthHeaders(currentUser, {
           "Content-Type": "application/json",
+          "Idempotency-Key": attemptKey,
           "X-Idempotency-Key": attemptKey
         }),
         body: JSON.stringify({
           userId: Number.isNaN(Number(userId)) ? userId : Number(userId),
           provider: selectedProvider.id,
           serviceType: selectedCategory,
-          amount: numericAmt,
+          ...(numericAmt > 0 ? { amount: numericAmt } : {}),
           customerId: trimmedRef,
+          ...(selectedCategory === "bet_funding" ? { account_id: trimmedRef } : {}),
+          ...(selectedCategory === "education" && selectedProvider.id === "jamb"
+            ? { profile_id: trimmedRef }
+            : {}),
           meterType,
           subscriptionType,
           idempotencyKey: attemptKey,
           ...(selectedCategory === "electricity"
             ? { minimumPurchaseAmount: effectiveElectricityMinimum }
             : {}),
+          ...(selectedCategory === "bet_funding"
+            ? { minimumPurchaseAmount: effectiveBettingMinimum }
+            : {}),
           ...(selectedCategory === "epin"
-            ? { denomination: epinDenom, quantity: epinQty }
+            ? { network: selectedProvider.id, denomination: epinDenom, quantity: epinQty }
+            : {}),
+          ...(selectedCategory === "education"
+            ? { service_type: resolvedEduServiceType, quantity: epinQty }
             : {}),
           ...(resolvedVariationCode
             ? {
@@ -1586,8 +1976,10 @@ export default function BillsPage({
       });
 
       const result = await response.json().catch(() => null);
+      if (!mountedRef.current) return;
 
       if (response.status === 401) {
+        resetAttemptIdempotencyKey();
         setErrorMessage(result?.message || "Session expired. Please sign in again.");
         triggerAuthPrompt(`Pay ${selectedProvider.name}`);
         return;
@@ -1596,13 +1988,17 @@ export default function BillsPage({
       const accepted = response.status === 201 || (response.ok && Boolean(result?.success));
       if (accepted) {
         resetAttemptIdempotencyKey();
+        if (selectedCategory === "epin") {
+          refreshEpinStock({ forceRefresh: true });
+        }
         if (selectedCategory === "airtime" || selectedCategory === "data") {
           saveRecentAirtimeNumber(trimmedRef, selectedProvider.id);
         }
+        const effectiveChargedAmt = extractNumericAmount(result?.transaction?.amount, numericAmt);
         const nextBalance =
           result?.newBalance !== undefined
             ? Number(result.newBalance)
-            : Math.max(0, Number(walletBalance || 0) - numericAmt);
+            : Math.max(0, Number(walletBalance || 0) - effectiveChargedAmt);
 
         const normalizedStatus = normalizeBillStatus(
           result?.transaction?.status || result?.status,
@@ -1613,20 +2009,23 @@ export default function BillsPage({
           ...(result?.transaction || {}),
           tokens: result?.tokens,
           pins: result?.pins,
+          epin_cards: result?.epin_cards,
+          education_exam_pins: result?.education_exam_pins,
           gateway_response: result?.data
         }, txMeta);
-        const voucherId = String(txMeta.voucherId || "").trim();
+        const voucherId = sanitizeVoucherId(txMeta.voucherId || extracted.epinCards[0]?.id || "");
 
         const settledRecord = {
           ...(result?.transaction || {}),
           id: result?.transaction?.id || `local-${Date.now()}`,
           reference: result?.transaction?.reference || result?.data?.reference || attemptKey,
           type: "bill_payment",
-          amount: numericAmt,
+          amount: effectiveChargedAmt,
           currency: "NGN",
           status: normalizedStatus,
           tokens: extracted.tokens,
           pins: extracted.pins,
+          epin_cards: extracted.epinCards,
           metadata: {
             ...txMeta,
             provider: selectedProvider.id,
@@ -1637,18 +2036,23 @@ export default function BillsPage({
             planName: resolvedPlanName || undefined,
             ...(extracted.tokens.length ? { tokens: extracted.tokens } : {}),
             ...(extracted.pins.length ? { pins: extracted.pins } : {}),
+            ...(extracted.epinCards.length ? { epin_cards: extracted.epinCards } : {}),
             ...(voucherId ? { voucherId } : {})
           },
           created_at: result?.transaction?.created_at || new Date().toISOString()
         };
 
-        setWalletBalance(nextBalance);
-        syncWalletBalanceCache(nextBalance);
+        if (Number.isFinite(nextBalance)) {
+          setWalletBalance(nextBalance);
+          syncWalletBalanceCache(nextBalance);
+        }
         setLastSettledTx(settledRecord);
         setSettledNotice(result?.message || "");
-        if (voucherId) fetchVoucherImage(voucherId);
+        if (voucherId && !extracted.epinCards.some(c => c.imageUrl)) {
+          fetchVoucherImage(voucherId);
+        }
         setRecentBills(prev => {
-          const filtered = prev.filter(isBillsPageTransaction);
+          const filtered = prev.filter(isBillsPageTransactionRef.current);
           const exists = filtered.some(
             item => item.reference && settledRecord.reference && item.reference === settledRecord.reference
           );
@@ -1663,9 +2067,11 @@ export default function BillsPage({
         setPaymentSuccess(true);
 
         const needsTokenPoll =
-          selectedCategory === "electricity" &&
-          meterType === "prepaid" &&
-          extracted.tokens.length === 0;
+          (selectedCategory === "electricity" &&
+            meterType === "prepaid" &&
+            extracted.tokens.length === 0) ||
+          (selectedCategory === "education" &&
+            !isTerminalBillStatus(normalizedStatus));
 
         if (!isTerminalBillStatus(normalizedStatus) || needsTokenPoll) {
           pollTransactionReference(settledRecord.reference, userId, 0);
@@ -1676,9 +2082,12 @@ export default function BillsPage({
         if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
           resetAttemptIdempotencyKey();
         }
+        if (response.status === 409 && selectedCategory === "epin") {
+          refreshEpinStock({ forceRefresh: true });
+        }
         const syncedBal =
           result?.newBalance !== undefined ? Number(result.newBalance) : Number(walletBalance || 0);
-        if (result?.newBalance !== undefined) {
+        if (result?.newBalance !== undefined && Number.isFinite(syncedBal)) {
           setWalletBalance(syncedBal);
           syncWalletBalanceCache(syncedBal);
         }
@@ -1715,7 +2124,9 @@ export default function BillsPage({
       }
     } catch (err) {
       console.error("Bill Purchase Error:", err);
-      setErrorMessage("Network timeout or connection error. You can retry safely without double-charging.");
+      if (mountedRef.current) {
+        setErrorMessage("Network timeout or connection error. You can retry safely without double-charging.");
+      }
     } finally {
       if (mountedRef.current) setIsProcessing(false);
     }
@@ -1732,18 +2143,25 @@ export default function BillsPage({
     selectedServicePlan,
     customerRef,
     verificationError,
-    epinDenom,
     epinQty,
+    epinMaxPacks,
+    selectedEpinAvailablePacks,
+    epinDenom,
+    epinPackSize,
     amount,
     effectiveElectricityMinimum,
+    effectiveBettingMinimum,
     verifiedCustomerName,
     walletBalance,
+    stopPollingReference,
+    clearVoucherImages,
     meterType,
     subscriptionType,
+    educationServiceType,
     resetAttemptIdempotencyKey,
+    refreshEpinStock,
     saveRecentAirtimeNumber,
     fetchVoucherImage,
-    isBillsPageTransaction,
     pollTransactionReference,
     fetchWalletAndTransactions
   ]);
@@ -1770,7 +2188,7 @@ export default function BillsPage({
     const title = formatBillTitle(tx);
     const txRef = String(tx.reference || tx.ref || tx.id || "BILL-TX");
     const safeFilenameRef = txRef.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const txAmount = Number(tx.amount || 0);
+    const txAmount = extractNumericAmount(tx.amount, 0);
     const invoiceDisplayAmount = formatBillAmount(txAmount);
     const createdDate = tx.created_at ? new Date(tx.created_at) : null;
     const dateStr =
@@ -1780,12 +2198,28 @@ export default function BillsPage({
     const customerAccount = meta.customerId || tx.customerId || "Direct Top-up";
     const statusLabel = normalizeBillStatus(tx.status);
     const accountLabel = userId ? `User #${escapeHtml(userId)}` : "Authenticated Account";
-    const { tokens: txTokens, pins: txPins } = extractBillCodesFromRecord(tx, meta);
+    const { tokens: txTokens, pins: txPins, epinCards: txEpinCards, delivery } = extractBillCodesFromRecord(tx, meta);
 
     const isBadStatus = statusLabel === "FAILED" || statusLabel === "REFUNDED";
     const isPendingStatus = statusLabel === "PROCESSING";
     const pillBg = isBadStatus ? "#fee2e2" : isPendingStatus ? "#fef3c7" : "#e9f8f0";
     const pillColor = isBadStatus ? "#dc2626" : isPendingStatus ? "#d97706" : "#16a34a";
+
+    const extraRows = [
+      delivery.customerName ? `<tr><td class="meta-key">Subscriber / Meter Name</td><td class="meta-val">${escapeHtml(delivery.customerName)}</td></tr>` : "",
+      delivery.address ? `<tr><td class="meta-key">Service Address</td><td class="meta-val">${escapeHtml(delivery.address)}</td></tr>` : "",
+      delivery.electricityUnits ? `<tr><td class="meta-key">Units Purchased</td><td class="meta-val mono">${escapeHtml(delivery.electricityUnits)} kWh</td></tr>` : "",
+      delivery.kct1 ? `<tr><td class="meta-key">KCT1</td><td class="meta-val mono">${escapeHtml(delivery.kct1)}</td></tr>` : "",
+      delivery.kct2 ? `<tr><td class="meta-key">KCT2</td><td class="meta-val mono">${escapeHtml(delivery.kct2)}</td></tr>` : "",
+      delivery.tariffRate ? `<tr><td class="meta-key">Tariff Rate</td><td class="meta-val">${escapeHtml(delivery.tariffRate)}</td></tr>` : "",
+      delivery.vatAmount ? `<tr><td class="meta-key">VAT</td><td class="meta-val">${escapeHtml(formatBillAmount(delivery.vatAmount))}</td></tr>` : "",
+      delivery.debtAmount ? `<tr><td class="meta-key">Debt / Arrears</td><td class="meta-val">${escapeHtml(formatBillAmount(delivery.debtAmount))}</td></tr>` : "",
+      delivery.debtRemaining ? `<tr><td class="meta-key">Debt Remaining</td><td class="meta-val">${escapeHtml(formatBillAmount(delivery.debtRemaining))}</td></tr>` : ""
+    ].filter(Boolean).join("");
+
+    const epinPackHtml = txEpinCards.length
+      ? `<tr><td class="meta-key">ePIN Packs</td><td class="meta-val mono">${escapeHtml(txEpinCards.map(c => `${c.network} ₦${c.denomination} (${c.piecesCount} pcs · ${c.id || c.displayId})`).join(" | "))}</td></tr>`
+      : "";
 
     const invoiceHtml = `<!DOCTYPE html>
 <html lang="en">
@@ -1843,7 +2277,9 @@ export default function BillsPage({
         <tr><td class="meta-key">Reference ID</td><td class="meta-val mono">${escapeHtml(txRef)}</td></tr>
         <tr><td class="meta-key">Settlement Note</td><td class="meta-val">${statusLabel === "REFUNDED" ? "Refunded to CardNext wallet" : statusLabel === "PROCESSING" ? "Awaiting provider confirmation" : "Settled"}</td></tr>
         ${txTokens.length ? `<tr><td class="meta-key">Electricity Token / PIN</td><td class="meta-val mono">${escapeHtml(txTokens.join(", "))}</td></tr>` : ""}
-        ${txPins.length ? `<tr><td class="meta-key">Voucher PINs</td><td class="meta-val mono">${escapeHtml(txPins.join(", "))}</td></tr>` : ""}
+        ${txPins.length ? `<tr><td class="meta-key">Exam / Voucher PINs</td><td class="meta-val mono">${escapeHtml(txPins.join(", "))}</td></tr>` : ""}
+        ${epinPackHtml}
+        ${extraRows}
         <tr><td class="meta-key">Date &amp; Time</td><td class="meta-val">${escapeHtml(dateStr)}</td></tr>
         <tr><td class="meta-key">Account ID</td><td class="meta-val mono">${accountLabel}</td></tr>
       </table>
@@ -1888,34 +2324,90 @@ export default function BillsPage({
   const closeModal = () => {
     stopPollingReference();
     resetAttemptIdempotencyKey();
+    clearVoucherImages();
     setPaymentSuccess(false);
     setLastSettledTx(null);
     setSettledNotice("");
-    setVoucherImageUrl(prev => {
-      if (prev) URL.revokeObjectURL(prev);
-      return "";
-    });
-    setAmount(selectedCategory === "epin" ? String(epinDenom * 10 * epinQty) : "");
+    setAmount(selectedCategory === "epin" ? String(epinDenom * epinPackSize * epinQty) : "");
     setCustomerRef("");
     setSelectedDataPlan(null);
     setSelectedServicePlan(null);
     setVerifiedCustomerName(null);
     setVerifiedMeterMeta(null);
+    setRateLimitCooldownUntil(0);
     setErrorMessage("");
+  };
+
+  const renderEpinCardsGrid = (cards) => {
+    if (!Array.isArray(cards) || cards.length === 0) return null;
+    return (
+      <div className="epin-cards-grid">
+        {cards.map((card, idx) => {
+          const packKey = card.id || `${card.displayId || "pack"}-${idx}`;
+          const previewSrc = (card.id && voucherImagesById[card.id]) || card.imageUrl || "";
+          const isLoadingThis = Boolean(card.id && loadingVoucherId === card.id);
+          return (
+            <div className="epin-pack-card" key={packKey}>
+              <div className="epin-pack-meta">
+                <strong>{card.network} · ₦{card.denomination}</strong>
+                <span>{card.piecesCount} cards</span>
+              </div>
+              {previewSrc ? (
+                <img src={previewSrc} alt={`${card.network} ₦${card.denomination} ePIN pack`} />
+              ) : (
+                <code>Pack ID: {card.id || card.displayId}</code>
+              )}
+              <div className="epin-pack-actions">
+                <button type="button" className="copy-code-btn" onClick={() => copyCodeValue(card.id || card.displayId)}>
+                  {copiedCode === (card.id || card.displayId) ? <Check size={11} /> : <Copy size={11} />}
+                  <span>{copiedCode === (card.id || card.displayId) ? "Copied ID" : "Copy ID"}</span>
+                </button>
+                {card.id && (
+                  <>
+                    <button
+                      type="button"
+                      className="tx-invoice-btn"
+                      disabled={isLoadingThis}
+                      onClick={() => fetchVoucherImage(card.id, { download: false })}
+                    >
+                      {isLoadingThis ? <Loader2 size={11} className="spinning-loader" /> : <Download size={11} />}
+                      <span>{previewSrc ? "Refresh" : "Load Image"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tx-invoice-btn"
+                      disabled={isLoadingThis}
+                      onClick={() => fetchVoucherImage(card.id, { download: true })}
+                    >
+                      <Download size={11} /> <span>Save</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
   };
 
   const displayedBalance = isGuest ? 0 : Number(walletBalance || 0);
   const numericAmount = selectedCategory === "data" && selectedDataPlan
     ? Number(selectedDataPlan.amount || 0)
     : selectedCategory === "epin"
-      ? Number(epinDenom * 10 * epinQty)
+      ? Number(epinDenom * epinPackSize * epinQty)
       : Number(amount || 0);
-  const settledAmount = lastSettledTx ? Number(lastSettledTx.amount || numericAmount) : numericAmount;
+  const settledAmount = lastSettledTx ? extractNumericAmount(lastSettledTx.amount, numericAmount) : numericAmount;
   const settledStatus = normalizeBillStatus(lastSettledTx?.status);
   const isFailureOrRefund = settledStatus === "FAILED" || settledStatus === "REFUNDED";
   const isProcessingStatus = settledStatus === "PROCESSING";
   const settledMeta = parseTxMetadata(lastSettledTx?.metadata);
-  const { tokens: settledTokens, pins: settledPins } = extractBillCodesFromRecord(lastSettledTx, settledMeta);
+  const {
+    tokens: settledTokens,
+    pins: settledPins,
+    epinCards: settledEpinCards,
+    delivery: settledDelivery
+  } = extractBillCodesFromRecord(lastSettledTx, settledMeta);
   const filteredBillHistory = isGuest ? [] : recentBills.filter(isBillsPageTransaction);
 
   const activeAirtimeProviders = useMemo(
@@ -1931,17 +2423,29 @@ export default function BillsPage({
   const belowElectricityMinimum =
     selectedCategory === "electricity" && numericAmount > 0 && numericAmount < effectiveElectricityMinimum;
 
+  const belowBettingMinimum =
+    selectedCategory === "bet_funding" && numericAmount > 0 && numericAmount < effectiveBettingMinimum;
+
+  const epinOutOfStock =
+    selectedCategory === "epin" &&
+    selectedEpinAvailablePacks !== null &&
+    selectedEpinAvailablePacks < epinQty;
+
+  const isWaecEducation = selectedCategory === "education" && selectedProvider?.id === "waec";
+
   const isFormInvalid =
     !activeCategoryObj ||
     !selectedProvider ||
-    (activeCategoryObj.requiresCustomerRef && !customerRef.trim()) ||
+    (activeCategoryObj.requiresCustomerRef && !isWaecEducation && !customerRef.trim()) ||
     (selectedCategory === "airtime" && (normalizeNigerianPhone(customerRef).length !== 11 || !verifiedCustomerName || isVerifying)) ||
     (selectedCategory === "data" && (!selectedDataPlan || normalizeNigerianPhone(customerRef).length !== 11)) ||
-    (selectedCategory !== "airtime" && selectedCategory !== "data" && activeCategoryObj.requiresCustomerRef && (!verifiedCustomerName || isVerifying)) ||
+    (selectedCategory === "education" && !selectedServicePlan) ||
+    (selectedCategory === "epin" && epinOutOfStock) ||
+    (selectedCategory !== "airtime" && selectedCategory !== "data" && !isWaecEducation && activeCategoryObj.requiresCustomerRef && (!verifiedCustomerName || isVerifying)) ||
     Boolean(verificationError) ||
-    !numericAmount ||
-    numericAmount <= 0 ||
+    (selectedCategory !== "education" && (!Number.isFinite(numericAmount) || numericAmount <= 0)) ||
     belowElectricityMinimum ||
+    belowBettingMinimum ||
     isProcessing;
 
   return (
@@ -2121,6 +2625,13 @@ export default function BillsPage({
                   <div className="providers-grid">
                     {activeCategoryObj.providers.map(prov => {
                       const isSelected = selectedProvider.id === prov.id;
+                      const epinPacksForProv =
+                        selectedCategory === "epin" && epinStock?.stock?.[String(prov.id).toUpperCase()]
+                          ? Object.values(epinStock.stock[String(prov.id).toUpperCase()]).reduce(
+                              (sum, v) => sum + (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0),
+                              0
+                            )
+                          : null;
                       return (
                         <div
                           key={prov.id}
@@ -2132,10 +2643,14 @@ export default function BillsPage({
                             resetAttemptIdempotencyKey();
                             setSelectedProvider(prov);
                             writePersistedBillsSelection(selectedCategory, prov.id);
+                            if (selectedCategory === "education") {
+                              setEducationServiceType(prov.id === "jamb" ? "jamb" : "result_checker");
+                            }
                             setSelectedServicePlan(null);
                             setVerifiedCustomerName(null);
                             setVerifiedMeterMeta(null);
                             setVerificationError("");
+                            setRateLimitCooldownUntil(0);
                           }}
                           onKeyDown={e => {
                             if (e.key === "Enter" || e.key === " ") {
@@ -2144,16 +2659,24 @@ export default function BillsPage({
                               resetAttemptIdempotencyKey();
                               setSelectedProvider(prov);
                               writePersistedBillsSelection(selectedCategory, prov.id);
+                              if (selectedCategory === "education") {
+                                setEducationServiceType(prov.id === "jamb" ? "jamb" : "result_checker");
+                              }
                               setSelectedServicePlan(null);
                               setVerifiedCustomerName(null);
                               setVerifiedMeterMeta(null);
                               setVerificationError("");
+                              setRateLimitCooldownUntil(0);
                             }
                           }}
                         >
                           <div className="provider-card-top">
                             <strong>{prov.name}</strong>
-                            <span className="provider-badge">{prov.badge}</span>
+                            <span className="provider-badge">
+                              {selectedCategory === "epin" && epinPacksForProv !== null
+                                ? `${epinPacksForProv} packs`
+                                : prov.badge}
+                            </span>
                           </div>
                           <span className="provider-tag">{prov.tag}</span>
                           {isSelected && <div className="provider-selected-tick"><Check size={11} /></div>}
@@ -2208,13 +2731,35 @@ export default function BillsPage({
                 </div>
               )}
 
-              {activeCategoryObj.requiresCustomerRef && selectedCategory !== "airtime" && selectedCategory !== "data" && (
+              {selectedCategory === "education" && selectedProvider.id === "waec" && (
                 <div className="form-group">
-                  <label>{activeCategoryObj.refLabel}</label>
+                  <label>Education Service Type</label>
+                  <div className="meter-type-toggle">
+                    <button
+                      type="button"
+                      className={`toggle-btn ${educationServiceType === "result_checker" ? "active" : ""}`}
+                      onClick={() => { resetAttemptIdempotencyKey(); setEducationServiceType("result_checker"); }}
+                    >
+                      Result Checker
+                    </button>
+                    <button
+                      type="button"
+                      className={`toggle-btn ${educationServiceType === "registration" ? "active" : ""}`}
+                      onClick={() => { resetAttemptIdempotencyKey(); setEducationServiceType("registration"); }}
+                    >
+                      Registration
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeCategoryObj.requiresCustomerRef && selectedCategory !== "airtime" && selectedCategory !== "data" && !isWaecEducation && (
+                <div className="form-group">
+                  <label>{selectedCategory === "education" ? "JAMB Profile ID" : activeCategoryObj.refLabel}</label>
                   <div className="bills-input-wrap">
                     <input
                       type="text"
-                      placeholder={`Enter ${activeCategoryObj.refLabel.toLowerCase()}...`}
+                      placeholder={selectedCategory === "education" ? "Enter JAMB profile ID..." : `Enter ${activeCategoryObj.refLabel.toLowerCase()}...`}
                       value={customerRef}
                       onChange={e => {
                         verifySeqRef.current += 1;
@@ -2223,6 +2768,7 @@ export default function BillsPage({
                         setVerifiedCustomerName(null);
                         setVerifiedMeterMeta(null);
                         setVerificationError("");
+                        setRateLimitCooldownUntil(0);
                       }}
                     />
                     <div className="input-status-indicator">
@@ -2244,6 +2790,13 @@ export default function BillsPage({
                           Arrears: ₦{Number(verifiedMeterMeta.customerArrears).toLocaleString()}
                         </span>
                       )}
+                    </div>
+                  )}
+                  {selectedCategory === "bet_funding" && verifiedMeterMeta && (
+                    <div className="meter-meta-strip animate-pop">
+                      {verifiedMeterMeta.providerLabel && <span>{verifiedMeterMeta.providerLabel}</span>}
+                      {verifiedMeterMeta.accountIdentifier && <span>ID: {verifiedMeterMeta.accountIdentifier}</span>}
+                      <span>Min ₦{effectiveBettingMinimum.toLocaleString()}</span>
                     </div>
                   )}
                   {verificationError && (
@@ -2289,24 +2842,9 @@ export default function BillsPage({
                 </div>
               )}
 
-              {selectedCategory === "epin" && (
+              {selectedCategory === "education" && (
                 <div className="form-group">
-                  <label>
-                    Voucher Denomination &amp; Pack Quantity (10 vouchers per pack)
-                    {epinStock ? " · Stock synced" : ""}
-                  </label>
-                  <div className="quick-amounts-grid">
-                    {epinDenominations.map(denom => (
-                      <button
-                        key={denom}
-                        type="button"
-                        className={`quick-chip ${epinDenom === denom ? "active" : ""}`}
-                        onClick={() => { resetAttemptIdempotencyKey(); setEpinDenom(denom); }}
-                      >
-                        ₦{denom} × 10
-                      </button>
-                    ))}
-                  </div>
+                  <label>Quantity (Exam PINs / Cards)</label>
                   <div className="quick-amounts-grid">
                     {epinQuantities.map(qty => (
                       <button
@@ -2315,10 +2853,74 @@ export default function BillsPage({
                         className={`quick-chip ${epinQty === qty ? "active" : ""}`}
                         onClick={() => { resetAttemptIdempotencyKey(); setEpinQty(qty); }}
                       >
-                        {qty} {qty === 1 ? "Pack" : "Packs"} ({qty * 10} PINs)
+                        {qty} {qty === 1 ? "PIN" : "PINs"}
                       </button>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {selectedCategory === "epin" && (
+                <div className="form-group">
+                  <div className="data-plans-header-row">
+                    <label>
+                      Voucher Denomination &amp; Pack Quantity ({epinPackSize} vouchers per pack · Max {epinMaxPacks} packs)
+                      {selectedEpinAvailablePacks !== null ? ` · ${selectedEpinAvailablePacks} pack(s) in stock` : ""}
+                    </label>
+                    <button
+                      type="button"
+                      className="sync-ledger-btn"
+                      onClick={() => refreshEpinStock({ forceRefresh: true })}
+                    >
+                      <RefreshCw size={11} />
+                      <span>Stock</span>
+                    </button>
+                  </div>
+                  <div className="quick-amounts-grid">
+                    {epinDenominations.map(denom => {
+                      const netStock = epinStock?.stock?.[String(selectedProvider.id).toUpperCase()];
+                      const packsForDenom =
+                        netStock && netStock[String(denom)] !== undefined
+                          ? Number(netStock[String(denom)])
+                          : null;
+                      return (
+                        <button
+                          key={denom}
+                          type="button"
+                          className={`quick-chip ${epinDenom === denom ? "active" : ""}`}
+                          onClick={() => { resetAttemptIdempotencyKey(); setEpinDenom(denom); }}
+                        >
+                          ₦{denom} × {epinPackSize}
+                          {packsForDenom !== null ? ` (${packsForDenom})` : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="quick-amounts-grid">
+                    {epinQuantities.map(qty => {
+                      const exceedsStock =
+                        selectedEpinAvailablePacks !== null && qty > selectedEpinAvailablePacks;
+                      return (
+                        <button
+                          key={qty}
+                          type="button"
+                          disabled={exceedsStock}
+                          className={`quick-chip ${epinQty === qty ? "active" : ""}`}
+                          onClick={() => { resetAttemptIdempotencyKey(); setEpinQty(qty); }}
+                        >
+                          {qty} {qty === 1 ? "Pack" : "Packs"} ({qty * epinPackSize} PINs)
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {epinOutOfStock && (
+                    <span className="verification-error-text animate-pop">
+                      <AlertCircle size={12} />{" "}
+                      {selectedEpinAvailablePacks === 0
+                        ? `${selectedProvider.name} ₦${epinDenom} ePIN packs are currently out of stock.`
+                        : `Only ${selectedEpinAvailablePacks} pack(s) available for ${selectedProvider.name} ₦${epinDenom}.`}
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -2413,6 +3015,7 @@ export default function BillsPage({
                   <label>
                     Amount (NGN)
                     {selectedCategory === "electricity" ? ` · Min ₦${effectiveElectricityMinimum.toLocaleString()}` : ""}
+                    {selectedCategory === "bet_funding" ? ` · Min ₦${effectiveBettingMinimum.toLocaleString()}` : ""}
                   </label>
                   <div className="bills-input-wrap amount-wrap">
                     <span>₦</span>
@@ -2421,7 +3024,7 @@ export default function BillsPage({
                       inputMode="decimal"
                       placeholder="0.00"
                       readOnly={selectedCategory === "epin"}
-                      value={selectedCategory === "epin" ? String(epinDenom * 10 * epinQty) : amount}
+                      value={selectedCategory === "epin" ? String(epinDenom * epinPackSize * epinQty) : amount}
                       onChange={e => {
                         if (selectedCategory === "epin") return;
                         resetAttemptIdempotencyKey();
@@ -2438,7 +3041,13 @@ export default function BillsPage({
                     </span>
                   )}
 
-                  {selectedCategory !== "epin" && (
+                  {belowBettingMinimum && (
+                    <span className="verification-error-text animate-pop">
+                      <AlertCircle size={12} /> Minimum betting funding amount for this account is ₦{effectiveBettingMinimum.toLocaleString()}.
+                    </span>
+                  )}
+
+                  {selectedCategory !== "epin" && selectedCategory !== "education" && (
                     <div className="quick-amounts-grid">
                       {quickAmounts.map(val => (
                         <button
@@ -2478,8 +3087,8 @@ export default function BillsPage({
                     : selectedCategory === "data" && selectedDataPlan
                       ? `Buy ${selectedDataPlan.name} (${formatBillAmount(selectedDataPlan.amount, { minimumFractionDigits: 0, maximumFractionDigits: 2 })})`
                       : selectedCategory === "epin"
-                        ? `Buy ${epinQty}x ₦${epinDenom} ePIN Pack (₦${(epinDenom * 10 * epinQty).toLocaleString()})`
-                        : `Pay ${selectedProvider.name} (${numericAmount > 0 ? `₦${numericAmount.toLocaleString()}` : "₦0.00"})`}
+                        ? `Buy ${epinQty}x ₦${epinDenom} ePIN Pack (₦${(epinDenom * epinPackSize * epinQty).toLocaleString()})`
+                        : `Pay ${selectedProvider.name} (${numericAmount > 0 ? `₦${numericAmount.toLocaleString()}` : "Catalog"})`}
                 </span>
                 <ArrowRight size={15} />
               </button>
@@ -2520,6 +3129,11 @@ export default function BillsPage({
 
           <div className={`history-dropdown-collapse ${historyDropdownOpen ? "is-open" : ""}`}>
             <div className="history-dropdown-inner">
+              {voucherImageError && (
+                <div className="error-banner animate-pop" style={{ marginBottom: 8 }}>
+                  <AlertCircle size={13} /> <span>{voucherImageError}</span>
+                </div>
+              )}
               <div className="recent-bills-list no-scrollbar">
                 {filteredBillHistory.length > 0 ? (
                   filteredBillHistory.map((tx, idx) => {
@@ -2527,10 +3141,10 @@ export default function BillsPage({
                     const meta = parseTxMetadata(tx.metadata);
                     const title = formatBillTitle(tx);
                     const txRef = tx.reference || tx.ref || tx.id || `BILL-${idx}`;
-                    const txAmount = Number(tx.amount || 0);
+                    const txAmount = extractNumericAmount(tx.amount, 0);
                     const txDate = new Date(tx.created_at || Date.now()).toLocaleDateString();
                     const statusLabel = normalizeBillStatus(tx.status);
-                    const { tokens: txTokens, pins: txPins } = extractBillCodesFromRecord(tx, meta);
+                    const { tokens: txTokens, pins: txPins, epinCards: txEpinCards, delivery: txDelivery } = extractBillCodesFromRecord(tx, meta);
                     const isSummaryOpen = openSummaryKey === txKey;
 
                     return (
@@ -2564,17 +3178,27 @@ export default function BillsPage({
 
                         {txPins.length > 0 && (
                           <div className="inline-code-strip">
-                            <span className="inline-code-label">Voucher PIN:</span>
+                            <span className="inline-code-label">Exam / Voucher PIN:</span>
                             <code>{txPins.join(" · ")}</code>
                             <button
                               type="button"
                               className="copy-code-btn"
                               onClick={() => copyCodeValue(txPins.join(", "))}
-                              title="Copy voucher PIN"
+                              title="Copy PIN"
                             >
                               {copiedCode === txPins.join(", ") ? <Check size={11} /> : <Copy size={11} />}
                               <span>{copiedCode === txPins.join(", ") ? "Copied" : "Copy"}</span>
                             </button>
+                          </div>
+                        )}
+
+                        {renderEpinCardsGrid(txEpinCards)}
+
+                        {(txDelivery.electricityUnits || txDelivery.kct1 || txDelivery.kct2) && (
+                          <div className="meter-meta-strip">
+                            {txDelivery.electricityUnits && <span>{txDelivery.electricityUnits} kWh</span>}
+                            {txDelivery.kct1 && <span>KCT1: {txDelivery.kct1}</span>}
+                            {txDelivery.kct2 && <span>KCT2: {txDelivery.kct2}</span>}
                           </div>
                         )}
 
@@ -2617,11 +3241,23 @@ export default function BillsPage({
                                   ? <>refunding <b>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> to your CardNext wallet.</>
                                   : <>debiting <b>{formatBillAmount(txAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> from your CardNext wallet.</>}
                               </p>
+                              {txDelivery.customerName && <p>Subscriber: <b>{txDelivery.customerName}</b></p>}
+                              {txDelivery.address && <p>Address: <b>{txDelivery.address}</b></p>}
+                              {txDelivery.electricityUnits && <p>Units: <code>{txDelivery.electricityUnits} kWh</code></p>}
+                              {(txDelivery.kct1 || txDelivery.kct2) && (
+                                <p>KCT: <code>{[txDelivery.kct1, txDelivery.kct2].filter(Boolean).join(" / ")}</code></p>
+                              )}
+                              {txDelivery.tariffRate && <p>Tariff: <code>{txDelivery.tariffRate}</code></p>}
+                              {txDelivery.vatAmount && <p>VAT: <code>{formatBillAmount(txDelivery.vatAmount)}</code></p>}
+                              {txDelivery.debtRemaining && <p>Debt Remaining: <code>{formatBillAmount(txDelivery.debtRemaining)}</code></p>}
                               {txTokens.length > 0 && (
                                 <p>Token: <code>{txTokens.join(", ")}</code></p>
                               )}
                               {txPins.length > 0 && (
                                 <p>PINs: <code>{txPins.join(", ")}</code></p>
+                              )}
+                              {txEpinCards.length > 0 && (
+                                <p>ePIN Packs: <code>{txEpinCards.map(c => `${c.network} ₦${c.denomination} (${c.id || c.displayId})`).join(", ")}</code></p>
                               )}
                             </div>
                           </div>
@@ -2686,13 +3322,16 @@ export default function BillsPage({
                     {selectedCategory === "data" && selectedDataPlan
                       ? `${selectedProvider.name} · ${selectedDataPlan.name} (${customerRef})`
                       : selectedCategory === "epin"
-                        ? `${selectedProvider.name} · ${epinQty}x ₦${epinDenom} Pack (${epinQty * 10} PINs)`
+                        ? `${selectedProvider.name} · ${epinQty}x ₦${epinDenom} Pack (${epinQty * epinPackSize} PINs)`
                         : `${selectedProvider.name} · ${customerRef || "Direct Top-up"}`}
                   </p>
                   {settledNotice && (
                     <p className={`modal-status-reason ${isFailureOrRefund ? "is-failed" : ""}`}>
                       {settledNotice}
                     </p>
+                  )}
+                  {voucherImageError && (
+                    <p className="modal-status-reason is-failed">{voucherImageError}</p>
                   )}
                   {lastSettledTx?.reference && (
                     <small className="modal-tx-ref">Ref: {lastSettledTx.reference}</small>
@@ -2720,9 +3359,15 @@ export default function BillsPage({
                     </div>
                   )}
 
-                  {voucherImageUrl && (
-                    <div className="voucher-preview-wrap">
-                      <img src={voucherImageUrl} alt="ePIN Voucher" />
+                  {renderEpinCardsGrid(settledEpinCards)}
+
+                  {(settledDelivery.electricityUnits || settledDelivery.kct1 || settledDelivery.kct2 || settledDelivery.vatAmount || settledDelivery.debtRemaining) && (
+                    <div className="meter-meta-strip" style={{ justifyContent: "center", marginTop: 8 }}>
+                      {settledDelivery.electricityUnits && <span>{settledDelivery.electricityUnits} kWh</span>}
+                      {settledDelivery.kct1 && <span>KCT1: {settledDelivery.kct1}</span>}
+                      {settledDelivery.kct2 && <span>KCT2: {settledDelivery.kct2}</span>}
+                      {settledDelivery.vatAmount && <span>VAT: {formatBillAmount(settledDelivery.vatAmount)}</span>}
+                      {settledDelivery.debtRemaining && <span className="meter-arrears-warn">Debt: {formatBillAmount(settledDelivery.debtRemaining)}</span>}
                     </div>
                   )}
                 </div>
@@ -2732,7 +3377,7 @@ export default function BillsPage({
                 <ShieldCheck size={15} className="banner-ico" />
                 <span>
                   {isProcessingStatus
-                    ? "Queued asynchronously. Final tokens, PINs, or wallet refunds update automatically via webhook and polling."
+                    ? "Queued asynchronously. Final tokens, exam PINs, or wallet refunds update automatically via webhook and polling."
                     : isFailureOrRefund
                       ? "Transaction was not completed. Wallet balance and bill history have been synced."
                       : "Wallet balance and bill history synced. Summary & CardNEXT Invoice are ready under Recent Bills."}
@@ -2884,8 +3529,9 @@ export default function BillsPage({
         .quick-amounts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 2px; }
         @media (max-width: 600px) { .quick-amounts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .quick-chip { background: #f7f3ed; border: 1px solid #e8dfd3; border-radius: 9px; color: #6e594a; padding: 7px 4px; font-size: 10.5px; font-weight: 750; cursor: pointer; transition: 0.2s; text-align: center; box-sizing: border-box; font-variant-numeric: tabular-nums; }
-        .quick-chip:hover { background: #efe7dc; color: #2b1b12; border-color: #cbb9a3; }
+        .quick-chip:hover:not(:disabled) { background: #efe7dc; color: #2b1b12; border-color: #cbb9a3; }
         .quick-chip.active { background: #5d3513; color: #fff; border-color: #5d3513; }
+        .quick-chip:disabled { opacity: 0.45; cursor: not-allowed; }
 
         .airtime-recipient-group { gap: 7px; }
         .airtime-recipient-input { min-height: 58px; display: flex; align-items: center; gap: 10px; border: 1px solid #e8dfd3; background: #fcfaf7; border-radius: 13px; padding: 0 13px; box-sizing: border-box; }
@@ -2942,12 +3588,21 @@ export default function BillsPage({
         .inline-code-label { font-weight: 800; color: #5d3513; font-size: 9.5px; text-transform: uppercase; }
         .inline-code-strip code { font-family: monospace; font-weight: 700; word-break: break-all; }
 
+        .epin-cards-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 8px; margin-top: 8px; width: 100%; }
+        .epin-pack-card { display: flex; flex-direction: column; gap: 6px; padding: 9px; border-radius: 10px; background: #faf8f5; border: 1px solid #e2cbb5; text-align: left; box-sizing: border-box; }
+        .epin-pack-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #2b1b12; }
+        .epin-pack-meta span { font-size: 9.5px; font-weight: 750; color: #5d3513; }
+        .epin-pack-card img { width: 100%; height: auto; border-radius: 7px; border: 1px solid #e8dfd3; display: block; }
+        .epin-pack-card code { font-family: monospace; font-size: 10px; color: #374151; word-break: break-all; }
+        .epin-pack-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+
         .recent-bill-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border-top: 1px dashed #e5ddd0; padding-top: 7px; }
         .tx-summary-btn, .tx-invoice-btn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8.5px; border-radius: 7.5px; font-size: 10px; font-weight: 750; cursor: pointer; transition: 0.15s; border: 1px solid #e5ddd0; }
         .tx-summary-btn { background: #fff; color: #374151; }
         .tx-summary-btn:hover, .tx-summary-btn.active { background: #fdf5ef; border-color: #5d3513; color: #5d3513; }
         .tx-invoice-btn { background: #fdf5ef; border-color: #e2cbb5; color: #5d3513; }
-        .tx-invoice-btn:hover { background: #5d3513; border-color: #5d3513; color: #fff; }
+        .tx-invoice-btn:hover:not(:disabled) { background: #5d3513; border-color: #5d3513; color: #fff; }
+        .tx-invoice-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
         .tx-summary-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; }
         .tx-summary-collapse.is-open { grid-template-rows: 1fr; opacity: 1; }
@@ -2987,8 +3642,6 @@ export default function BillsPage({
         .token-box-row { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: #faf8f5; border: 1px solid #e2cbb5; font-size: 11px; color: #2b1b12; word-break: break-all; }
         .token-box-row span { font-size: 9.5px; font-weight: 800; color: #5d3513; text-transform: uppercase; }
         .copy-code-btn { border: 0; background: #ebd8c5; color: #5d3513; border-radius: 6px; padding: 4px 7px; display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
-        .voucher-preview-wrap { margin-top: 10px; border-radius: 10px; overflow: hidden; border: 1px solid #e8dfd3; }
-        .voucher-preview-wrap img { display: block; max-width: 100%; height: auto; }
 
         .vault-info-banner { display: flex; align-items: center; gap: 8px; background: #faf4ed; border: 1px solid #ebd8c5; padding: 10px 12px; border-radius: 11px; text-align: left; font-size: 10.5px; color: #6e594a; line-height: 1.35; margin-top: 12px; box-sizing: border-box; }
         .vault-info-banner .banner-ico { color: #5d3513; flex-shrink: 0; }
