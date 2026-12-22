@@ -133,15 +133,14 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
-function buildDirectInstallUrls(lpa = "lpa.airalo.com", matchingCode = "", iccid = "") {
-  const cleanLpa = String(lpa || "lpa.airalo.com").trim();
+function buildDirectInstallUrls(lpa = "", matchingCode = "") {
+  const cleanLpa = String(lpa || "").trim();
   const cleanMatching = String(matchingCode || "").trim();
-  const lpaString = cleanMatching
-    ? `LPA:1$${cleanLpa}$${cleanMatching}`
-    : `LPA:1$${cleanLpa}$$${iccid || ""}`;
+  if (!cleanLpa || !cleanMatching) return { appleUrl: "", androidUrl: "" };
+  const data = encodeURIComponent(`LPA:1$${cleanLpa}$${cleanMatching}`);
   return {
-    appleUrl: `https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=${encodeURIComponent(lpaString)}`,
-    androidUrl: `https://esimsetup.android.com/esim_qrcode_provisioning?carddata=${encodeURIComponent(lpaString)}`
+    appleUrl: `https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=${data}`,
+    androidUrl: `https://esimsetup.android.com/esim_qrcode_provisioning?carddata=${data}`
   };
 }
 
@@ -958,12 +957,10 @@ export default function EsimPage({
             const hasIccid = Boolean(order.iccid && String(order.iccid).trim());
             const extraGb = hasIccid ? (topupBonusByIccid[order.iccid] || 0) : 0;
             const expiryMatch = order.plan_size?.match(/(\d+\s*Days?)/i);
-            const lpa = hasIccid ? (order.lpa || "lpa.airalo.com") : "";
-            const matchingCode = hasIccid
-              ? (order.matching_code || `CN-${String(order.iccid).slice(-8)}`)
-              : "";
+            const lpa = hasIccid ? (order.lpa || "") : "";
+            const matchingCode = hasIccid ? (order.matching_code || "") : "";
             const fallbackUrls = hasIccid
-              ? buildDirectInstallUrls(lpa, matchingCode, order.iccid)
+              ? buildDirectInstallUrls(lpa, matchingCode)
               : { appleUrl: "", androidUrl: "" };
             const statusLower = String(order.status || "").toLowerCase();
             const simStatus = statusLower.includes("pending")
@@ -2370,8 +2367,7 @@ export default function EsimPage({
                             onClick={() => {
                               const fallbackUrls = buildDirectInstallUrls(
                                 issued.lpa,
-                                issued.matchingCode,
-                                issued.iccid
+                                issued.matchingCode
                               );
                               setInstructionsError("");
                               setQrModalSim({
@@ -2628,7 +2624,7 @@ export default function EsimPage({
                 <div className="manual-code-row">
                   <span>
                     <b>SM-DP+:</b>{" "}
-                    {activePlatformInfo?.manualAddress || qrModalSim.lpa}
+                    {activePlatformInfo?.manualAddress || qrModalSim.lpa || "Details pending"}
                   </span>
                   <button
                     type="button"
@@ -2645,7 +2641,7 @@ export default function EsimPage({
                 </div>
                 <div className="manual-code-row">
                   <span>
-                    <b>Code:</b> {qrModalSim.matchingCode}
+                    <b>Code:</b> {qrModalSim.matchingCode || "Details pending"}
                   </span>
                   <button
                     type="button"
