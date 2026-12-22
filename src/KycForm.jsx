@@ -87,6 +87,8 @@ function problem(k, v) {
   if (["annual_salary", "expected_monthly_volume"].includes(k) && !(Number(x) > 0)) return "Enter an amount above 0.";
   return "";
 }
+// ZiiroPay wants values like "business_expenses".
+const snake = (s) => String(s || "").trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_+|_+$/g, "");
 const localPhone = (v) => {
   const dial = v.dial_code.slice(1);
   let n = String(v.phone_number || "").replace(/\D/g, "");
@@ -163,7 +165,7 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
     if (step < STEPS.length - 1) return setStep(step + 1);
     setBusy(true);
     try {
-      const body = { ...v, id_front_image: v.id_front_image.split(",")[1], phone_number: v.dial_code.slice(1) + localPhone(v), occupation: v.occupation.trim().toLowerCase().replace(/\s+/g, "_") };
+      const body = { ...v, id_front_image: v.id_front_image.split(",")[1], phone_number: v.dial_code.slice(1) + localPhone(v), occupation: snake(v.occupation), account_purpose: snake(v.account_purpose) };
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
       const d = await res.json();
       if (!d.success) {
