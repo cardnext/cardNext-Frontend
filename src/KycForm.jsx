@@ -123,7 +123,7 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
   const [bad, setBad] = useState({});
   const [consent, setConsent] = useState(false);
   const url = `${apiBase}/api/wallet/ziiropay/kyc`;
-  const set = (k, val) => { setV((p) => ({ ...p, [k]: val })); setBad((p) => ({ ...p, [k]: "" })); };
+  const set = (k, val) => { setV((p) => ({ ...p, [k]: val })); setBad((p) => ({ ...p, [k]: "" })); setError(""); };
   const country = COUNTRIES.find((c) => c[0] === v.country);
 
   const check = useCallback(async () => {
@@ -174,7 +174,8 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
           setStep(at);
           setBad(Object.fromEntries(keys.map((k) => [k, [].concat(d.errors[k]).join(" ")])));
         }
-        throw new Error(at >= 0 ? "Please fix the highlighted details." : d.message);
+        const reasons = keys.map((k) => `${k.replace(/_/g, " ")}: ${[].concat(d.errors[k]).join(" ")}`).join(" | ");
+        throw new Error(reasons || d.message);
       }
       setStatus("pending");
     } catch (err) {
@@ -197,6 +198,7 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
           <button key={value} type="button" aria-pressed={v[name] === value} className={`kyc-chip ${v[name] === value ? "on" : ""}`} onClick={() => set(name, value)}>{text}</button>
         ))}
       </div>
+      {bad[name] && <small>{bad[name]}</small>}
     </div>
   );
 
