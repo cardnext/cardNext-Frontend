@@ -40,6 +40,16 @@ const CSS = `
 .kyc-main { height:52px; border:0; border-radius:16px; background:#4b230c; color:#fff8ec; font-weight:800 !important; }
 .kyc-main:disabled { opacity:.5; cursor:not-allowed; }
 .kyc-link { background:none; border:0; color:#4b230c; font-weight:700 !important; padding:6px; }
+.kyc small { color:#8b1e1e; font-size:12px; font-weight:600; }
+.kyc-check { flex-direction:row !important; align-items:flex-start; gap:10px !important; font-weight:500 !important; }
+.kyc .kyc-check input { width:20px; height:20px; flex-shrink:0; accent-color:#4b230c; }
+.kyc-done { overflow:hidden; min-height:380px; justify-content:center; }
+.kyc-burst { position:relative; height:130px; display:grid; place-items:center; }
+.kyc-burst b { font-size:84px; color:#d99a2b; animation:kycPop .7s cubic-bezier(.2,1.6,.4,1) both; }
+.kyc-burst span { position:absolute; left:50%; top:50%; color:#e3a63a; font-size:20px; opacity:0; animation:kycFly 1.3s ease-out forwards; }
+@keyframes kycPop { from { transform:scale(0) rotate(-90deg); } to { transform:scale(1) rotate(0); } }
+@keyframes kycFly { 0% { opacity:1; transform:translate(-50%,-50%) scale(.3); } 100% { opacity:0; transform:translate(calc(-50% + var(--x)),calc(-50% + var(--y))) scale(1.3) rotate(160deg); } }
+@media (prefers-reduced-motion: reduce) { .kyc-burst b { animation:none; } .kyc-burst span { display:none; } }
 .kyc-error { padding:12px 14px; border-radius:14px; background:#fef2f2; color:#8b1e1e; font-size:13px; }
 `;
 
@@ -62,6 +72,41 @@ function compress(file) {
   });
 }
 
+// Returns what is wrong with a field, or "" when it is fine.
+function problem(k, v) {
+  const x = String(v[k] || "").trim();
+  if (!x) return k === "id_front_image" ? "Add a photo of your ID." : "This is required.";
+  if (["first_name", "last_name"].includes(k) && !/^[\p{L}' -]{2,}$/u.test(x)) return "Use letters only, as written on your ID.";
+  if (k === "date_of_birth" && x > adultDate()) return "You must be 18 or older.";
+  if (k === "phone_number") {
+    const n = localPhone(v);
+    if (v.country === "NGA" ? n.length !== 10 : n.length < 9) return v.country === "NGA" ? "Enter 11 digits, like 08012345678." : "Enter your full phone number.";
+  }
+  if (k === "postal_code" && v.country === "NGA" && !/^\d{6}$/.test(x)) return "Nigerian postal codes have 6 digits.";
+  if (k === "id_number" && ["nin", "bvn"].includes(v.id_type) && !/^\d{11}$/.test(x)) return `Your ${ID_NAMES[v.id_type]} has 11 digits.`;
+  if (["annual_salary", "expected_monthly_volume"].includes(k) && !(Number(x) > 0)) return "Enter an amount above 0.";
+  return "";
+}
+const localPhone = (v) => {
+  const dial = v.dial_code.slice(1);
+  let n = String(v.phone_number || "").replace(/\D/g, "");
+  if (n.startsWith(dial) && n.length > 10) n = n.slice(dial.length);
+  return n.replace(/^0+/, "");
+};
+
+function Celebration() {
+  return (
+    <div className="kyc-burst" aria-hidden="true">
+      {Array.from({ length: 28 }, (_, i) => {
+        const angle = (i / 28) * Math.PI * 2;
+        const far = i % 2 ? 150 : 95;
+        return <span key={i} style={{ "--x": `${Math.cos(angle) * far}px`, "--y": `${Math.sin(angle) * far}px`, animationDelay: `${(i % 4) * 60}ms` }}>★</span>;
+      })}
+      <b>★</b>
+    </div>
+  );
+}
+
 const adultDate = () => {
   const d = new Date();
   d.setFullYear(d.getFullYear() - 18);
@@ -75,8 +120,10 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
   const [status, setStatus] = useState("loading");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [bad, setBad] = useState({});
+  const [consent, setConsent] = useState(false);
   const url = `${apiBase}/api/wallet/ziiropay/kyc`;
-  const set = (k, val) => setV((p) => ({ ...p, [k]: val }));
+  const set = (k, val) => { setV((p) => ({ ...p, [k]: val })); setBad((p) => ({ ...p, [k]: "" })); };
   const country = COUNTRIES.find((c) => c[0] === v.country);
 
   const check = useCallback(async () => {
@@ -92,6 +139,12 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
     }
   }, [url, headers]);
   useEffect(() => { check(); }, []);
+  // While under review, look again every 20 seconds.
+  useEffect(() => {
+    if (["loading", "none", "rejected", "declined", "failed", "approved"].includes(status)) return;
+    const timer = setInterval(check, 20000);
+    return () => clearInterval(timer);
+  }, [status, check]);
 
   const pickImage = async (file) => {
     if (!file) return;
@@ -102,15 +155,27 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
 
   const next = async (e) => {
     e.preventDefault();
-    if (STEPS[step][2].some((k) => !String(v[k] || "").trim())) return setError("Please complete every field to continue.");
+    const found = Object.fromEntries(STEPS[step][2].map((k) => [k, problem(k, v)]).filter(([, m]) => m));
+    setBad(found);
+    if (Object.keys(found).length) return setError("Please fix the highlighted details.");
+    if (step === STEPS.length - 1 && !consent) return setError("Tick the box to agree before submitting.");
     setError("");
     if (step < STEPS.length - 1) return setStep(step + 1);
     setBusy(true);
     try {
-      const body = { ...v, id_front_image: v.id_front_image.split(",")[1], phone_number: v.phone_number.replace(/^0+/, ""), occupation: v.occupation.trim().toLowerCase().replace(/\s+/g, "_") };
+      const body = { ...v, id_front_image: v.id_front_image.split(",")[1], phone_number: v.dial_code.slice(1) + localPhone(v), occupation: v.occupation.trim().toLowerCase().replace(/\s+/g, "_") };
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
       const d = await res.json();
-      if (!d.success) throw new Error(d.message);
+      if (!d.success) {
+        // Take the user to the first field our partner rejected.
+        const keys = d.errors && !Array.isArray(d.errors) && typeof d.errors === "object" ? Object.keys(d.errors) : [];
+        const at = STEPS.findIndex((s) => s[2].some((k) => keys.includes(k)));
+        if (at >= 0) {
+          setStep(at);
+          setBad(Object.fromEntries(keys.map((k) => [k, [].concat(d.errors[k]).join(" ")])));
+        }
+        throw new Error(at >= 0 ? "Please fix the highlighted details." : d.message);
+      }
       setStatus("pending");
     } catch (err) {
       setError(err.message || "Could not submit. Please try again.");
@@ -120,7 +185,8 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
 
   const field = (name, label, props = {}) => (
     <label>{label}
-      <input required value={v[name] || ""} onChange={(e) => set(name, e.target.value)} {...props} />
+      <input value={v[name] || ""} aria-invalid={Boolean(bad[name])} onChange={(e) => set(name, e.target.value)} {...props} />
+      {bad[name] && <small>{bad[name]}</small>}
     </label>
   );
   const chips = (name, label, options) => (
@@ -139,10 +205,11 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
 
   if (status === "loading" || approved || waiting) {
     return (
-      <div className="kyc" style={{ textAlign: "center" }}>
+      <div className={`kyc ${approved ? "kyc-done" : ""}`} style={{ textAlign: "center" }}>
         <style>{CSS}</style>
+        {approved && <Celebration />}
         <div>
-          <h2>{approved ? "You're verified" : waiting ? "We're reviewing your details" : "Checking your status..."}</h2>
+          <h2>{approved ? "KYC verified" : waiting ? "We're reviewing your details" : "Checking your status..."}</h2>
           {waiting && <p>You don't need to send anything again. Check back shortly.</p>}
         </div>
         {approved && <button type="button" className="kyc-main" onClick={onApproved || onBack}>Continue</button>}
@@ -179,6 +246,7 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
             <span className="kyc-phone"><b>{v.dial_code}</b>
               <input type="tel" inputMode="numeric" autoComplete="tel-national" value={v.phone_number || ""} onChange={(e) => set("phone_number", e.target.value.replace(/\D/g, ""))} />
             </span>
+            {bad.phone_number && <small>{bad.phone_number}</small>}
           </label>
         </div>
       )}
@@ -213,7 +281,11 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
             {v.id_front_image && <span>Tap to change</span>}
             <input type="file" accept="image/*" onChange={(e) => pickImage(e.target.files[0])} />
           </label>
-          <p>Your details are sent to our card partner to verify your identity.</p>
+          {bad.id_front_image && <div className="kyc-error">{bad.id_front_image}</div>}
+          <label className="kyc-check">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+            <span>I agree that my details and ID photo will be sent to ZiiroPay to verify my identity.</span>
+          </label>
         </>
       )}
 
