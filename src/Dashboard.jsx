@@ -3620,7 +3620,12 @@ export default function Dashboard() {
     if (!Number.isInteger(numericId) || numericId <= 0) return;
 
     try {
-      const res = await fetch(`${ESIM_API_BASE_URL}/api/esim/history/${numericId}`, { signal });
+      const token = readSessionToken();
+      if (!token) return;
+      const res = await fetch(`${ESIM_API_BASE_URL}/api/esim/history/${numericId}`, {
+        signal,
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const data = await readJsonIfOk(res);
       if (signal?.aborted) return;
 
