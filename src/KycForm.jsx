@@ -124,6 +124,10 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
   const [busy, setBusy] = useState(false);
   const [bad, setBad] = useState({});
   const [consent, setConsent] = useState(false);
+  const [touched, setTouched] = useState({});
+  const touch = (k) => setTouched((p) => ({ ...p, [k]: true }));
+  // Shows a box's error as soon as the user leaves it, before anything is submitted.
+  const errorFor = (k) => bad[k] || (touched[k] ? problem(k, v) : "");
   const url = `${apiBase}/api/wallet/ziiropay/kyc`;
   const set = (k, val) => { setV((p) => ({ ...p, [k]: val })); setBad((p) => ({ ...p, [k]: "" })); setError(""); };
   const country = COUNTRIES.find((c) => c[0] === v.country);
@@ -188,8 +192,8 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
 
   const field = (name, label, props = {}) => (
     <label>{label}
-      <input value={v[name] || ""} aria-invalid={Boolean(bad[name])} onChange={(e) => set(name, e.target.value)} {...props} />
-      {bad[name] && <small>{bad[name]}</small>}
+      <input id={`kyc-${name}`} name={name} value={v[name] || ""} aria-invalid={Boolean(errorFor(name))} onChange={(e) => set(name, e.target.value)} onBlur={() => touch(name)} {...props} />
+      {errorFor(name) && <small>{errorFor(name)}</small>}
     </label>
   );
   const chips = (name, label, options) => (
@@ -225,7 +229,7 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
 
   const [title, hint] = STEPS[step];
   return (
-    <form className="kyc" onSubmit={next} noValidate>
+    <form className="kyc" onSubmit={next} autoComplete="on" noValidate>
       <style>{CSS}</style>
       <div className="kyc-bar" aria-label={`Step ${step + 1} of ${STEPS.length}`}>
         {STEPS.map((s, i) => <i key={s[0]} className={i <= step ? "on" : ""} />)}
@@ -237,9 +241,9 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
           {field("first_name", "First name", { autoComplete: "given-name" })}
           {field("last_name", "Last name", { autoComplete: "family-name" })}
           {field("date_of_birth", "Date of birth", { type: "date", max: adultDate(), autoComplete: "bday" })}
-          {field("place_of_birth", "Place of birth", { placeholder: "e.g. Ibadan" })}
+          {field("place_of_birth", "Place of birth", { placeholder: "e.g. Ibadan", autoComplete: "on" })}
           <label>Country
-            <select value={v.country} onChange={(e) => {
+            <select name="country" autoComplete="country-name" value={v.country} onChange={(e) => {
               const c = COUNTRIES.find((x) => x[0] === e.target.value);
               setV((p) => ({ ...p, country: c[0], dial_code: c[2], id_type: c[3][0], id_number: "" }));
             }}>
@@ -248,16 +252,16 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
           </label>
           <label>Phone number
             <span className="kyc-phone"><b>{v.dial_code}</b>
-              <input type="tel" inputMode="numeric" autoComplete="tel-national" value={v.phone_number || ""} onChange={(e) => set("phone_number", e.target.value.replace(/\D/g, ""))} />
+              <input id="kyc-phone_number" name="phone_number" type="tel" inputMode="numeric" autoComplete="tel-national" onBlur={() => touch("phone_number")} value={v.phone_number || ""} onChange={(e) => set("phone_number", e.target.value.replace(/\D/g, ""))} />
             </span>
-            {bad.phone_number && <small>{bad.phone_number}</small>}
+            {errorFor("phone_number") && <small>{errorFor("phone_number")}</small>}
           </label>
         </div>
       )}
 
       {step === 1 && (
         <div className="kyc-grid">
-          {field("line1", "Street address", { autoComplete: "street-address" })}
+          {field("line1", "Street address", { autoComplete: "address-line1" })}
           {field("city", "City", { autoComplete: "address-level2" })}
           {field("state", "State or region", { autoComplete: "address-level1" })}
           {field("postal_code", "Postal code", { autoComplete: "postal-code", inputMode: "numeric" })}
@@ -269,9 +273,9 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
           {chips("employment_status", "Employment", EMPLOYMENT)}
           {chips("account_purpose", "Main use for your card", PURPOSES.map((p) => [p, p]))}
           <div className="kyc-grid">
-            {field("occupation", "Occupation", { placeholder: "e.g. Software developer" })}
-            {field("annual_salary", "Yearly income", { type: "number", inputMode: "numeric", min: 0 })}
-            {field("expected_monthly_volume", "Monthly card spend (USD)", { type: "number", inputMode: "numeric", min: 0 })}
+            {field("occupation", "Occupation", { placeholder: "e.g. Software developer", autoComplete: "organization-title" })}
+            {field("annual_salary", "Yearly income", { type: "number", inputMode: "numeric", min: 0, autoComplete: "on" })}
+            {field("expected_monthly_volume", "Monthly card spend (USD)", { type: "number", inputMode: "numeric", min: 0, autoComplete: "on" })}
           </div>
         </>
       )}
@@ -279,7 +283,7 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
       {step === 3 && (
         <>
           {chips("id_type", "ID type", country[3].map((id) => [id, ID_NAMES[id]]))}
-          {field("id_number", `${ID_NAMES[v.id_type]} number`, { autoComplete: "off" })}
+          {field("id_number", `${ID_NAMES[v.id_type]} number`, { autoComplete: "on" })}
           <label className="kyc-drop">
             {v.id_front_image ? <img src={v.id_front_image} alt="Your ID preview" /> : <span>Tap to take or upload a photo</span>}
             {v.id_front_image && <span>Tap to change</span>}
