@@ -66,6 +66,7 @@ function readStoredUserId(currentUser) {
 
 function readAuthToken(currentUser) {
   const storageKeys = [
+    "cardnext_session_token",
     "cardnext_token",
     "cardnext_auth_token",
     "authToken",
