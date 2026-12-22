@@ -267,17 +267,14 @@ function formatClassyErrorMessage(rawMessage = "", errorCode = "") {
   return rawMessage || "Request failed. Try again.";
 }
 
-function resolveUsdPrice(pkg = {}, item = {}) {
+function resolveUsdPrice(pkg = {}) {
   const candidate =
     pkg.price ??
     pkg.retail_price ??
     pkg.recommended_retail_price?.USD ??
-    pkg.net_price?.USD ??
-    item.min_price?.recommended_retail_price?.USD ??
-    item.min_price?.net_price?.USD ??
-    5.0;
+    pkg.net_price?.USD;
   const parsed = parseFloat(candidate);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 5.0;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
 function resolveMinUsdPrice(item = {}, fallbackUsd = 5.0) {
@@ -470,6 +467,7 @@ export default function EsimPage({
   const [topupErrorCode, setTopupErrorCode] = useState("");
 
   const [refreshingIccid, setRefreshingIccid] = useState(null);
+  const [usageErrorByIccid, setUsageErrorByIccid] = useState({});
 
   const triggerAuthPrompt = useCallback(
     (actionLabel = "eSIM") => {
@@ -708,7 +706,8 @@ export default function EsimPage({
               ? `${pkg.validity} Days`
               : "7 Days";
 
-          const rawPriceUSD = resolveUsdPrice(pkg, item);
+          const rawPriceUSD = resolveUsdPrice(pkg);
+          if (rawPriceUSD === null) return;
           const rawPriceNgn = Number((rawPriceUSD * ngnRate * markupMult).toFixed(2));
           const planId =
             pkg.id ||
@@ -955,11 +954,16 @@ export default function EsimPage({
           );
           const mappedActiveSims = primaryOrders.map(order => {
             const baseGb = parsePlanSizeToGb(order.plan_size, 1.0);
-            const extraGb = topupBonusByIccid[order.iccid] || 0;
+            const hasIccid = Boolean(order.iccid && String(order.iccid).trim());
+            const extraGb = hasIccid ? (topupBonusByIccid[order.iccid] || 0) : 0;
             const expiryMatch = order.plan_size?.match(/(\d+\s*Days?)/i);
-            const lpa = order.lpa || "lpa.airalo.com";
-            const matchingCode = order.matching_code || `CN-${(order.iccid || "").slice(-8)}`;
-            const fallbackUrls = buildDirectInstallUrls(lpa, matchingCode, order.iccid);
+            const lpa = hasIccid ? (order.lpa || "lpa.airalo.com") : "";
+            const matchingCode = hasIccid
+              ? (order.matching_code || `CN-${String(order.iccid).slice(-8)}`)
+              : "";
+            const fallbackUrls = hasIccid
+              ? buildDirectInstallUrls(lpa, matchingCode, order.iccid)
+              : { appleUrl: "", androidUrl: "" };
             const statusLower = String(order.status || "").toLowerCase();
             const simStatus = statusLower.includes("pending")
               ? "Provisioning"
@@ -977,16 +981,20 @@ export default function EsimPage({
               dataUsed: 0.0,
               dataTotal: Number((baseGb + extraGb).toFixed(2)),
               expiry: expiryMatch ? expiryMatch[1] : "30 Days",
-              iccid: order.iccid,
+              iccid: hasIccid ? order.iccid : "",
               lpa,
               matchingCode,
-              qrCodeUrl: isSafeHttpUrl(order.qr_code_url) ? order.qr_code_url : "",
-              directAppleInstallationUrl: isSafeHttpUrl(order.direct_apple_installation_url)
-                ? order.direct_apple_installation_url
-                : fallbackUrls.appleUrl,
-              directAndroidInstallationUrl: isSafeHttpUrl(order.direct_android_installation_url)
-                ? order.direct_android_installation_url
-                : fallbackUrls.androidUrl
+              qrCodeUrl: hasIccid && isSafeHttpUrl(order.qr_code_url) ? order.qr_code_url : "",
+              directAppleInstallationUrl: hasIccid
+                ? (isSafeHttpUrl(order.direct_apple_installation_url)
+                    ? order.direct_apple_installation_url
+                    : fallbackUrls.appleUrl)
+                : "",
+              directAndroidInstallationUrl: hasIccid
+                ? (isSafeHttpUrl(order.direct_android_installation_url)
+                    ? order.direct_android_installation_url
+                    : fallbackUrls.androidUrl)
+                : ""
             };
           });
 
@@ -1066,6 +1074,7 @@ export default function EsimPage({
       setPurchaseSuccess(false);
       setIsLoadingHistory(false);
       setHasHistorySettled(true);
+      setUsageErrorByIccid({});
       return () => controller.abort();
     }
 
@@ -1132,6 +1141,12 @@ export default function EsimPage({
     }
     if (!sim?.iccid || !ICCID_REGEX.test(sim.iccid)) return;
     setRefreshingIccid(sim.iccid);
+    setUsageErrorByIccid(prev => {
+      if (!prev[sim.iccid]) return prev;
+      const next = { ...prev };
+      delete next[sim.iccid];
+      return next;
+    });
     try {
       const res = await fetchWithTimeout(
         `${API_BASE}/api/esim/usage/${encodeURIComponent(sim.iccid)}`,
@@ -1156,9 +1171,20 @@ export default function EsimPage({
             };
           })
         );
+      } else {
+        setUsageErrorByIccid(prev => ({
+          ...prev,
+          [sim.iccid]: formatClassyErrorMessage(result?.message || "Unable to fetch usage.", result?.code)
+        }));
       }
     } catch (err) {
       console.error("Failed to refresh SIM usage:", err);
+      if (isMountedRef.current) {
+        setUsageErrorByIccid(prev => ({
+          ...prev,
+          [sim.iccid]: "Connection error while checking usage. Try again."
+        }));
+      }
     } finally {
       if (isMountedRef.current) setRefreshingIccid(null);
     }
@@ -1335,8 +1361,13 @@ export default function EsimPage({
         const ngnRate = Number(pricingConfigRef.current.ngnPerUsd) || DEFAULT_NGN_PER_USD;
         const markupMult = 1 + Math.max(0, Number(pricingConfigRef.current.markupPercent) || 0) / 100;
         const formattedTopups = result.topups.map(t => {
-          const usd = Number(t.price ?? 5.0);
-          const safeUsd = Number.isFinite(usd) && usd > 0 ? usd : 5.0;
+          const usd = Number(
+            t.price ??
+              t.retail_price ??
+              t.recommended_retail_price?.USD ??
+              t.net_price?.USD
+          );
+          const safeUsd = Number.isFinite(usd) && usd > 0 ? usd : null;
           return {
             id: String(t.id),
             title: t.title || `${t.data} Top-Up`,
@@ -1345,7 +1376,7 @@ export default function EsimPage({
             rawPriceUsd: safeUsd,
             rawPriceNgn: Number((safeUsd * ngnRate * markupMult).toFixed(2))
           };
-        });
+        }).filter(t => t.rawPriceUsd !== null);
         setTopupPackages(formattedTopups);
         if (formattedTopups.length > 0) setSelectedTopup(formattedTopups[0]);
       } else {
@@ -1623,6 +1654,7 @@ export default function EsimPage({
   const totalOrderUsd = selectedPlan ? selectedPlan.rawPriceUsd * effectiveQty : 0;
   const totalOrderNgn = selectedPlan ? selectedPlan.rawPriceNgn * effectiveQty : 0;
   const formattedTotalOrder = selectedPlan ? formatUsd(totalOrderUsd) : "";
+  const hasImmediateIccid = lastIssuedSims.some(s => Boolean(s?.iccid));
 
   const activePlatformInfo = extractPlatformInstruction(simInstructions, instructionPlatform);
   const hasRoamingFlag =
@@ -1952,6 +1984,7 @@ export default function EsimPage({
                     ? Math.min(100, Math.round((sim.dataUsed / sim.dataTotal) * 100))
                     : 0;
                 const isRefreshing = refreshingIccid === sim.iccid;
+                const usageError = sim.iccid ? usageErrorByIccid[sim.iccid] : "";
                 const dropDelay = `${Math.min(index, 12) * 55}ms`;
 
                 return (
@@ -1987,6 +2020,13 @@ export default function EsimPage({
                         />
                       </div>
                     </div>
+
+                    {usageError && (
+                      <div className="instructions-notice-row" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <AlertCircle size={13} />
+                        <span>{usageError}</span>
+                      </div>
+                    )}
 
                     <div className="sim-meta-footer">
                       <span>
@@ -2298,12 +2338,16 @@ export default function EsimPage({
                   <Check size={28} />
                 </div>
                 <h3>
-                  {lastIssuedSims.length > 1
-                    ? `${lastIssuedSims.length} eSIMs Ready`
-                    : "eSIM Ready"}
+                  {!hasImmediateIccid
+                    ? "Provisioning eSIM"
+                    : lastIssuedSims.length > 1
+                      ? `${lastIssuedSims.length} eSIMs Ready`
+                      : "eSIM Ready"}
                 </h3>
                 <p>
-                  Wallet updated.
+                  {hasImmediateIccid
+                    ? "Wallet updated."
+                    : "Your eSIM is being prepared. Check back shortly in My SIMs."}
                   {lastTxRef && (
                     <>
                       <br />
