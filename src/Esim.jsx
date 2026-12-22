@@ -65,17 +65,6 @@ function readStoredUserId(currentUser) {
 }
 
 function readAuthToken(currentUser) {
-  const candidates = [
-    currentUser?.token,
-    currentUser?.accessToken,
-    currentUser?.jwt
-  ];
-  for (const cand of candidates) {
-    if (typeof cand === "string" && cand.trim()) {
-      return cand.trim().replace(/^Bearer\s+/i, "");
-    }
-  }
-
   const storageKeys = [
     "cardnext_token",
     "cardnext_auth_token",
@@ -102,6 +91,17 @@ function readAuthToken(currentUser) {
       }
     }
   } catch {}
+
+  const candidates = [
+    currentUser?.token,
+    currentUser?.accessToken,
+    currentUser?.jwt
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === "string" && cand.trim()) {
+      return cand.trim().replace(/^Bearer\s+/i, "");
+    }
+  }
 
   return "";
 }
