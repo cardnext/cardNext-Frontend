@@ -1413,7 +1413,7 @@ export default function WalletPage({
       )}
 
       {step === "kyc" && (
-        <KycForm apiBase={API_BASE} headers={authHeaders} defaultName={defaultDisplayHolder} onBack={() => setStep("confirm")} onApproved={() => setStep("confirm")} />
+        <KycForm apiBase={API_BASE} headers={authHeaders} defaultName={defaultDisplayHolder} onBack={() => { setNotice(null); setStep("confirm"); }} onApproved={() => { setNotice(null); setStep("confirm"); }} />
       )}
 
       {step === "workspace" && (

@@ -120,6 +120,10 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
   const [v, setV] = useState({ first_name: first, last_name: rest.join(" "), country: "NGA", dial_code: "+234", id_type: "nin", employment_status: "employed" });
   const [step, setStep] = useState(0);
   const [status, setStatus] = useState("loading");
+  const [note, setNote] = useState(""); // what the server says about the status
+  const [wait, setWait] = useState(0); // seconds before another request is allowed
+  const [checking, setChecking] = useState(false);
+  const [checkedAt, setCheckedAt] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [bad, setBad] = useState({});
@@ -133,24 +137,35 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
   const country = COUNTRIES.find((c) => c[0] === v.country);
 
   const check = useCallback(async () => {
-    setError("");
+    setChecking(true);
     try {
       const res = await fetch(url, { headers });
-      const d = await res.json();
-      if (!d.success) throw new Error(d.message);
-      setStatus(String(d.status).toLowerCase());
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.success) throw Object.assign(new Error(d.message), { retryAfter: d.retryAfter });
+      const next = String(d.status).toLowerCase();
+      setStatus(next);
+      setNote(d.message || "");
+      setWait(next === "pending" ? 60 : 0);
     } catch (e) {
-      setStatus("none");
-      setError(e.message || "Could not check your verification.");
+      // A failed check must not send someone under review back to the form.
+      setStatus((s) => (s === "pending" ? s : "unavailable"));
+      setNote(e.message || "We could not check your status. Check your connection and try again.");
+      setWait(e.retryAfter || 60);
     }
+    setCheckedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    setChecking(false);
   }, [url, headers]);
   useEffect(() => { check(); }, []);
-  // While under review, look again every 20 seconds.
+  // Count down, then look again on our own only while under review.
   useEffect(() => {
-    if (["loading", "none", "rejected", "declined", "failed", "approved"].includes(status)) return;
-    const timer = setInterval(check, 20000);
-    return () => clearInterval(timer);
-  }, [status, check]);
+    if (wait <= 0) return;
+    const timer = setTimeout(() => {
+      setWait(wait - 1);
+      if (wait === 1 && status === "pending") check();
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [wait, status, check]);
+  const clock = `${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, "0")}`;
 
   const pickImage = async (file) => {
     if (!file) return;
@@ -161,6 +176,7 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
 
   const next = async (e) => {
     e.preventDefault();
+    if (busy || wait > 0) return;
     const found = Object.fromEntries(STEPS[step][2].map((k) => [k, problem(k, v)]).filter(([, m]) => m));
     setBad(found);
     if (Object.keys(found).length) return setError("Please fix the highlighted details.");
@@ -181,9 +197,12 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
           setBad(Object.fromEntries(keys.map((k) => [k, [].concat(d.errors[k]).join(" ")])));
         }
         const reasons = keys.map((k) => `${k.replace(/_/g, " ")}: ${[].concat(d.errors[k]).join(" ")}`).join(" | ");
+        if (d.retryAfter) setWait(d.retryAfter);
         throw new Error(reasons || d.message);
       }
+      setNote("");
       setStatus("pending");
+      setWait(60);
     } catch (err) {
       setError(err.message || "Could not submit. Please try again.");
     }
@@ -208,20 +227,36 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
     </div>
   );
 
-  const approved = status === "approved";
-  const waiting = !["loading", "none", "rejected", "declined", "failed", "approved"].includes(status);
-
-  if (status === "loading" || approved || waiting) {
+  if (status !== "none") {
+    const approved = status === "approved";
+    const resend = status === "rejected" || status === "missing";
+    const canCheck = ["pending", "unavailable", "problem"].includes(status);
+    const [heading, text] = {
+      loading: ["Checking your status...", ""],
+      approved: ["KYC verified", "You can now pay for your card."],
+      pending: ["We're reviewing your details", "You don't need to send anything again. We check every minute."],
+      rejected: ["Your verification was not approved", ""],
+      missing: ["We need your details again", ""],
+      unavailable: ["We can't check your status right now", ""],
+      problem: ["Your card isn't ready yet", ""]
+    }[status] || ["We're reviewing your details", ""];
     return (
       <div className={`kyc ${approved ? "kyc-done" : ""}`} style={{ textAlign: "center" }}>
         <style>{CSS}</style>
         {approved && <Celebration />}
-        <div>
-          <h2>{approved ? "KYC verified" : waiting ? "We're reviewing your details" : "Checking your status..."}</h2>
-          {waiting && <p>You don't need to send anything again. Check back shortly.</p>}
+        <div role="status">
+          <h2>{heading}</h2>
+          {text && <p>{text}</p>}
         </div>
-        {approved && <button type="button" className="kyc-main" onClick={onApproved || onBack}>Continue</button>}
-        {waiting && <button type="button" className="kyc-main" onClick={check}>Check status</button>}
+        {note && <div className="kyc-error">{note}</div>}
+        {approved && <button type="button" className="kyc-main" onClick={onApproved || onBack}>Continue to payment</button>}
+        {resend && <button type="button" className="kyc-main" onClick={() => { setNote(""); setError(""); setStep(0); setStatus("none"); }}>Edit and send again</button>}
+        {canCheck && (
+          <button type="button" className="kyc-main" onClick={check} disabled={checking || wait > 0}>
+            {checking ? "Checking..." : wait > 0 ? `Check again in ${clock}` : "Check status"}
+          </button>
+        )}
+        {canCheck && checkedAt && <p>Last checked at {checkedAt}</p>}
         <button type="button" className="kyc-link" onClick={onBack}>Back</button>
       </div>
     );
@@ -298,7 +333,7 @@ export default function KycForm({ apiBase, headers, defaultName = "", onBack, on
       )}
 
       {error && <div className="kyc-error" role="alert">{error}</div>}
-      <button type="submit" className="kyc-main" disabled={busy}>{busy ? "Sending..." : step === 3 ? "Submit for review" : "Continue"}</button>
+      <button type="submit" className="kyc-main" disabled={busy || wait > 0}>{busy ? "Sending..." : wait > 0 ? `Try again in ${clock}` : step === 3 ? "Submit for review" : "Continue"}</button>
       <button type="button" className="kyc-link" onClick={() => { setError(""); step ? setStep(step - 1) : onBack(); }}>Back</button>
     </form>
   );
