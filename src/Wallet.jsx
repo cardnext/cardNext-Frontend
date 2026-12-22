@@ -30,9 +30,13 @@ import {
   X
 } from "lucide-react";
 
+import KycForm from "./KycForm";
+
 const API_BASE = (import.meta.env.VITE_API_BASE || "http://localhost:5000").replace(/\/+$/, "");
 const DEFAULT_USD_TO_NGN = 1355;
 const AMOUNT_PRESETS = [3, 5, 10, 25, 50];
+// Turn on when the server supports funding, stablecoins and payouts.
+const SERVICES_LIVE = false;
 
 function calculateCardPricing(cardType, initialFundingUsd) {
   const isLite = cardType === "NON_RELOADABLE";
@@ -49,7 +53,7 @@ function calculateCardPricing(cardType, initialFundingUsd) {
     feeUsd,
     totalUsd,
     reloadable: !isLite,
-    hasBrandSelector: isLite,
+    hasBrandSelector: false,
     note: isLite
       ? "One-time balance · Cannot be funded again"
       : "Fund multiple times · Built for recurring spend"
@@ -261,6 +265,7 @@ export default function WalletPage({
   const [cardCurrency] = useState("USD");
 
   const issueKeyRef = useRef(null);
+  const payingRef = useRef(false);
   const fundKeysRef = useRef({});
   const coinSendKeyRef = useRef(null);
   const remitSendKeyRef = useRef(null);
@@ -302,6 +307,7 @@ export default function WalletPage({
   const [recipientAccount, setRecipientAccount] = useState("");
 
   const [busy, setBusy] = useState(false);
+  const [history, setHistory] = useState(null);
   const [notice, setNotice] = useState(null);
 
   const clearAutoAdvance = useCallback(() => {
@@ -386,9 +392,7 @@ export default function WalletPage({
   const handleCustomFundingChange = (val) => {
     setStartingBalanceUsd(val);
     setFieldErrors((prev) => ({ ...prev, balance: "" }));
-    const num = Number(val);
-    if (Number.isFinite(num) && num >= 3) scheduleSetupStep("holder", 650);
-    else clearAutoAdvance();
+    clearAutoAdvance();
   };
 
   const requireAuth = useCallback(
@@ -602,8 +606,9 @@ export default function WalletPage({
   };
 
   const handleCreateCard = useCallback(async () => {
-    if (busy) return;
+    if (payingRef.current) return;
     if (isGuest && requireAuth("Create USD Card")) return;
+    payingRef.current = true;
     setBusy(true);
     setNotice(null);
 
@@ -624,7 +629,7 @@ export default function WalletPage({
           cardholderName: previewCardholder,
           cardFeeUsd: pricing.feeUsd,
           initialFundingUsd: parsedStartingUsd,
-          chargeWallet: true
+          expectedTotalNgn: totalPayNgn
         })
       });
       const data = await parseJsonSafe(res);
@@ -645,7 +650,15 @@ export default function WalletPage({
         setActiveService("cards");
         setStep("workspace");
         setNotice({ type: "success", text: `${pricing.isLite ? "LITE card" : "Reloadable card"} created` });
+      } else if (res.ok && data?.success && data.duplicate) {
+        issueKeyRef.current = null;
+        await Promise.all([loadCards(), syncFxAndBalance()]);
+        setStep("workspace");
       } else {
+        if (data?.retryWithNewKey) issueKeyRef.current = null;
+        if (Number(data?.usdToNgn) > 100) setUsdToNgn(Number(data.usdToNgn));
+        if (data?.pending) syncFxAndBalance();
+        if (data?.kycRequired) setStep("kyc");
         setSlideProgress(0);
         setNotice({ type: "error", text: data?.message || "Could not create your card. Check your wallet balance and try again." });
       }
@@ -653,9 +666,10 @@ export default function WalletPage({
       setSlideProgress(0);
       setNotice({ type: "error", text: "Connection issue while creating your card. Please try again." });
     } finally {
+      payingRef.current = false;
       setBusy(false);
     }
-  }, [busy, isGuest, requireAuth, userId, authHeaders, cardLabel, cardCurrency, cardType, effectiveBrand, previewCardholder, pricing, parsedStartingUsd, syncFxAndBalance]);
+  }, [totalPayNgn, loadCards, isGuest, requireAuth, userId, authHeaders, cardLabel, cardCurrency, cardType, effectiveBrand, previewCardholder, pricing, parsedStartingUsd, syncFxAndBalance]);
 
   const measureSlideRange = useCallback(() => {
     const track = slideTrackRef.current;
@@ -709,9 +723,16 @@ export default function WalletPage({
     };
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
+    const onPointerCancel = () => {
+      isSlidingRef.current = false;
+      setIsDraggingThumb(false);
+      setSlideProgress(0);
+    };
+    window.addEventListener("pointercancel", onPointerCancel);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
     };
   }, [updateSlideFromClientX, handleCreateCard]);
 
@@ -786,27 +807,37 @@ export default function WalletPage({
       const res = await fetch(`${API_BASE}/api/wallet/ziiropay/cards/${encodeURIComponent(card.id)}/fund`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Idempotency-Key": fundKey, ...authHeaders },
-        body: JSON.stringify({ userId: Number(userId), amountUsd: amt, idempotencyKey: fundKey })
+        body: JSON.stringify({ userId: Number(userId), amountUsd: amt, idempotencyKey: fundKey, expectedTotalNgn: Math.round(amt * usdToNgn) })
       });
       const data = await parseJsonSafe(res);
       if (res.ok && data?.success) {
         delete fundKeysRef.current[card.id];
-        setCards((prev) => {
-          const next = prev.map((c) => (c.id === card.id ? { ...c, balanceUsd: Number(data.cardBalanceUsd ?? Number(c.balanceUsd || 0) + amt) } : c));
-          writeCachedCards(userId, next);
-          return next;
-        });
+        await loadCards();
         if (typeof data.walletBalance === "number") setWalletBalanceNgn(Number(data.walletBalance));
         else await syncFxAndBalance();
         setFundInputs((prev) => ({ ...prev, [card.id]: "" }));
         setNotice({ type: "success", text: `Added $${amt.toFixed(2)}.` });
       } else {
+        if (data?.retryWithNewKey) delete fundKeysRef.current[card.id];
+        if (Number(data?.usdToNgn) > 100) setUsdToNgn(Number(data.usdToNgn));
         setNotice({ type: "error", text: data?.message || "Could not fund card." });
       }
     } catch {
       setNotice({ type: "error", text: "Network error funding card." });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleHistory = async (card) => {
+    if (history?.id === card.id) return setHistory(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/wallet/ziiropay/cards/${encodeURIComponent(card.id)}/transactions`, { headers: authHeaders });
+      const data = await parseJsonSafe(res);
+      if (res.ok && data?.success) setHistory({ id: card.id, rows: data.transactions });
+      else setNotice({ type: "error", text: data?.message || "Could not load history." });
+    } catch {
+      setNotice({ type: "error", text: "Network error loading history." });
     }
   };
 
@@ -841,6 +872,7 @@ export default function WalletPage({
 
   const handleDeleteCard = async (card) => {
     if (isGuest && requireAuth("Delete Card")) return;
+    if (!window.confirm("Delete this card? Any balance left on it will no longer be spendable.")) return;
     setBusy(true);
     setNotice(null);
     const targetKey = card.recordId || card.id;
@@ -1065,13 +1097,13 @@ export default function WalletPage({
         .cnx-summary-hint { font-size: 11.5px; color: #7a4926; }
         .cnx-summary-val { font-size: 13.5px; font-weight: 850; text-align: right; }
         .cnx-non-refundable { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: #7a4926; }
-        .cnx-slide-track { position: relative; width: 100%; height: 56px; border-radius: 18px; background: linear-gradient(135deg, #8a491c 0%, #4b230c 52%, #261005 100%); padding: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: pointer; }
+        .cnx-slide-track { touch-action: none; user-select: none; position: relative; width: 100%; height: 56px; border-radius: 18px; background: linear-gradient(135deg, #8a491c 0%, #4b230c 52%, #261005 100%); padding: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: pointer; }
         .cnx-slide-fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(248, 223, 176, 0.25); pointer-events: none; }
         .cnx-slide-thumb { position: absolute; left: 4px; top: 4px; width: 48px; height: 48px; border-radius: 14px; background: #fff8ec; color: #3d1c09; border: none; display: grid; place-items: center; cursor: grab; z-index: 2; }
         .cnx-slide-thumb.snapping { transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
         .cnx-slide-label { position: relative; z-index: 1; color: #fff6e5; font-size: 13.5px; font-weight: 800; padding-left: 34px; }
         .cnx-label { display: block; font-size: 11.5px; font-weight: 800; color: #4b230c; margin-bottom: 6px; }
-        .cnx-input { width: 100%; padding: 11px 14px; border-radius: 13px; border: 1px solid #e1ceb3; background: #fff; color: #2b1407; font-size: 13.5px; box-sizing: border-box; }
+        .cnx-input { width: 100%; padding: 11px 14px; border-radius: 13px; border: 1px solid #e1ceb3; background: #fff; color: #2b1407; font-size: 16px; box-sizing: border-box; }
         .cnx-input.has-error { border-color: #d65a5a; background: #fff9f9; }
         .cnx-pill-tag { font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 999px; background: #faf2e4; color: #4b230c; border: 1px solid #dec8a8; }
         .cnx-btn-sm { border: 1px solid #d9c09f; background: #fffdf9; color: #3d1c09; border-radius: 11px; padding: 9px 13px; font-size: 12.5px; font-weight: 800; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
@@ -1361,7 +1393,8 @@ export default function WalletPage({
             className="cnx-slide-track"
             role="button"
             tabIndex={0}
-            onClick={() => { if (!busy) { measureSlideRange(); setSlideProgress(1); handleCreateCard(); } }}
+            aria-label="Pay now"
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.repeat) handleCreateCard(); }}
           >
             <div className="cnx-slide-fill" style={{ width: `${Math.min(100, Math.round(slideProgress * 100))}%` }} />
             <button
@@ -1377,6 +1410,10 @@ export default function WalletPage({
             <span className="cnx-slide-label">{busy ? "Creating card..." : "Slide to pay"}</span>
           </div>
         </div>
+      )}
+
+      {step === "kyc" && (
+        <KycForm apiBase={API_BASE} headers={authHeaders} onBack={() => setStep("confirm")} />
       )}
 
       {step === "workspace" && (
@@ -1428,14 +1465,25 @@ export default function WalletPage({
                       <button type="button" className="cnx-btn-sm danger" disabled={busy} onClick={() => handleDeleteCard(card)}>
                         <Trash2 size={15} /><span>Delete</span>
                       </button>
+                      <button type="button" className="cnx-btn-sm" onClick={() => handleHistory(card)}>History</button>
                     </div>
+                    {history?.id === card.id && (history.rows.length === 0 ? <div style={{ fontSize: "12.5px" }}>No transactions yet.</div> : history.rows.map((t, i) => (
+                      <div key={i} className="cnx-cred-row">
+                        <span>{t.description || t.narration || t.merchant || t.type || "Transaction"}</span>
+                        <strong>{t.amount}</strong>
+                      </div>
+                    )))}
                   </div>
                 );
               })}
             </div>
           )}
 
-          {activeService === "stablecoins" && (
+          {!SERVICES_LIVE && activeService !== "cards" && (
+            <div className="cnx-panel-card"><p style={{ margin: 0, fontSize: "13px" }}>Coming soon.</p></div>
+          )}
+
+          {SERVICES_LIVE && activeService === "stablecoins" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div className="cnx-panel-card">
                 <strong>Receive Stablecoins</strong>
@@ -1460,7 +1508,7 @@ export default function WalletPage({
             </div>
           )}
 
-          {activeService === "remittance" && (
+          {SERVICES_LIVE && activeService === "remittance" && (
             <form className="cnx-panel-card" onSubmit={handleSendRemittance}>
               <strong>Global Payouts</strong>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
