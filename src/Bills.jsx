@@ -43,6 +43,7 @@ const MIN_ELECTRICITY_AMOUNT = 2000;
 const MIN_BETTING_AMOUNT = 1;
 const DEFAULT_EPIN_PACK_SIZE = 10;
 const DEFAULT_EPIN_MAX_PACKS = 5;
+const HISTORY_PAGE_SIZE = 5;
 
 const VERIFY_ENDPOINT_BY_SERVICE = {
   electricity: "/api/bills/electricity/verify-meter",
@@ -896,6 +897,21 @@ export default function BillsPage({
   const [recentBills, setRecentBills] = useState([]);
   const [isSyncingLedger, setIsSyncingLedger] = useState(false);
   const [historyDropdownOpen, setHistoryDropdownOpen] = useState(false);
+  const [visibleBillCount, setVisibleBillCount] = useState(HISTORY_PAGE_SIZE);
+  const historyCardRef = useRef(null);
+
+  // On phones, bring the history card to the top of the screen when it opens.
+  useEffect(() => {
+    if (!historyDropdownOpen) {
+      setVisibleBillCount(HISTORY_PAGE_SIZE);
+      return undefined;
+    }
+    if (!window.matchMedia?.("(max-width: 768px)").matches) return undefined;
+    const timer = setTimeout(() => {
+      historyCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 360);
+    return () => clearTimeout(timer);
+  }, [historyDropdownOpen]);
 
   const [isVerifying, setIsVerifying] = useState(false);
   const [verifiedCustomerName, setVerifiedCustomerName] = useState(null);
@@ -3098,7 +3114,10 @@ export default function BillsPage({
           )}
         </div>
 
-        <div className={`card history-dropdown-card ${historyDropdownOpen ? "is-open" : ""}`}>
+        <div
+          ref={historyCardRef}
+          className={`card history-dropdown-card ${historyDropdownOpen ? "is-open" : ""}`}
+        >
           <div className="history-dropdown-header">
             <button
               type="button"
@@ -3138,7 +3157,7 @@ export default function BillsPage({
               )}
               <div className="recent-bills-list no-scrollbar">
                 {filteredBillHistory.length > 0 ? (
-                  filteredBillHistory.map((tx, idx) => {
+                  filteredBillHistory.slice(0, visibleBillCount).map((tx, idx) => {
                     const txKey = getTxKey(tx, idx);
                     const meta = parseTxMetadata(tx.metadata);
                     const title = formatBillTitle(tx);
@@ -3273,6 +3292,26 @@ export default function BillsPage({
                   </div>
                 )}
               </div>
+              {filteredBillHistory.length > 0 && (
+                <div className="history-footer">
+                  {filteredBillHistory.length > visibleBillCount && (
+                    <button
+                      type="button"
+                      className="history-footer-btn"
+                      onClick={() => setVisibleBillCount(count => count + HISTORY_PAGE_SIZE)}
+                    >
+                      Show more ({filteredBillHistory.length - visibleBillCount} left)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="history-footer-btn"
+                    onClick={() => setHistoryDropdownOpen(false)}
+                  >
+                    Close recent bills
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -3706,6 +3745,30 @@ export default function BillsPage({
           .status-pill { font-size: 8px; padding: 1.5px 6px; }
 
           .luxury-modal { padding: 18px 16px; border-radius: 18px; }
+        }
+
+        .history-dropdown-collapse { grid-template-columns: minmax(0, 1fr); }
+        .history-footer { display: flex; gap: 8px; margin-top: 10px; }
+        .history-footer-btn { flex: 1; min-height: 40px; border-radius: 10px; border: 1px solid #e5ddd0; background: #fdf5ef; color: #5d3513; font-size: 12px; font-weight: 750; cursor: pointer; }
+
+        /* Phone history: one page scroll, readable rows, easy tap targets */
+        @media (max-width: 768px) {
+          .bills-page-container { padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+          .history-dropdown-card { scroll-margin-top: 72px; }
+          .history-dropdown-trigger { min-height: 40px; font-size: 13px; }
+          .sync-ledger-btn { min-height: 36px; }
+          .recent-bills-list { max-height: none; overflow: visible; gap: 8px; }
+          .recent-bill-item { flex-shrink: 0; padding: 11px; }
+          .recent-bill-main { align-items: flex-start; }
+          .bill-item-info { flex: 1; }
+          .bill-item-info strong { font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+          .bill-item-info span { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+          .bill-item-right strong { font-size: 13px; }
+          .status-pill { font-size: 10px; }
+          .tx-summary-btn, .tx-invoice-btn { flex: 1; justify-content: center; min-height: 36px; font-size: 11.5px; }
+          .tx-summary-top { flex-wrap: wrap; }
+          .tx-summary-box p { font-size: 12px; overflow-wrap: anywhere; }
+          .epin-cards-grid { grid-template-columns: minmax(0, 1fr); }
         }
       `}</style>
     </div>
