@@ -23,7 +23,9 @@ import {
 } from "lucide-react";
 
 const API_BASE =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE) ||
+  import.meta.env.VITE_API_BASE ||
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
   "http://localhost:5000";
 
 const WALLET_CACHE_KEY = "cardnext_wallet_cache";
