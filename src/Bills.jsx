@@ -39,7 +39,7 @@ const WALLET_CACHE_KEY = "cardnext_wallet_cache";
 const WALLET_UPDATED_EVENT = "cardnext:wallet-updated";
 const BILLS_ACTIVE_STATE_KEY = "cardnext_bills_active_state";
 const BILLS_CATALOG_CACHE_KEY = "cardnext_sogo_bills_catalog_cache";
-const MIN_ELECTRICITY_AMOUNT = 1000;
+const MIN_ELECTRICITY_AMOUNT = 2000;
 const MIN_BETTING_AMOUNT = 1;
 const DEFAULT_EPIN_PACK_SIZE = 10;
 const DEFAULT_EPIN_MAX_PACKS = 5;
@@ -3048,8 +3048,10 @@ export default function BillsPage({
                   )}
 
                   {selectedCategory !== "epin" && selectedCategory !== "education" && (
-                    <div className="quick-amounts-grid">
-                      {quickAmounts.map(val => (
+                    <div className={`quick-amounts-grid ${selectedCategory === "electricity" ? "four" : ""}`}>
+                      {quickAmounts
+                        .filter(val => selectedCategory !== "electricity" || val >= MIN_ELECTRICITY_AMOUNT)
+                        .map(val => (
                         <button
                           key={val}
                           type="button"
@@ -3528,6 +3530,7 @@ export default function BillsPage({
 
         .quick-amounts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 2px; }
         @media (max-width: 600px) { .quick-amounts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (min-width: 601px) { .quick-amounts-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
         .quick-chip { background: #f7f3ed; border: 1px solid #e8dfd3; border-radius: 9px; color: #6e594a; padding: 7px 4px; font-size: 10.5px; font-weight: 750; cursor: pointer; transition: 0.2s; text-align: center; box-sizing: border-box; font-variant-numeric: tabular-nums; }
         .quick-chip:hover:not(:disabled) { background: #efe7dc; color: #2b1b12; border-color: #cbb9a3; }
         .quick-chip.active { background: #5d3513; color: #fff; border-color: #5d3513; }
