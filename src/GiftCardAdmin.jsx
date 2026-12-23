@@ -4,13 +4,51 @@ import { normalizeSellConfig } from './giftcardsell';
 import GiftCardOrders from './GiftCardOrders';
 import GiftCardSellEditor from './GiftCardSellEditor';
 
-const TABS = [['orders', 'Orders'], ['rates', 'Rates'], ['page', 'Sell page settings']];
+const TABS = [['orders', 'Orders'], ['rates', 'Rates'], ['page', 'Sell page']];
 const naira = (v) => `₦${Math.round(v || 0).toLocaleString()}`;
+
+const CSS = `
+.gc{max-width:760px;margin:0 auto;color:#3d1f10;text-align:left;font-size:14px}
+.gc *{box-sizing:border-box}
+.gc h3{margin:0;font-size:17px}
+.gc p{margin:6px 0;color:#6b4a35}
+.gc small{display:block;color:#7a5a44}
+.gc button{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid #d5c1a8;background:#fff;color:#3d1f10;font-weight:700;cursor:pointer}
+.gc button:disabled{opacity:.5;cursor:not-allowed}
+.gc button.gc-main,.gc .gc-chips button.on{background:#3d1f10;border-color:#3d1f10;color:#fff}
+.gc input:not([type=checkbox]):not([type=color]):not([type=file]){width:100%;min-width:0;height:42px;padding:0 10px;border:1px solid #d5c1a8;border-radius:10px;background:#fff;color:#3d1f10;font-size:16px}
+.gc input[type=color]{width:100%;height:42px}
+.gc :focus-visible{outline:2px solid #8c522b;outline-offset:2px}
+.gc .gc-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;background:#efe4d6;border-radius:14px;margin-bottom:14px}
+.gc .gc-tabs button{border:0;background:transparent}
+.gc .gc-tabs button.on{background:#fff;box-shadow:0 1px 4px #3d1f1022}
+.gc-panel,.gc details.gc-sec{background:#fff;border:1px solid #e5d5c0;border-radius:14px;padding:14px;margin-bottom:12px}
+.gc-head,.gc-actions,.gc-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.gc-pay{font-size:20px}
+.gc-secret{background:#faf7f2;border-radius:10px;padding:10px;margin:8px 0;overflow-wrap:anywhere}
+.gc-secret img{display:block;max-width:100%;border-radius:8px}
+.gc-actions{justify-content:flex-end;margin:10px 0 0}
+.gc-chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.gc-rate{display:grid;grid-template-columns:1fr 170px 130px;gap:10px;align-items:center;padding:10px 0;border-top:1px solid #f0e6d8}
+.gc-money{display:flex;align-items:center;gap:6px}
+.gc-check{display:flex;align-items:center;gap:8px;min-height:40px}
+.gc summary{cursor:pointer;font-weight:800;padding:6px 0}
+.gc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end;padding:10px 0;border-top:1px solid #f0e6d8}
+.gc-grid label{font-size:12px;font-weight:700}
+.gc .gc-bar{position:sticky;bottom:0;z-index:700;background:#fffdf9;border:1px solid #e5d5c0;border-radius:14px;padding:10px;margin:12px 0 0}
+@media(max-width:600px){
+.gc-rate{grid-template-columns:1fr 1fr}
+.gc-rate small{grid-column:1/-1}
+.gc .gc-tabs button{padding:0 4px;font-size:13px}
+.gc-actions button,.gc-bar .gc-main{flex:1 1 100%}
+}
+`;
 
 export default function GiftCardAdmin({ apiBase }) {
   const [tab, setTab] = useState('orders');
   return (
     <div className="gc">
+      <style>{CSS}</style>
       <div className="gc-tabs">
         {TABS.map(([id, name]) => (
           <button key={id} type="button" className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{name}</button>
@@ -23,7 +61,6 @@ export default function GiftCardAdmin({ apiBase }) {
   );
 }
 
-const big = { fontSize: 16 }; // 16px stops phones zooming into inputs
 const EMPTY = { name: '', code: '', currency: '', symbol: '', flag: '', baseRate: '' };
 
 function Rates({ apiBase }) {
@@ -54,6 +91,8 @@ function Rates({ apiBase }) {
   }, [apiBase, show]);
 
   if (!config) return <p>{status}</p>;
+
+  const card = config.brands.find((b) => b.id === open) || config.brands[0];
 
   const update = (code, patch) => {
     setConfig((cfg) => ({ ...cfg, countries: cfg.countries.map((c) => (c.code === code ? { ...c, ...patch } : c)) }));
@@ -126,31 +165,31 @@ function Rates({ apiBase }) {
   return (
     <div className="gc-panel">
       <h3>Gift card rates by country</h3>
-      <p>Open a card and type what you pay per 1 unit in each country. Blank uses the automatic price shown in grey.</p>
-      {config.brands.map((b) => (
-        <details key={b.id} open={open === b.id}>
-          <summary onClick={(e) => { e.preventDefault(); setOpen(open === b.id ? '' : b.id); }}>{b.name}</summary>
-          {config.countries.map((c) => {
-            const auto = Math.round(Number(c.baseRate || 0) * Number(b.multiplier || 1));
-            const own = c.prices?.[b.id] ?? '';
-            return (
-              <label className="gc-rate" key={c.code}>
-                <span>{c.flag} {c.name}{c.enabled === false ? ' (hidden)' : ''}</span>
-                <span>₦ <input style={big} type="number" inputMode="decimal" min="0" value={own} placeholder={String(auto)}
-                  onChange={(e) => update(c.code, { prices: { ...c.prices, [b.id]: e.target.value } })} /> per {c.symbol}1</span>
-                <small>{c.symbol}100 = {naira((Number(own) || auto) * 100)}</small>
-              </label>
-            );
-          })}
-        </details>
-      ))}
+      <p>Pick a card, then type what you pay in each country. Leave a box blank to use the grey price.</p>
+      <div className="gc-chips">
+        {config.brands.map((b) => (
+          <button key={b.id} type="button" className={b.id === card.id ? 'on' : ''} onClick={() => setOpen(b.id)}>{b.name}</button>
+        ))}
+      </div>
+      {config.countries.map((c) => {
+        const auto = Math.round(Number(c.baseRate || 0) * Number(card.multiplier || 1));
+        const own = c.prices?.[card.id] ?? '';
+        return (
+          <label className="gc-rate" key={`${card.id}-${c.code}`}>
+            <span>{c.flag} {c.name}{c.enabled === false ? ' (hidden)' : ''}<small>per {c.symbol}1</small></span>
+            <span className="gc-money">₦<input type="number" inputMode="decimal" min="0" value={own} placeholder={String(auto)}
+              onChange={(e) => update(c.code, { prices: { ...c.prices, [card.id]: e.target.value } })} /></span>
+            <small>{c.symbol}100 pays {naira((Number(own) || auto) * 100)}</small>
+          </label>
+        );
+      })}
 
-      <details>
+      <details className="gc-sec">
         <summary>Countries and automatic rates</summary>
         {config.countries.map((c) => (
           <div className="gc-rate" key={c.code}>
             <span>{c.flag} {c.name}</span>
-            <span>₦ <input style={big} type="number" inputMode="decimal" min="0" aria-label={`${c.name} base rate`}
+            <span>₦ <input type="number" inputMode="decimal" min="0" aria-label={`${c.name} base rate`}
               value={c.baseRate ?? ''} onChange={(e) => update(c.code, { baseRate: e.target.value })} /> per {c.symbol}1</span>
             <label><input type="checkbox" checked={c.enabled !== false} onChange={(e) => update(c.code, { enabled: e.target.checked })} /> Show</label>
             <button type="button" onClick={() => removeCountry(c)}>Remove</button>
@@ -158,13 +197,13 @@ function Rates({ apiBase }) {
         ))}
       </details>
 
-      <details>
+      <details className="gc-sec">
         <summary>Add a country</summary>
         {[['name', 'Country name'], ['code', 'Code, e.g. AU'], ['currency', 'Currency, e.g. AUD'],
           ['symbol', 'Symbol, e.g. A$'], ['flag', 'Flag emoji (optional)'], ['baseRate', 'Naira per 1 unit']].map(([key, label]) => (
           <label className="gc-rate" key={key}>
             <span>{label}</span>
-            <input style={big} inputMode={key === 'baseRate' ? 'decimal' : 'text'} value={fresh[key]}
+            <input inputMode={key === 'baseRate' ? 'decimal' : 'text'} value={fresh[key]}
               onChange={(e) => setFresh({ ...fresh, [key]: e.target.value })} />
           </label>
         ))}
@@ -175,8 +214,10 @@ function Rates({ apiBase }) {
         <input type="checkbox" checked={exact} onChange={(e) => setExact(e.target.checked)} />
         Pay exactly these prices in every country (no size bonuses or format discounts)
       </label>
-      <button type="button" className="gc-main" disabled={busy} onClick={save}>Save rates</button>
-      {status && <p role="status">{status}</p>}
+      <div className="gc-bar">
+        <span role="status">{status}</span>
+        <button type="button" className="gc-main" disabled={busy} onClick={save}>Save rates</button>
+      </div>
     </div>
   );
 }

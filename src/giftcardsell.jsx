@@ -325,7 +325,9 @@ export function normalizeSellConfig(raw) {
 
   const rawTypes =
     Array.isArray(source.cardTypes) && source.cardTypes.length > 0
-      ? source.cardTypes.map((t) => String(t || "").trim()).filter(Boolean)
+      ? source.cardTypes
+          .map((t) => String(t?.name || t?.label || t || "").trim())
+          .filter((t) => t && t !== "[object Object]")
       : DEFAULT_CARD_TYPES;
   const cardTypes = Array.from(
     new Set(rawTypes.length > 0 ? rawTypes : DEFAULT_CARD_TYPES)
@@ -1689,7 +1691,12 @@ export default function GiftCardSellPage({
               </div>
 
               <div className="gcs-price-strip highlight gcs-stagger-c">
-                <span>{text.payout}</span>
+                <span>
+                  {text.payout}
+                  <small style={{ display: "block", opacity: 0.8 }}>
+                    {formatNGN(ratePerUnit)} per {activeCountry.symbol}1
+                  </small>
+                </span>
                 <strong className="tabular-nums">
                   {formatFromNGN(estimatedPayoutNGN)}
                 </strong>
