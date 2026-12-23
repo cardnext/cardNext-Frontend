@@ -252,6 +252,13 @@ function makeBadge(name) {
   );
 }
 
+// Optional per-card prices for one country: { brandId: naira per 1 unit }.
+function cleanPrices(raw) {
+  return Object.fromEntries(
+    Object.entries(raw || {}).map(([id, v]) => [id, Number(v)]).filter(([, v]) => v > 0 && Number.isFinite(v))
+  );
+}
+
 export function normalizeSellConfig(raw) {
   const source = raw?.config || raw?.data || raw;
   if (!source || typeof source !== "object") {
@@ -311,7 +318,8 @@ export function normalizeSellConfig(raw) {
       currency,
       symbol: String(c?.symbol || "$").trim() || "$",
       baseRate: Number.isFinite(rate) && rate > 0 ? rate : 1200,
-      enabled: c?.enabled !== false
+      enabled: c?.enabled !== false,
+      prices: cleanPrices(c?.prices)
     };
   });
 
@@ -1046,7 +1054,8 @@ export default function GiftCardSellPage({
     const typeFactor = getTypeFactor(cardType, sellConfig.typeFactors);
     const rangeFactor = 1 + (Number(rangeTier?.bonus) || 0);
     return Math.round(
-      activeCountry.baseRate * activeBrand.multiplier * typeFactor * rangeFactor
+      (activeCountry.prices?.[activeBrand.id] || activeCountry.baseRate * activeBrand.multiplier) *
+        typeFactor * rangeFactor
     );
   }, [activeCountry, activeBrand, cardType, rangeTier, sellConfig.typeFactors]);
 
