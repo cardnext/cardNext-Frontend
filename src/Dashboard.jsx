@@ -7,7 +7,7 @@ import {
   Wallet, CreditCard, Zap, ArrowRight, ArrowLeft, Check, TrendingUp, MoreHorizontal,
   Bell, ChevronDown, Plus, Copy, X, LayoutDashboard, Settings, Clock,
   Eye, EyeOff, Gift, HelpCircle, Wrench, LogOut, Lock, ShoppingBag,
-  Coins, ShieldCheck, Send, Search, RefreshCcw, UserCheck, ShieldAlert,
+  ShieldCheck, Send, Search, RefreshCcw, UserCheck, ShieldAlert,
   CheckCircle2, FileText, Landmark
 } from "lucide-react";
 import Sidebar from "./SideBar";
@@ -15,7 +15,6 @@ import WalletPage from "./Wallet";
 import TravelPage from "./Travel";
 import EsimPage from "./Esim";
 import BillsPage from "./Bills";
-import GiftCardsPage from "./GiftCards";
 import GiftCardSellPage from "./giftcardsell";
 import CryptoRwaPage from "./CryptoRwa";
 import ToolsPage, { TOOL_CURRENCIES } from "./Tools";
@@ -132,7 +131,6 @@ const NAV_ITEMS = [
   { key: "Global eSIMs", label: "Global eSIMs", icon: Smartphone },
   { key: "Bills & Utilities", label: "Bills & Utilities", icon: ReceiptText },
   { key: "Gift Cards", label: "Gift Cards", icon: Gift },
-  { key: "Sell Gift Cards", label: "Sell Gift Cards", icon: Gift },
   { key: "Crypto & RWA", label: "Crypto & RWA", icon: Bitcoin },
   { key: "Tools", label: "Tools", icon: Wrench },
   { key: "Travel & Flights", label: "Travel & Flights", icon: Plane },
@@ -142,6 +140,7 @@ const NAV_ITEMS = [
 
 const VALID_PAGES = new Set([
   ...NAV_ITEMS.map((item) => item.key),
+  "Sell Gift Cards", // older saved links still open the sell page
   "Auth",
   "CardGod",
   "AdminLogin",
@@ -204,7 +203,7 @@ function resolvePageFromSlug(slugValue = "") {
     return "Dashboard";
   }
   if (clean === "sell-gift-cards" || clean === "gift-cards-sell" || clean === "giftcardsell") {
-    return "Sell Gift Cards";
+    return "Gift Cards";
   }
   for (const item of NAV_ITEMS) {
     if (toSlug(item.key) === clean) {
@@ -672,36 +671,6 @@ function formatNotificationTime(rawDate) {
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d ago`;
   return parsed.toLocaleDateString();
-}
-
-function MobileGiftCardSubNav({ activePage, setActivePage }) {
-  const isGiftActive = activePage === "Gift Cards" || activePage === "Sell Gift Cards";
-  if (!isGiftActive) return null;
-
-  return (
-    <div className="mobile-gc-subnav mobile-only" role="tablist" aria-label="Gift card mode">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activePage === "Gift Cards"}
-        className={`mobile-gc-subtab ${activePage === "Gift Cards" ? "active" : ""}`}
-        onClick={() => setActivePage("Gift Cards")}
-      >
-        <ShoppingBag size={12} />
-        <span>Buy Gift Cards</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activePage === "Sell Gift Cards"}
-        className={`mobile-gc-subtab ${activePage === "Sell Gift Cards" ? "active" : ""}`}
-        onClick={() => setActivePage("Sell Gift Cards")}
-      >
-        <Coins size={12} />
-        <span>Sell Gift Cards</span>
-      </button>
-    </div>
-  );
 }
 
 function UserAvatarBadge({ src, initials, alt, className = "avatar-button" }) {
@@ -1569,7 +1538,7 @@ function AddMoneyModal({
             <button
               type="button"
               className="add-money-option-card"
-              onClick={() => handleSelectTargetPage("Sell Gift Cards")}
+              onClick={() => handleSelectTargetPage("Gift Cards")}
             >
               <span className="add-money-option-icon gift">
                 <Gift size={17} />
@@ -5807,15 +5776,6 @@ export default function Dashboard() {
               onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
             />
 
-            <MobileGiftCardSubNav
-              activePage={activePage}
-              setActivePage={(page) => {
-                setMobileOpen(false);
-                navigateSafe(page);
-                triggerMobileFunctionLabel(page);
-              }}
-            />
-
             <div className="content-container">
               {activePage === "Dashboard" && (
                 <div className="dashboard-grid">
@@ -5882,16 +5842,7 @@ export default function Dashboard() {
                   onRequireAuth={handleGoToAuth}
                 />
               )}
-              {activePage === "Gift Cards" && (
-                <GiftCardsPage
-                  {...sharedCurrencyProps}
-                  currentUser={currentUser}
-                  isGuestPreview={!isSignedIn}
-                  onGuestAction={handleGuestAction}
-                  onRequireAuth={handleGoToAuth}
-                />
-              )}
-              {activePage === "Sell Gift Cards" && (
+              {(activePage === "Gift Cards" || activePage === "Sell Gift Cards") && (
                 <GiftCardSellPage
                   {...sharedCurrencyProps}
                   currentUser={currentUser}

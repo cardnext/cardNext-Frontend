@@ -136,6 +136,32 @@ const DEFAULT_SELL_CONFIG = {
   updatedAt: 0
 };
 
+// Keeps the photo small enough for a normal JSON request.
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const canvas = document.createElement("canvas");
+      for (const size of [1200, 1000, 800, 640]) {
+        const scale = Math.min(1, size / Math.max(img.width, img.height));
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL("image/jpeg", 0.7);
+        if (data.length <= 90000) return resolve(data);
+      }
+      reject(new Error("Photo is too large. Crop it to the card and try again."));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("That file is not a readable image."));
+    };
+    img.src = url;
+  });
+}
+
 async function safeParseJson(res) {
   if (!res) return null;
   try {
@@ -626,6 +652,8 @@ export default function GiftCardSellPage({
   const [amountStr, setAmountStr] = useState("100");
   const [cardCode, setCardCode] = useState("");
   const [fileName, setFileName] = useState("");
+  const [cardImage, setCardImage] = useState("");
+  const orderKeyRef = useRef(null);
   const [trades, setTrades] = useState(() =>
     isGuestPreview || !currentUser ? [] : readCachedGiftCardSellHistory()
   );
@@ -985,13 +1013,29 @@ export default function GiftCardSellPage({
     setAlert(null);
   };
 
-  const handleFilePick = (e) => {
+  const handleFilePick = async (e) => {
     const file = e.target.files?.[0];
-    if (file) {
+    if (!file) return;
+    setCardImage("");
+    setFileName("");
+    try {
+      const data = await shrinkImage(file);
+      setCardImage(data);
       setFileName(file.name);
       setAlert(null);
+    } catch (err) {
+      setAlert({ type: "err", msg: err.message });
     }
   };
+
+  useEffect(() => {
+    if (!fileName) setCardImage("");
+  }, [fileName]);
+
+  // A changed order gets a new key; a retry of the same order reuses it.
+  useEffect(() => {
+    orderKeyRef.current = null;
+  }, [brandId, countryCode, cardType, method, amountStr, cardCode, cardImage]);
 
   const handleToggleHistory = () => {
     const nextOpen = !isHistoryOpen;
@@ -1073,6 +1117,7 @@ export default function GiftCardSellPage({
       payoutNGN: estimatedPayoutNGN,
       cardCode: cardCode.trim() || undefined,
       fileName: fileName || undefined,
+      cardImage: cardImage || undefined,
       status: "Manual Queue",
       source: "giftcard_sell_page"
     };
@@ -1080,7 +1125,11 @@ export default function GiftCardSellPage({
     try {
       const res = await fetch(`${API_BASE}/api/gift-cards/sell`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": (orderKeyRef.current =
+            orderKeyRef.current || `${Date.now()}-${Math.random().toString(36).slice(2)}`)
+        },
         body: JSON.stringify(payload)
       });
 
@@ -1193,6 +1242,7 @@ export default function GiftCardSellPage({
 
       setCardCode("");
       setFileName("");
+      orderKeyRef.current = null;
       if (fileInputRef.current) fileInputRef.current.value = "";
 
       setAlert({
