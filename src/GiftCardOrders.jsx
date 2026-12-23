@@ -1,8 +1,6 @@
 // GiftCardOrders.jsx: pending gift card orders for the admin
 import React, { useCallback, useEffect, useState } from 'react';
 
-const card = { border: '1px solid #cbb499', borderRadius: 10, padding: 12, marginTop: 8, background: '#fff', color: '#3d1f10', fontSize: 13 };
-const btn = { padding: '9px 12px', borderRadius: 8, border: '1px solid #8c522b', background: '#f5ece0', color: '#3d1f10', fontWeight: 800, fontSize: 12, cursor: 'pointer', marginRight: 6, marginTop: 6 };
 const naira = (v) => `₦${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
 
 function details(order) {
@@ -74,32 +72,39 @@ export default function GiftCardOrders({ apiBase }) {
   };
 
   return (
-    <section style={{ maxWidth: 540, margin: '0 auto 16px', width: '100%' }}>
-      <h3 style={{ margin: '0 0 4px' }}>Pending gift card orders ({orders.length})</h3>
-      <button type="button" style={btn} onClick={load}>Refresh</button>
+    <section>
+      <div className="gc-head">
+        <h3>Waiting for you ({orders.length})</h3>
+        <button type="button" onClick={load}>Refresh</button>
+      </div>
       {message && <p role="status">{message}</p>}
       {orders.map((o) => {
         const d = details(o);
         const secret = cards[o.reference];
         return (
-          <div style={card} key={o.reference}>
-            <strong>{d.brand} {d.symbol}{d.amount}</strong> ({d.country}, {d.cardType})
-            <div>Pay user {o.user_id}: <strong>{naira(o.amount)}</strong> at ₦{d.ratePerUnit} per unit</div>
-            <div style={{ fontSize: 11 }}>{o.reference} · {new Date(o.created_at).toLocaleString()}</div>
+          <article className="gc-panel" key={o.reference}>
+            <div className="gc-head">
+              <strong>{d.brand} {d.symbol}{d.amount}</strong>
+              <strong className="gc-pay">{naira(o.amount)}</strong>
+            </div>
+            <small>User {o.user_id}, {d.country}, {d.cardType}, ₦{d.ratePerUnit} per unit</small>
+            <small>{o.reference}, {new Date(o.created_at).toLocaleString()}</small>
             {secret && (
-              <div style={{ wordBreak: 'break-all', marginTop: 6 }}>
+              <div className="gc-secret">
                 {secret.code && <div>Code: <code>{secret.code}</code></div>}
                 {secret.pin && <div>PIN: <code>{secret.pin}</code></div>}
-                {secret.image && <img src={secret.image} alt="Submitted gift card" style={{ maxWidth: '100%' }} />}
+                {secret.image && <img src={secret.image} alt="Submitted gift card" />}
               </div>
             )}
-            <button type="button" style={btn} onClick={() => reveal(o.reference)}>View card</button>
-            <button type="button" style={btn} disabled={busy === o.reference} onClick={() => decide(o, 'APPROVED')}>Approve and credit</button>
-            <button type="button" style={btn} disabled={busy === o.reference} onClick={() => decide(o, 'REJECTED')}>Reject</button>
-          </div>
+            <div className="gc-actions">
+              <button type="button" onClick={() => reveal(o.reference)}>View card</button>
+              <button type="button" disabled={busy === o.reference} onClick={() => decide(o, 'REJECTED')}>Reject</button>
+              <button type="button" className="gc-main" disabled={busy === o.reference} onClick={() => decide(o, 'APPROVED')}>Approve and credit</button>
+            </div>
+          </article>
         );
       })}
-      {!orders.length && !message && <p>No pending orders.</p>}
+      {!orders.length && !message && <p>No pending orders. New ones appear here automatically.</p>}
     </section>
   );
 }

@@ -42,8 +42,7 @@ import {
   Edit3,
   Check,
 } from 'lucide-react';
-import GiftCardSellEditor from './GiftCardSellEditor';
-import GiftCardOrders from './GiftCardOrders';
+import GiftCardAdmin from './GiftCardAdmin';
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE ||
@@ -2604,6 +2603,33 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
           overflow: hidden;
           box-shadow: 0 24px 72px rgba(20, 14, 8, 0.25);
         }
+
+        /* Cleaner look: flat surfaces, larger text, one accent */
+        .cn-admin-shell { --cn-bg: #f6f6f5; --cn-muted: #5f6673; --cn-shadow: none; }
+        .cn-admin-shell .cn-header-kicker { display: none; }
+        .cn-header h1 { font-size: 22px; }
+        .cn-header p { font-size: 13px; }
+        .cn-nav-btn { min-height: 42px; font-size: 13.5px; }
+        .cn-product-card, .cn-inbox-card { box-shadow: none; border-radius: 12px; }
+        .gc { width: 100%; max-width: 760px; margin: 0 auto; font-size: 14px; }
+        .gc-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--cn-border); margin-bottom: 16px; overflow-x: auto; }
+        .cn-admin-shell .gc-tabs button { background: none; padding: 12px 14px; white-space: nowrap; color: var(--cn-muted); border-bottom: 3px solid transparent; }
+        .cn-admin-shell .gc-tabs button.on { color: var(--cn-brown-dark); font-weight: 700; border-bottom-color: var(--cn-brown); }
+        .gc-panel { background: #fff; border: 1px solid var(--cn-border); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+        .gc h3 { margin: 0 0 10px; font-size: 16px; }
+        .gc small { display: block; color: var(--cn-muted); overflow-wrap: anywhere; }
+        .gc-head, .gc-actions, .gc-rate { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+        .gc-pay { font-size: 20px; color: var(--cn-green); }
+        .gc-secret { margin-top: 10px; overflow-wrap: anywhere; }
+        .gc-secret img { max-width: 100%; }
+        .gc-actions { justify-content: flex-end; margin-top: 12px; }
+        .cn-admin-shell .gc-actions button, .cn-admin-shell .gc-head button { padding: 10px 14px; border-radius: 8px; background: #fff; border: 1px solid var(--cn-border); }
+        .cn-admin-shell .gc button.gc-main { background: var(--cn-brown); color: #fff; border: 0; border-radius: 8px; padding: 11px 18px; font-weight: 700; }
+        .gc-rate { padding: 10px 0; border-bottom: 1px solid var(--cn-border); }
+        .gc-rate > span:first-child { flex: 1 1 140px; font-weight: 600; }
+        .gc-rate input { width: 110px; padding: 8px; }
+        .gc-rate small { min-width: 130px; text-align: right; }
+        .gc-check { display: flex; gap: 8px; margin: 14px 0; }
       `}</style>
 
       {/* In-app Confirmation Modal */}
@@ -4050,10 +4076,7 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
           {/* Live Gift Card Sell pane with inline editing */}
           {activeTab === 'giftcard-sell-config' && (
-            <>
-              <GiftCardOrders apiBase={API_BASE_URL} />
-              <GiftCardSellEditor apiBase={API_BASE_URL} />
-            </>
+            <GiftCardAdmin apiBase={API_BASE_URL} />
           )}
 
           {/* Inbox & Support Tickets Tab */}
