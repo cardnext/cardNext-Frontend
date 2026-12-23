@@ -1,5 +1,5 @@
 // CryptoRwa.jsx
-import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { TOOL_CURRENCIES } from "./Tools";
 import {
   ShieldCheck,
@@ -79,76 +79,36 @@ function readStoredDisplayCurrency() {
 
 const QUICK_FIAT_AMOUNTS = [10000, 25000, 50000, 100000];
 
-const NON_CRYPTO_KEYWORDS = [
-  "airtime",
-  "data",
-  "electricity",
-  "electric",
-  "power",
-  "cable",
-  "tv",
-  "betting",
-  "flight",
-  "esim",
-  "gift card",
-  "giftcard",
-  "epin",
-  "education",
-  "bank transfer",
-  "kuda",
-  "cardnext transfer",
-];
-
-function isCryptoOrRwaTransaction(tx, assetSymbols = []) {
-  if (!tx || typeof tx !== "object") return false;
-
-  const combinedText = [
-    tx.category,
-    tx.service,
-    tx.product,
-    tx.type,
-    tx.title,
-    tx.description,
-    tx.asset,
-    tx.assetSymbol,
-    tx.symbol,
-    tx.network,
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-
-  if (!combinedText) return false;
-
-  if (NON_CRYPTO_KEYWORDS.some((kw) => combinedText.includes(kw))) {
-    return false;
+// ADJUST to match how your app authenticates (bearer token and/or session cookie).
+async function api(path, body) {
+  let token = null;
+  try {
+    token = localStorage.getItem("token");
+  } catch {
+    // Ignore storage errors
   }
-
-  if (
-    combinedText.includes("crypto") ||
-    combinedText.includes("rwa") ||
-    combinedText.includes("token") ||
-    combinedText.includes("usdt") ||
-    combinedText.includes("usdc") ||
-    combinedText.includes("btc") ||
-    combinedText.includes("eth") ||
-    combinedText.includes("sol") ||
-    combinedText.includes("onchain") ||
-    combinedText.includes("on-chain") ||
-    combinedText.includes("vault")
-  ) {
-    return true;
-  }
-
-  const normalizedSymbols = assetSymbols
-    .map((s) => String(s || "").trim().toLowerCase())
-    .filter((s) => s.length >= 2);
-
-  return normalizedSymbols.some((sym) => {
-    const regex = new RegExp(`(^|[^a-z0-9])${sym}([^a-z0-9]|$)`, "i");
-    return regex.test(combinedText);
+  const response = await fetch(`${API_BASE}/api/crypto${path}`, {
+    method: body ? "POST" : "GET",
+    credentials: "include",
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.success) {
+    const error = new Error(result?.message || "Request failed. Please try again.");
+    error.pending = Boolean(result?.pending);
+    throw error;
+  }
+  return result;
 }
+
+const formatQty = (value) =>
+  Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 8 });
+const formatNaira = (value) =>
+  `₦${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function resolveCurrentUserId(currentUser) {
   if (
@@ -175,9 +135,7 @@ export default function CryptoRwaPage({
   onRequireAuth,
   globalCurrency,
   onGlobalCurrencyChange,
-  convertFromUSD,
   convertFromNGN,
-  convertToUSD,
   formatDisplayCurrencyFromUSD,
 }) {
   const [userId, setUserId] = useState(() => resolveCurrentUserId(currentUser));
@@ -205,6 +163,9 @@ export default function CryptoRwaPage({
   const [baseNetWorthUSD, setBaseNetWorthUSD] = useState(0);
   const [baseLiquidityUSD, setBaseLiquidityUSD] = useState(0);
   const [recentTransactions, setRecentTransactions] = useState([]);
+  const [balances, setBalances] = useState({});
+  const [quote, setQuote] = useState(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
 
   const isControlledCurrency = Boolean(globalCurrency?.currency);
   const activeCurrencyConfig = isControlledCurrency
@@ -304,105 +265,69 @@ export default function CryptoRwaPage({
     }
   }, [isSignedIn, selectedAsset, tradeType]);
 
+  // Held in a ref so a new function identity from the parent does not refetch forever.
+  const convertFromNGNRef = useRef(convertFromNGN);
+  convertFromNGNRef.current = convertFromNGN;
+
+  const loadPortfolio = useCallback(async () => {
+    try {
+      const [portfolio, history] = await Promise.all([api("/portfolio"), api("/activity")]);
+      const usd = convertFromNGNRef.current(portfolio.walletBalance, getCurrencyByCode("USD"));
+      setBaseNetWorthUSD(usd);
+      setBaseLiquidityUSD(usd);
+      setBalances(
+        Object.fromEntries(portfolio.balances.map((b) => [b.currency, b.balance]))
+      );
+      setRecentTransactions(history.activity);
+    } catch (err) {
+      console.error("Portfolio error:", err);
+    }
+  }, []);
+
   useEffect(() => {
     const activeUserId = resolveCurrentUserId(currentUser);
     setUserId(activeUserId);
 
-    let loadedSymbols = [];
-
     setIsLoadingAssets(true);
-    fetch(`${API_BASE}/api/crypto/assets`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.success && data.data) {
-          const rawAssets = Array.isArray(data.data)
-            ? data.data
-            : data.data.data || [];
-          if (rawAssets.length > 0) {
-            const formattedAssets = rawAssets.map((item, idx) => {
-              const sym = (item.symbol || "AST").toUpperCase();
-              const parsedPrice = Number(item.price_usd ?? item.basePriceUSD);
-              const fallbackFromMin = item.min_deposit_usd
-                ? Number(item.min_deposit_usd) * 100
-                : 1000;
-              return {
-                id: `${sym.toLowerCase()}-${idx}`,
-                name: item.name || sym,
-                symbol: sym,
-                basePriceUSD:
-                  Number.isFinite(parsedPrice) && parsedPrice > 0
-                    ? parsedPrice
-                    : fallbackFromMin,
-                change: item.change_24h || item.change || "+0.0%",
-                balance: `0.000 ${sym}`,
-                icon: sym.slice(0, 1),
-                networks: Array.isArray(item.networks)
-                  ? item.networks.map((netSlug) => ({
-                      label:
-                        typeof netSlug === "string"
-                          ? netSlug.toUpperCase()
-                          : netSlug?.label || String(netSlug),
-                      value:
-                        typeof netSlug === "string"
-                          ? netSlug
-                          : netSlug?.value || String(netSlug),
-                    }))
-                  : [],
-              };
-            });
-            loadedSymbols = formattedAssets.map((a) => a.symbol);
-            setCryptoAssets(formattedAssets);
-            setRecentTransactions((prev) =>
-              prev.filter((tx) => isCryptoOrRwaTransaction(tx, loadedSymbols))
-            );
-            setIsServiceActive(true);
-          } else {
-            setIsServiceActive(false);
-          }
-        } else {
-          setIsServiceActive(false);
-        }
+    api("/assets")
+      .then(({ data }) => {
+        const assets = data.map((item) => ({
+          ...item,
+          id: item.symbol,
+          icon: item.symbol.slice(0, 1),
+        }));
+        setCryptoAssets(assets);
+        setIsServiceActive(assets.length > 0);
       })
       .catch((err) => {
         console.error("Gateway connection error:", err);
         setIsServiceActive(false);
       })
-      .finally(() => {
-        setIsLoadingAssets(false);
-      });
+      .finally(() => setIsLoadingAssets(false));
 
     if (isGuestPreview || !activeUserId) {
       setBaseNetWorthUSD(0);
       setBaseLiquidityUSD(0);
+      setBalances({});
       setRecentTransactions([]);
       return;
     }
+    loadPortfolio();
+  }, [currentUser, isGuestPreview, loadPortfolio]);
 
-    const encodedUserId = encodeURIComponent(activeUserId);
+  // A quote belongs to one side, asset and amount.
+  useEffect(() => {
+    setQuote(null);
+  }, [amount, selectedAsset, tradeType]);
 
-    fetch(`${API_BASE}/api/wallet/balance/${encodedUserId}`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.success) {
-          const balance = Number(data.walletBalance || 0);
-          setBaseNetWorthUSD(convertFromNGN(balance, getCurrencyByCode("USD")));
-          setBaseLiquidityUSD(convertFromNGN(balance, getCurrencyByCode("USD")));
-        }
-      })
-      .catch(() => {});
-
-    fetch(`${API_BASE}/api/wallet/transactions/${encodedUserId}`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.success && Array.isArray(data.transactions)) {
-          const cryptoOnly = data.transactions.filter((tx) =>
-            isCryptoOrRwaTransaction(tx, loadedSymbols)
-          );
-          setRecentTransactions(cryptoOnly);
-        }
-      })
-      .catch(() => {});
-  }, [currentUser, isGuestPreview]);
+  useEffect(() => {
+    if (!quote) return undefined;
+    const tick = () =>
+      setSecondsLeft(Math.max(0, Math.ceil((quote.expiresAt - Date.now()) / 1000)));
+    tick();
+    const timer = setInterval(tick, 500);
+    return () => clearInterval(timer);
+  }, [quote]);
 
   const formatCurrencyValue = useCallback(
     (amountUSD) =>
@@ -410,169 +335,52 @@ export default function CryptoRwaPage({
     [formatDisplayCurrencyFromUSD, activeCurrencyConfig]
   );
 
-  const tradeQuote = useMemo(() => {
-    const numericAmt = Number(amount);
-    if (!selectedAsset || !Number.isFinite(numericAmt) || numericAmt <= 0) {
-      return {
-        numericAmt: 0,
-        estimatedAssetQty: 0,
-        unitPriceInCurrency: 0,
-        fiatEquivalent: 0,
-      };
-    }
-
-    const unitPriceInCurrency =
-      convertFromUSD(
-        Number(selectedAsset.basePriceUSD || 1000),
-        activeCurrencyConfig
-      );
-    const safeUnitPrice = unitPriceInCurrency > 0 ? unitPriceInCurrency : 1;
-
-    if (tradeType === "Buy") {
-      return {
-        numericAmt,
-        estimatedAssetQty: numericAmt / safeUnitPrice,
-        unitPriceInCurrency: safeUnitPrice,
-        fiatEquivalent: numericAmt,
-      };
-    }
-
-    return {
-      numericAmt,
-      estimatedAssetQty: numericAmt,
-      unitPriceInCurrency: safeUnitPrice,
-      fiatEquivalent: numericAmt * safeUnitPrice,
-    };
-  }, [amount, selectedAsset, activeCurrencyConfig, convertFromUSD, tradeType]);
-
-  const appendCryptoLedgerEntry = useCallback(
-    (entry) => {
-      setRecentTransactions((prev) => [entry, ...prev]);
-    },
-    []
-  );
+  const quoteIsLive = Boolean(quote) && secondsLeft > 0;
 
   const handleActionTrigger = async () => {
     setActionError("");
 
-    if (!isSignedIn || !userId || userId === "null" || userId === "undefined") {
+    if (!isSignedIn) {
       promptSignIn(`${tradeType} ${selectedAsset?.symbol || "Crypto & RWA"}`);
       return;
     }
     if (!selectedAsset) return;
-
-    if (tradeType === "Deposit") {
-      if (!selectedNetwork) {
-        setActionError("Select a network to generate a deposit address.");
-        return;
-      }
-      setIsProcessing(true);
-      try {
-        const response = await fetch(`${API_BASE}/api/crypto/deposit-address`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            userId: Number.isNaN(Number(userId)) ? userId : Number(userId),
-            asset: selectedAsset.symbol.toLowerCase(),
-            network: selectedNetwork,
-          }),
-        });
-        const result = await response.json().catch(() => null);
-        if (response.ok && result?.success) {
-          setGeneratedAddressData(result.data || {});
-          setDepositAddressGenerated(true);
-        } else {
-          setActionError(result?.message || "Failed to generate deposit address.");
-        }
-      } catch (err) {
-        console.error("Backend Connection Error:", err);
-        setActionError("Unable to reach backend server.");
-      } finally {
-        setIsProcessing(false);
-      }
-      return;
-    }
-
-    const numericAmt = Number(amount);
-    if (!numericAmt || numericAmt <= 0) return;
     setIsProcessing(true);
 
     try {
-      if (tradeType === "Sell") {
-        const response = await fetch(`${API_BASE}/api/crypto/sell`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            userId: Number.isNaN(Number(userId)) ? userId : Number(userId),
-            assetSymbol: selectedAsset.symbol,
-            cryptoAmount: numericAmt,
-            fiatCurrency: currentCurrency,
-            exchangeRate: convertFromUSD(
-              selectedAsset.basePriceUSD,
-              activeCurrencyConfig
-            ),
-          }),
+      if (tradeType === "Deposit") {
+        const result = await api("/deposit-address", {
+          asset: selectedAsset.symbol,
+          network: selectedNetwork,
         });
-        const result = await response.json().catch(() => null);
-        if (response.ok && result?.success) {
-          const fiatAmountNGN = convertFromUSD(
-            convertToUSD(tradeQuote.fiatEquivalent, activeCurrencyConfig),
-            getCurrencyByCode("NGN")
-          );
-          setLastReceiptSummary({
-            mode: "Sell",
-            assetSymbol: selectedAsset.symbol,
-            assetName: selectedAsset.name,
-            amountText: `${numericAmt.toLocaleString()} ${selectedAsset.symbol}`,
-            payoutText: `${activeCurrencyConfig.symbol}${tradeQuote.fiatEquivalent.toLocaleString(
-              undefined,
-              { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-            )}`,
-          });
-          appendCryptoLedgerEntry({
-            id: `crypto-sell-${Date.now()}`,
-            category: "crypto",
-            type: "crypto_sell",
-            title: `Sold ${selectedAsset.symbol}`,
-            amount: fiatAmountNGN,
-            date: new Date().toLocaleDateString(),
-          });
-          setSuccessModal(true);
-        } else {
-          setActionError(result?.message || "Trade execution failed.");
-        }
+        setGeneratedAddressData(result.data);
+        setDepositAddressGenerated(true);
+      } else if (!quoteIsLive) {
+        const result = await api("/quote", {
+          side: tradeType.toUpperCase(),
+          asset: selectedAsset.symbol,
+          amount,
+        });
+        setQuote({ ...result.data, expiresAt: Date.now() + result.data.expiresIn * 1000 });
+        setSecondsLeft(result.data.expiresIn);
       } else {
-        await new Promise((resolve) => setTimeout(resolve, 650));
-        const paidInNGN = convertFromUSD(
-          convertToUSD(numericAmt, activeCurrencyConfig),
-          getCurrencyByCode("NGN")
-        );
+        await api(`/orders/${quote.orderId}/confirm`, {});
+        const isBuy = quote.side === "BUY";
         setLastReceiptSummary({
-          mode: "Buy",
-          assetSymbol: selectedAsset.symbol,
-          assetName: selectedAsset.name,
-          amountText: `${activeCurrencyConfig.symbol}${numericAmt.toLocaleString(
-            undefined,
-            { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-          )}`,
-          payoutText: `≈ ${tradeQuote.estimatedAssetQty.toLocaleString(
-            undefined,
-            { minimumFractionDigits: 4, maximumFractionDigits: 6 }
-          )} ${selectedAsset.symbol}`,
-        });
-        appendCryptoLedgerEntry({
-          id: `crypto-buy-${Date.now()}`,
-          category: "crypto",
-          type: "crypto_buy",
-          title: `Bought ${selectedAsset.symbol}`,
-          amount: paidInNGN,
-          date: new Date().toLocaleDateString(),
+          mode: tradeType,
+          amountText: isBuy ? formatNaira(quote.pay) : `${formatQty(quote.pay)} ${quote.asset}`,
+          payoutText: isBuy ? `${formatQty(quote.receive)} ${quote.asset}` : formatNaira(quote.receive),
         });
         setSuccessModal(true);
+        loadPortfolio();
       }
     } catch (err) {
-      console.error("Trade Execution Error:", err);
-      setActionError("Network error connecting to trade engine.");
+      setActionError(err.message);
+      if (tradeType !== "Deposit") {
+        setQuote(null);
+        if (err.pending) setAmount("");
+        loadPortfolio();
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -617,6 +425,7 @@ export default function CryptoRwaPage({
   };
 
   const handleSelectAssetInPane = (asset) => {
+    if (isProcessing) return;
     setActionError("");
     setAmount("");
     setDepositAddressGenerated(false);
@@ -627,10 +436,7 @@ export default function CryptoRwaPage({
     }
   };
 
-  const activeDepositAddress =
-    generatedAddressData?.address ||
-    generatedAddressData?.deposit_address ||
-    "0x713b17849eF98230b412392dCardNextVault";
+  const activeDepositAddress = generatedAddressData?.address || "";
 
   return (
     <div className="crypto-workspace-container animate-fade-in">
@@ -858,8 +664,8 @@ export default function CryptoRwaPage({
                           </div>
                         </div>
                         <div className="right-info">
-                          <strong>{item.symbol}</strong>
-                          <span className="pos-gain">{item.change}</span>
+                          <strong>{formatQty(balances[item.symbol])}</strong>
+                          <span className="pos-gain">{item.symbol}</span>
                         </div>
                       </div>
                     ))
@@ -876,43 +682,26 @@ export default function CryptoRwaPage({
                 </div>
                 <div className="mini-tx-list no-scrollbar">
                   {recentTransactions.length > 0 ? (
-                    recentTransactions.map((tx, idx) => {
-                      const txType = (tx.type || "").toLowerCase();
-                      const isCredit = [
-                        "deposit",
-                        "credit",
-                        "crypto_deposit",
-                        "crypto_sell",
-                      ].includes(txType);
+                    recentTransactions.map((tx) => {
+                      const isCredit = tx.kind !== "SELL";
                       const Icon = isCredit ? ArrowDownLeft : ArrowUpRight;
+                      const label = { BUY: "Bought", SELL: "Sold", DEPOSIT: "Deposit" }[tx.kind];
                       return (
-                        <div
-                          className="mini-tx-row"
-                          key={tx.id || tx.reference || idx}
-                        >
+                        <div className="mini-tx-row" key={`${tx.kind}-${tx.id}`}>
                           <div className="tx-ico-wrap">
                             <Icon size={13} />
                           </div>
                           <div className="tx-info">
-                            <strong>
-                              {tx.title || tx.type || "Crypto Order"}
-                            </strong>
+                            <strong>{`${label} ${tx.asset}`}</strong>
                             <small>
-                              {tx.date ||
-                                (tx.created_at
-                                  ? new Date(tx.created_at).toLocaleDateString()
-                                  : "")}
+                              {new Date(tx.created_at).toLocaleDateString()}
+                              {tx.status !== "COMPLETED" &&
+                                ` · ${tx.status === "FAILED" ? "Failed" : "Processing"}`}
                             </small>
                           </div>
-                          <span
-                            className={`tx-amt ${
-                              isCredit ? "credit" : "neutral"
-                            }`}
-                          >
+                          <span className={`tx-amt ${isCredit ? "credit" : "neutral"}`}>
                             {isCredit ? "+" : "-"}
-                            {formatCurrencyValue(
-                              convertFromNGN(Number(tx.amount || 0), getCurrencyByCode("USD"))
-                            )}
+                            {formatQty(tx.amount)} {tx.asset}
                           </span>
                         </div>
                       );
@@ -1018,9 +807,7 @@ export default function CryptoRwaPage({
                   </div>
                   <div className="success-text-block">
                     <h3>
-                      {lastReceiptSummary?.mode === "Sell"
-                        ? "Sale Submitted"
-                        : "Order Executed"}
+                      {lastReceiptSummary?.mode === "Sell" ? "Sale Completed" : "Order Executed"}
                     </h3>
                     <p>
                       {lastReceiptSummary
@@ -1052,6 +839,12 @@ export default function CryptoRwaPage({
                     <div className="address-display-area">
                       <small>Dedicated Deposit Address</small>
                       <code>{activeDepositAddress}</code>
+                      {generatedAddressData?.memo && (
+                        <>
+                          <small style={{ marginTop: "8px" }}>Memo / Tag (required)</small>
+                          <code>{generatedAddressData.memo}</code>
+                        </>
+                      )}
                     </div>
 
                     <button
@@ -1211,20 +1004,20 @@ export default function CryptoRwaPage({
                             htmlFor="trade-amount-input"
                           >
                             {tradeType === "Buy"
-                              ? `You Pay (${currentCurrency})`
+                              ? "You Pay (NGN)"
                               : `You Sell (${selectedAsset.symbol})`}
                           </label>
                           <span className="field-hint-badge">
                             {tradeType === "Buy"
                               ? `Wallet: ${formatCurrencyValue(baseLiquidityUSD)}`
-                              : `Asset: ${selectedAsset.symbol}`}
+                              : `Balance: ${formatQty(balances[selectedAsset.symbol])}`}
                           </span>
                         </div>
 
                         <div className="bills-input-wrap">
                           <span>
                             {tradeType === "Buy"
-                              ? activeCurrencyConfig.symbol
+                              ? "₦"
                               : selectedAsset.symbol}
                           </span>
                           <input
@@ -1239,7 +1032,7 @@ export default function CryptoRwaPage({
                           />
                         </div>
 
-                        {tradeType === "Buy" && currentCurrency === "NGN" && (
+                        {tradeType === "Buy" && (
                           <div className="quick-preset-row">
                             {QUICK_FIAT_AMOUNTS.map((preset) => (
                               <button
@@ -1257,48 +1050,26 @@ export default function CryptoRwaPage({
 
                       <div className="order-quote-card">
                         <div className="quote-row">
-                          <span>
-                            {tradeType === "Buy"
-                              ? "Estimated Receive"
-                              : "Estimated Payout"}
-                          </span>
+                          <span>{tradeType === "Buy" ? "You Receive" : "Payout"}</span>
                           <strong className="quote-highlight">
-                            {tradeQuote.numericAmt > 0
-                              ? tradeType === "Buy"
-                                ? `≈ ${tradeQuote.estimatedAssetQty.toLocaleString(
-                                    undefined,
-                                    {
-                                      minimumFractionDigits: 4,
-                                      maximumFractionDigits: 6,
-                                    }
-                                  )} ${selectedAsset.symbol}`
-                                : `${
-                                    activeCurrencyConfig.symbol
-                                  }${tradeQuote.fiatEquivalent.toLocaleString(
-                                    undefined,
-                                    {
-                                      minimumFractionDigits: 2,
-                                      maximumFractionDigits: 2,
-                                    }
-                                  )}`
-                              : tradeType === "Buy"
-                              ? `0.0000 ${selectedAsset.symbol}`
-                              : `${activeCurrencyConfig.symbol}0.00`}
+                            {!quoteIsLive
+                              ? "Get a quote to see"
+                              : quote.side === "BUY"
+                              ? `${formatQty(quote.receive)} ${quote.asset}`
+                              : formatNaira(quote.receive)}
                           </strong>
                         </div>
                         <div className="quote-divider" />
                         <div className="quote-row subtle">
-                          <span>Indicative Desk Rate</span>
+                          <span>{quoteIsLive ? "Quote expires in" : "Indicative rate"}</span>
                           <span>
-                            1 {selectedAsset.symbol} ≈{" "}
-                            {activeCurrencyConfig.symbol}
-                            {tradeQuote.unitPriceInCurrency.toLocaleString(
-                              undefined,
-                              {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              }
-                            )}
+                            {quoteIsLive
+                              ? `${secondsLeft}s`
+                              : (tradeType === "Buy" ? selectedAsset.buyRateNgn : selectedAsset.sellRateNgn)
+                              ? `1 ${selectedAsset.symbol} ≈ ${formatNaira(
+                                  tradeType === "Buy" ? selectedAsset.buyRateNgn : selectedAsset.sellRateNgn
+                                )}`
+                              : "Shown with your quote"}
                           </span>
                         </div>
                       </div>
@@ -1323,7 +1094,7 @@ export default function CryptoRwaPage({
                     disabled={
                       isProcessing ||
                       (tradeType !== "Deposit" &&
-                        (!amount || Number(amount) <= 0)) ||
+                        (!amount || Number(amount) <= 0 || !selectedAsset.tradable)) ||
                       (tradeType === "Deposit" && !selectedNetwork)
                     }
                   >
@@ -1331,7 +1102,9 @@ export default function CryptoRwaPage({
                       ? "Processing..."
                       : tradeType === "Deposit"
                       ? "Generate Deposit Address"
-                      : `${tradeType} ${selectedAsset.symbol}`}
+                      : quoteIsLive
+                      ? `Confirm ${tradeType} ${selectedAsset.symbol}`
+                      : "Get Quote"}
                   </button>
                 </div>
               )}
