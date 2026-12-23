@@ -46,6 +46,65 @@ export const CALC_GIFT_CARDS = {
   xbox: { label: "Xbox", rateNgn: 1160 },
 };
 
+const API_BASE = (
+  import.meta.env.VITE_API_BASE || import.meta.env.VITE_API_URL || "http://localhost:5000"
+).replace(/\/+$/, "");
+
+// Reads the rates saved in the admin dashboard.
+function useAdminGiftConfig() {
+  const [state, setState] = useState({ config: null, failed: false });
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/gift-cards/sell-config`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.config || data.fallback) throw new Error("no rates");
+        if (alive) setState({ config: data.config, failed: false });
+      } catch {
+        if (alive) setState((prev) => ({ ...prev, failed: !prev.config }));
+      }
+    };
+    load();
+    window.addEventListener("focus", load);
+    window.addEventListener("cardnext:sell-config-updated", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", load);
+      window.removeEventListener("cardnext:sell-config-updated", load);
+    };
+  }, []);
+  return state;
+}
+
+// Same formula as quote() in gift.js, for a US card in the first listed format.
+function buildGiftRates(config, amount) {
+  const country = config?.countries?.find((c) => c.code === "US" && c.enabled !== false);
+  if (!country) return null;
+  const defaults = [["apple", "Apple", 1], ["amazon", "Amazon", 0.94], ["steam", "Steam", 0.97], ["google-play", "Google", 0.92]]
+    .map(([id, name, multiplier]) => ({ id, name, multiplier }));
+  const hidden = new Set(config.hiddenProductIds || []);
+  const brands = (config.brands?.length ? config.brands : defaults).filter((b) => !hidden.has(String(b.id)));
+  let bonus;
+  if (config.tiers?.length) {
+    const sorted = [...config.tiers].sort((a, b) => a.from - b.from);
+    bonus = Number(sorted.reduce((pick, t) => (amount >= t.from ? t : pick), sorted[0]).bonus) || 0;
+  } else {
+    bonus = [-0.03, 0, 0.025, 0.045][amount >= 250 ? 3 : amount >= 100 ? 2 : amount >= 50 ? 1 : 0];
+  }
+  const cardType = config.cardTypes?.[0] || "E-Code";
+  const custom = Number(config.typeFactors?.[cardType]);
+  const typeFactor = custom > 0 ? custom : cardType.toLowerCase().includes("physical") ? 0.97 : 1;
+  const map = {};
+  brands.slice(0, 4).forEach((b) => {
+    map[b.id] = {
+      label: String(b.name).split(" ")[0],
+      rateNgn: Math.round(country.baseRate * Number(b.multiplier || 1) * typeFactor * (1 + bonus)),
+    };
+  });
+  return Object.keys(map).length ? map : null;
+}
+
 export const CALC_CURRENCIES = {
   NGN: { symbol: "₦", fromUsd: 1620 },
   USD: { symbol: "$", fromUsd: 1 },
@@ -519,18 +578,14 @@ export function CryptoGiftCalculator({
     return CALC_CRYPTO;
   }, [liveCryptoRates]);
 
-  const giftCardMap = useMemo(() => {
-    if (Array.isArray(liveGiftCardRates) && liveGiftCardRates.length > 0) {
-      const next = {};
-      liveGiftCardRates.slice(0, 4).forEach((item, idx) => {
-        const key = item.slug || item.id || item.name || `card-${idx}`;
-        const label = (item.name || "Card").split(" ")[0];
-        next[key] = { label, rateNgn: Number(item.rate) || 1200 };
-      });
-      if (Object.keys(next).length > 0) return next;
-    }
-    return CALC_GIFT_CARDS;
-  }, [liveGiftCardRates]);
+  const giftConfig = useAdminGiftConfig();
+  const giftCardMap = useMemo(
+    () =>
+      buildGiftRates(giftConfig.config, parsedAmount) || {
+        apple: { label: "Apple", rateNgn: 0 },
+      },
+    [giftConfig.config, parsedAmount]
+  );
 
   const effectiveCurrency = useMemo(() => {
     if (liveCurrency?.currency) {
@@ -575,16 +630,19 @@ export function CryptoGiftCalculator({
     const total =
       effectiveCurrency.code === "NGN"
         ? ngnTotal
-        : (ngnTotal / ngnFromUsd) * effectiveCurrency.fromUsd;
+        : (ngnTotal / (Number(giftConfig.config?.currencies?.NGN?.rate) || ngnFromUsd)) *
+          effectiveCurrency.fromUsd;
     return {
       total,
-      rateText: `${cardMeta.label} · ₦${cardMeta.rateNgn}/$`,
+      rateText: cardMeta.rateNgn
+        ? `${cardMeta.label} · ₦${cardMeta.rateNgn}/$`
+        : giftConfig.failed ? "Rate unavailable" : "Loading rate…",
       presets: [50, 100, 250, 500],
       unit: "USD",
       label: "Card Value (USD)",
       pageName: "Gift Cards",
     };
-  }, [mode, coin, cardBrand, effectiveCurrency, parsedAmount, cryptoMap, giftCardMap]);
+  }, [mode, coin, cardBrand, effectiveCurrency, parsedAmount, cryptoMap, giftCardMap, giftConfig]);
 
   const itemKeys =
     mode === "crypto" ? Object.keys(cryptoMap) : Object.keys(giftCardMap);

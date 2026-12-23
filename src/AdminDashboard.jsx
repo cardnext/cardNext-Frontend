@@ -43,6 +43,7 @@ import {
   Check,
 } from 'lucide-react';
 import GiftCardSellEditor from './GiftCardSellEditor';
+import GiftCardOrders from './GiftCardOrders';
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE ||
@@ -4049,7 +4050,10 @@ export default function AdminDashboard({ onLogout, onNavigateStore }) {
 
           {/* Live Gift Card Sell pane with inline editing */}
           {activeTab === 'giftcard-sell-config' && (
-            <GiftCardSellEditor apiBase={API_BASE_URL} />
+            <>
+              <GiftCardOrders apiBase={API_BASE_URL} />
+              <GiftCardSellEditor apiBase={API_BASE_URL} />
+            </>
           )}
 
           {/* Inbox & Support Tickets Tab */}

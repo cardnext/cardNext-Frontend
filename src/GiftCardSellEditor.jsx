@@ -2,7 +2,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import GiftCardSellPage, { normalizeSellConfig } from './giftcardsell';
 
-const KEY_STORAGE = 'cardnext_gift_admin_key';
 const EVENTS = ['cardnext:giftcard-sell-config-updated', 'cardnext:sell-config-updated'];
 
 const box = { border: '1px dashed #8c522b', borderRadius: 10, padding: 10, marginTop: 10, textAlign: 'left', background: '#fffdf9' };
@@ -36,7 +35,6 @@ function fromServer(server) {
 
 export default function GiftCardSellEditor({ apiBase }) {
   const [draft, setDraft] = useState(null);
-  const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem(KEY_STORAGE) || '');
   const [status, setStatus] = useState('');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -88,21 +86,21 @@ export default function GiftCardSellEditor({ apiBase }) {
   );
 
   const send = async (method) => {
-    if (!adminKey) return setStatus('Enter your gift admin key first.');
+    const token = localStorage.getItem('cardnext_admin_token') || localStorage.getItem('ztech_token');
+    if (!token) return setStatus('Sign in as admin first.');
     setBusy(true);
     setStatus(method === 'PUT' ? 'Saving...' : 'Resetting...');
     try {
       const res = await fetch(`${apiBase}/api/gift-cards/sell-config`, {
         method,
-        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: method === 'PUT' ? JSON.stringify({ config: { ...draft, updatedAt: Date.now() } }) : undefined,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatus(res.status === 401 ? 'Wrong admin key. Nothing was saved.' : data.message || 'Save failed.');
+        setStatus(res.status === 401 ? 'Admin session expired. Sign in again.' : data.message || 'Save failed.');
         return;
       }
-      sessionStorage.setItem(KEY_STORAGE, adminKey);
       const next = fromServer(data.config);
       setDraft(next);
       setDirty(false);
@@ -121,7 +119,6 @@ export default function GiftCardSellEditor({ apiBase }) {
     top: (
       <div style={{ ...box, maxWidth: 540, width: '100%', margin: '0 auto' }}>
         <div style={row}>
-          <Field label="Gift admin key" type="password" width={180} value={adminKey} onChange={setAdminKey} />
           <button type="button" style={btn} disabled={busy} onClick={() => send('PUT')}>
             {dirty ? 'Save changes' : 'Save'}
           </button>
