@@ -403,6 +403,23 @@ function readStoredUserId(currentUser) {
   return id && id !== "null" && id !== "undefined" ? id : null;
 }
 
+// "$25–$99" or "$500+", worked out from where each range starts.
+export function rangeText(tiers, tier, symbol = "$") {
+  const next = tiers
+    .map((t) => Number(t.from))
+    .filter((n) => n > Number(tier.from))
+    .sort((a, b) => a - b)[0];
+  return next ? `${symbol}${Number(tier.from)}–${symbol}${next - 1}` : `${symbol}${Number(tier.from)}+`;
+}
+
+// A price set for this card and range is paid as it is. Otherwise the card price
+// (or base rate x multiplier) applies, plus that range's bonus.
+function unitPrice(country, brand, tier) {
+  const own = country.prices?.[`${brand.id}|${tier?.id}`];
+  if (own) return own;
+  return (country.prices?.[brand.id] || country.baseRate * brand.multiplier) * (1 + (Number(tier?.bonus) || 0));
+}
+
 function getRangeTierForAmount(amount, tiers) {
   const list =
     Array.isArray(tiers) && tiers.length > 0
@@ -1054,11 +1071,7 @@ export default function GiftCardSellPage({
   const ratePerUnit = useMemo(() => {
     if (!activeBrand || !activeCountry) return 0;
     const typeFactor = getTypeFactor(cardType, sellConfig.typeFactors);
-    const rangeFactor = 1 + (Number(rangeTier?.bonus) || 0);
-    return Math.round(
-      (activeCountry.prices?.[activeBrand.id] || activeCountry.baseRate * activeBrand.multiplier) *
-        typeFactor * rangeFactor
-    );
+    return Math.round(unitPrice(activeCountry, activeBrand, rangeTier) * typeFactor);
   }, [activeCountry, activeBrand, cardType, rangeTier, sellConfig.typeFactors]);
 
   const estimatedPayoutNGN = useMemo(
@@ -1683,8 +1696,12 @@ export default function GiftCardSellPage({
                         setAlert(null);
                       }}
                     >
-                      <strong>{tier.label}</strong>
-                      <small>{tier.tag}</small>
+                      <strong>{rangeText(sellConfig.tiers, tier, activeCountry?.symbol)}</strong>
+                      {activeBrand && activeCountry && (
+                        <small>
+                          ₦{Math.round(unitPrice(activeCountry, activeBrand, tier) * getTypeFactor(cardType, sellConfig.typeFactors)).toLocaleString()}
+                        </small>
+                      )}
                     </button>
                   ))}
                 </div>

@@ -210,20 +210,13 @@ export default function GiftCardSellEditor({ apiBase }) {
           </div>
         ))}
         <button type="button" onClick={() => add('cardTypes', `Format ${draft.cardTypes.length + 1}`)}>Add format</button>
-        <p><strong>Value tiers</strong></p>
-        {draft.tiers.map((t, i) => (
-          <div className="gc-grid" key={t.id}>
-            <Field label="Label" value={t.label} onChange={(v) => edit('tiers', i, { label: v })} />
-            <Field label="Starts at" value={t.from} onChange={(v) => edit('tiers', i, { from: v })} />
-            <Field label="Fills amount" value={t.sampleAmount} onChange={(v) => edit('tiers', i, { sampleAmount: v })} />
-            <Field label="Bonus (0.025 = 2.5%)" value={t.bonus} onChange={(v) => edit('tiers', i, { bonus: v })} />
-            <Field label="Tag" value={t.tag} onChange={(v) => edit('tiers', i, { tag: v })} />
-            {removeBtn('tiers', i)}
-          </div>
-        ))}
-        <button type="button" onClick={() => add('tiers', { id: `tier-${Date.now()}`, label: 'New tier', from: 500, sampleAmount: '500', bonus: 0, tag: 'Base' })}>
-          Add tier
-        </button>
+        <p><strong>Range bonuses</strong></p>
+        <p>Set the ranges and their rates under Rates. A bonus only applies where a range rate is blank.</p>
+        <div className="gc-grid">
+          {draft.tiers.map((t, i) => (
+            <Field key={t.id} label={`From ${t.from} (0.025 = 2.5%)`} value={t.bonus} onChange={(v) => edit('tiers', i, { bonus: v })} />
+          ))}
+        </div>
         <p><strong>Submission methods</strong></p>
         {[['code', 'methodCode'], ['upload', 'methodUpload']].map(([id, key]) => (
           <div className="gc-grid" key={id}>
