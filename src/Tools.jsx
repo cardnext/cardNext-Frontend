@@ -31,6 +31,29 @@ export const TOOL_CURRENCIES = [
   { currency: "RMB", name: "Chinese Yuan", flagCode: "cn", rateToUSD: 1 / 7.25, symbol: "¥" }
 ];
 
+function resolveCurrency(input) {
+  if (!input) return TOOL_CURRENCIES[0];
+  const code =
+    typeof input === "string"
+      ? input.toUpperCase()
+      : String(input.currency || "NGN").toUpperCase();
+  const matched = TOOL_CURRENCIES.find((c) => c.currency === code);
+  if (typeof input === "object" && input !== null) {
+    return {
+      ...(matched || TOOL_CURRENCIES[0]),
+      ...input,
+      currency: code,
+      symbol: input.symbol || matched?.symbol || "₦",
+      flagCode: input.flagCode || matched?.flagCode || "ng",
+      rateToUSD:
+        Number(input.rateToUSD) > 0
+          ? Number(input.rateToUSD)
+          : matched?.rateToUSD || 1 / 1500
+    };
+  }
+  return matched || TOOL_CURRENCIES[0];
+}
+
 function getCardMeta(name) {
   const lower = (name || "").toLowerCase();
   if (lower.includes("apple") || lower.includes("itunes")) return { slug: "itunes", emoji: "🍎", priority: 100 };
@@ -83,7 +106,7 @@ async function readJsonIfOk(response) {
 }
 
 function CurrencyIcon({ currency, size = 22 }) {
-  const c = currency || TOOL_CURRENCIES[0];
+  const c = resolveCurrency(currency);
   const code = (c.flagCode || "ng").toLowerCase();
   const [sourceIndex, setSourceIndex] = useState(0);
   const sources = [
@@ -240,28 +263,45 @@ function GiftCardIcon({ name }) {
 
 export function WealthAndAssetsMarketWidget({
   setActivePage,
-  cryptoRates,
-  giftCardRates,
-  loadingMarket,
+  cryptoRates = [],
+  giftCardRates = [],
+  loadingMarket = false,
   globalCurrency,
-  cryptoBalance,
-  balanceVisible
+  cryptoBalance = 0,
+  balanceVisible = true
 }) {
   const [marketTab, setMarketTab] = useState("crypto");
   const safeCrypto = Number(cryptoBalance) || 0;
-  const activeCurrency = globalCurrency || TOOL_CURRENCIES[0];
+  const activeCurrency = resolveCurrency(globalCurrency);
+  const ngnBase = TOOL_CURRENCIES[0];
 
-  const convertRate = (amountInNGN) => {
-    const amountInUSD = amountInNGN * TOOL_CURRENCIES[0].rateToUSD;
-    return activeCurrency.currency === "NGN"
-      ? amountInNGN
-      : amountInUSD / (activeCurrency.rateToUSD || 1);
-  };
+  const convertRate = useCallback(
+    (amountInNGN) => {
+      const numericAmount = Number(amountInNGN) || 0;
+      if (activeCurrency.currency === "NGN") return numericAmount;
+      const amountInUSD = numericAmount * ngnBase.rateToUSD;
+      const targetRate = Number(activeCurrency.rateToUSD) || 1;
+      return amountInUSD / targetRate;
+    },
+    [activeCurrency, ngnBase.rateToUSD]
+  );
 
   const formattedCryptoVault = `${activeCurrency.symbol}${convertRate(safeCrypto).toLocaleString(
     undefined,
     { minimumFractionDigits: 2, maximumFractionDigits: 2 }
   )}`;
+
+  const handleTabChange = useCallback((nextTab) => {
+    setMarketTab(nextTab === "giftcards" ? "giftcards" : "crypto");
+  }, []);
+
+  const handleMarketplaceClick = useCallback(() => {
+    if (typeof setActivePage !== "function") return;
+    setActivePage(marketTab === "crypto" ? "Crypto & RWA" : "Gift Cards");
+  }, [marketTab, setActivePage]);
+
+  const safeCryptoRates = Array.isArray(cryptoRates) ? cryptoRates : [];
+  const safeGiftCardRates = Array.isArray(giftCardRates) ? giftCardRates : [];
 
   return (
     <section className="card widget-card executive-market-card compact-widget-card stretch-widget is-glow-widget">
@@ -275,18 +315,26 @@ export function WealthAndAssetsMarketWidget({
             <h3>Live Market Rates</h3>
             <p>Real-time feeds in {activeCurrency.currency}</p>
           </div>
-          <div className="calc-mode-switch compact-switch">
+          <div
+            className="calc-mode-switch compact-switch"
+            role="tablist"
+            aria-label="Market rate categories"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={marketTab === "crypto"}
               className={marketTab === "crypto" ? "active" : ""}
-              onClick={() => setMarketTab("crypto")}
+              onClick={() => handleTabChange("crypto")}
             >
               Crypto
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={marketTab === "giftcards"}
               className={marketTab === "giftcards" ? "active" : ""}
-              onClick={() => setMarketTab("giftcards")}
+              onClick={() => handleTabChange("giftcards")}
             >
               Gift Cards
             </button>
@@ -306,7 +354,7 @@ export function WealthAndAssetsMarketWidget({
                 </strong>
               </div>
             </div>
-            <span className="crypto-banner-pill">{cryptoRates.length} Pairs</span>
+            <span className="crypto-banner-pill">{safeCryptoRates.length} Pairs</span>
           </div>
         )}
 
@@ -314,11 +362,15 @@ export function WealthAndAssetsMarketWidget({
           {marketTab === "crypto" ? (
             <div
               key="crypto"
+              role="tabpanel"
               className="market-list-container compact-market-list stretch-market-list no-scrollbar pane-fade-in"
             >
               <div className="rates-sleek-list compact-rates-list">
-                {cryptoRates.map((c) => (
-                  <div className="rate-sleek-row crypto-rate-row compact-rate-row" key={c.symbol}>
+                {safeCryptoRates.map((c, idx) => (
+                  <div
+                    className="rate-sleek-row crypto-rate-row compact-rate-row"
+                    key={c.symbol || c.id || idx}
+                  >
                     <div className="rate-currency">
                       <CoinsIcon symbol={c.symbol} size={22} />
                       <div className="rate-asset-stack">
@@ -340,10 +392,10 @@ export function WealthAndAssetsMarketWidget({
                     <small className="live-tag">Live</small>
                   </div>
                 ))}
-                {cryptoRates.length === 0 && !loadingMarket && (
+                {safeCryptoRates.length === 0 && !loadingMarket && (
                   <div className="empty-state compact-empty">No crypto rates available right now.</div>
                 )}
-                {loadingMarket && cryptoRates.length === 0 && (
+                {loadingMarket && safeCryptoRates.length === 0 && (
                   <div className="empty-state compact-empty">Loading live crypto feeds...</div>
                 )}
               </div>
@@ -351,11 +403,15 @@ export function WealthAndAssetsMarketWidget({
           ) : (
             <div
               key="giftcards"
+              role="tabpanel"
               className="market-list-container compact-market-list stretch-market-list no-scrollbar pane-fade-in"
             >
               <div className="rates-sleek-list compact-rates-list">
-                {giftCardRates.map((b) => (
-                  <div className="rate-sleek-row compact-rate-row" key={b.id || b.slug || b.name}>
+                {safeGiftCardRates.map((b, idx) => (
+                  <div
+                    className="rate-sleek-row compact-rate-row"
+                    key={b.id || b.slug || b.name || idx}
+                  >
                     <div className="rate-currency">
                       <GiftCardIcon name={b.name} />
                       <strong>{b.name}</strong>
@@ -370,10 +426,10 @@ export function WealthAndAssetsMarketWidget({
                     <small className="live-tag">Top Traded</small>
                   </div>
                 ))}
-                {giftCardRates.length === 0 && !loadingMarket && (
+                {safeGiftCardRates.length === 0 && !loadingMarket && (
                   <div className="empty-state compact-empty">No gift card rates available right now.</div>
                 )}
-                {loadingMarket && giftCardRates.length === 0 && (
+                {loadingMarket && safeGiftCardRates.length === 0 && (
                   <div className="empty-state compact-empty">Loading top traded gift card feeds...</div>
                 )}
               </div>
@@ -384,9 +440,7 @@ export function WealthAndAssetsMarketWidget({
         <button
           type="button"
           className="text-button compact-market-footer-btn"
-          onClick={() =>
-            setActivePage && setActivePage(marketTab === "crypto" ? "Crypto & RWA" : "Gift Cards")
-          }
+          onClick={handleMarketplaceClick}
         >
           View full exchange marketplace <ArrowRight size={13} />
         </button>
@@ -401,7 +455,7 @@ export function AdvancedCalculator({
   giftCardRates,
   globalCurrency
 }) {
-  const defaultCurrency = globalCurrency || TOOL_CURRENCIES[0];
+  const defaultCurrency = useMemo(() => resolveCurrency(globalCurrency), [globalCurrency]);
 
   const [mode, setMode] = useState("crypto");
   const [coin, setCoin] = useState("BTC");
@@ -414,10 +468,8 @@ export function AdvancedCalculator({
   const currencyPickerRef = useRef(null);
 
   useEffect(() => {
-    if (globalCurrency?.currency) {
-      setPayoutCurrency(globalCurrency);
-    }
-  }, [globalCurrency]);
+    setPayoutCurrency(defaultCurrency);
+  }, [defaultCurrency]);
 
   useEffect(() => {
     const handleOutside = (e) => {
@@ -439,19 +491,24 @@ export function AdvancedCalculator({
     });
   }, []);
 
+  const handleNavigateProduct = useCallback(
+    (pageName) => {
+      if (typeof setActivePage === "function" && pageName) {
+        setActivePage(pageName);
+      }
+    },
+    [setActivePage]
+  );
+
   const normalizedCryptoRates = useMemo(() => {
     if (!Array.isArray(cryptoRates) || cryptoRates.length === 0) return null;
-    const ngnPerUsd = CALC_CURRENCIES?.NGN?.fromUsd || 1620;
+    const ngnPerUsd = Number(CALC_CURRENCIES?.NGN?.fromUsd) || 1620;
     return cryptoRates.slice(0, 4).map((item) => {
       const sym = String(item.symbol || "").toUpperCase();
       const ratePer100Ngn = Number(item.displayRateForUser) || 0;
       const usdPer100 = ngnPerUsd > 0 ? ratePer100Ngn / ngnPerUsd : 100;
       const unitUsd =
-        sym === "BTC"
-          ? Math.max(1, usdPer100)
-          : sym === "ETH"
-          ? Math.max(1, usdPer100)
-          : sym === "SOL"
+        sym === "BTC" || sym === "ETH" || sym === "SOL"
           ? Math.max(1, usdPer100)
           : Math.max(0.01, usdPer100 / 100);
       return {
@@ -473,6 +530,7 @@ export function AdvancedCalculator({
           <button
             type="button"
             className="cg-fx-picker-btn"
+            aria-expanded={currencyMenuOpen}
             onClick={() => setCurrencyMenuOpen((prev) => !prev)}
             aria-label="Select payout currency"
           >
@@ -482,12 +540,14 @@ export function AdvancedCalculator({
           </button>
 
           {currencyMenuOpen && (
-            <div className="picker-dropdown cg-fx-dropdown">
+            <div className="picker-dropdown cg-fx-dropdown" role="listbox">
               <div className="picker-list no-scrollbar">
                 {TOOL_CURRENCIES.map((curr) => (
                   <button
                     key={curr.currency}
                     type="button"
+                    role="option"
+                    aria-selected={payoutCurrency?.currency === curr.currency}
                     className={`picker-item ${
                       payoutCurrency?.currency === curr.currency ? "active" : ""
                     }`}
@@ -523,7 +583,7 @@ export function AdvancedCalculator({
           setAmount={setAmount}
           flipping={flipping}
           onCycleCurrency={handleCycleCurrency}
-          onNavigateProduct={(pageName) => setActivePage && setActivePage(pageName)}
+          onNavigateProduct={handleNavigateProduct}
           isPrimaryPane
           liveCryptoRates={normalizedCryptoRates}
           liveGiftCardRates={giftCardRates}
@@ -551,7 +611,7 @@ export default function ToolsPage({
   const initialCache = isGuest ? null : readWalletCache();
   const resolvedUserId = isGuest ? null : readStoredUserId(userId, currentUser);
 
-  const activeCurrency = propCurrency || TOOL_CURRENCIES[0];
+  const activeCurrency = useMemo(() => resolveCurrency(propCurrency), [propCurrency]);
 
   const [cryptoBalance, setCryptoBalance] = useState(() => {
     if (isGuest) return 0;
@@ -605,8 +665,12 @@ export default function ToolsPage({
           if (cachedRaw) {
             const cached = JSON.parse(cachedRaw);
             if (cached && Date.now() - cached.timestamp < MARKET_SESSION_TTL) {
-              setCryptoRates(cached.cryptoRates || []);
-              setGiftCardRates(cached.giftCardRates || []);
+              if (Array.isArray(cached.cryptoRates) && cached.cryptoRates.length > 0) {
+                setCryptoRates(cached.cryptoRates);
+              }
+              if (Array.isArray(cached.giftCardRates) && cached.giftCardRates.length > 0) {
+                setGiftCardRates(cached.giftCardRates);
+              }
               setLoadingMarket(false);
               return;
             }
@@ -731,7 +795,7 @@ export default function ToolsPage({
 
   const handleManualRefresh = () => {
     if (isGuest && typeof onGuestAction === "function") {
-      // Public market feeds still refresh for everyone
+      onGuestAction("refresh_feeds");
     }
     loadMarketFeeds({ forceRefresh: true });
     if (!isGuest && resolvedUserId) {
@@ -960,6 +1024,7 @@ export default function ToolsPage({
           color: #4b5563;
           font-size: 10.5px;
           font-weight: 700;
+          cursor: pointer;
           transition: all 0.15s ease;
         }
 
@@ -1024,17 +1089,12 @@ export default function ToolsPage({
           width: 100%;
         }
 
-        .stretch-calc-card {
-          display: flex;
-          flex-direction: column;
-          flex: 1;
-          height: 100%;
-        }
-
+        .stretch-calc-card,
         .stretch-widget {
           display: flex;
           flex-direction: column;
           flex: 1;
+          height: 100%;
         }
 
         .cg-calc-section-inner {
@@ -1419,6 +1479,8 @@ export default function ToolsPage({
         }
 
         .compact-switch {
+          position: relative;
+          z-index: 3;
           display: inline-flex;
           background: #f3f0ea;
           padding: 3px !important;
@@ -1428,12 +1490,14 @@ export default function ToolsPage({
         }
 
         .compact-switch button {
+          border: 0;
           background: transparent;
           color: #6b7280;
           padding: 5px 10px !important;
           font-size: 10.5px !important;
           font-weight: 700;
           border-radius: 7px !important;
+          cursor: pointer;
           transition: all 0.15s ease;
         }
 
@@ -1457,10 +1521,12 @@ export default function ToolsPage({
           gap: 9px;
           width: 100%;
           padding: 8px 10px;
+          border: 0;
           border-radius: 8px;
           background: transparent;
           text-align: left;
           color: #202633;
+          cursor: pointer;
         }
 
         .picker-item:hover,
@@ -1613,7 +1679,7 @@ export default function ToolsPage({
           padding: 2px 6px;
           border-radius: 6px;
           background: #e9f8f0;
-          color: var(--green);
+          color: var(--green, #169b6b);
           font-size: 9px;
           font-weight: 750;
           flex-shrink: 0;
@@ -1641,6 +1707,7 @@ export default function ToolsPage({
           padding-top: 10px !important;
           width: 100%;
           justify-content: center;
+          cursor: pointer;
         }
 
         .compact-empty {
