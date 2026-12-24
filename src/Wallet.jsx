@@ -1241,11 +1241,6 @@ export default function WalletPage({
               <span>{!isGuest && cards.length > 0 ? "Manage your card" : "Set up your card"}</span>
               <ArrowRight size={20} />
             </button>
-            {!isGuest && (
-              <button type="button" className="cnx-text-link" onClick={() => setStep("workspace")}>
-                Go to USD Cards, Stablecoins & Payouts
-              </button>
-            )}
           </div>
         </div>
       )}
