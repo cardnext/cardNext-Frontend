@@ -114,12 +114,9 @@ function Rates({ apiBase }) {
   };
   const digits = (v) => v.replace(/[^0-9]/g, '');
   const money = (v) => v.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
-  const startAt = (i, value) => setTiers(config.tiers.map((t, n) => (n === i ? { ...t, from: value, sampleAmount: value || '10' } : t)));
-  // "To" is stored as the start of the next range.
-  const endAt = (i, value) => startAt(i + 1, value === '' ? '' : String(Number(value) + 1));
+  const editRange = (id, patch) => setTiers(config.tiers.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   const addRange = () => {
-    const from = Math.max(...config.tiers.map((t) => Number(t.from) || 0)) * 2 || 100;
-    setTiers([...config.tiers, { id: `tier-${Date.now()}`, from, sampleAmount: String(from), bonus: 0, label: '', tag: 'Base' }]);
+    setTiers([...config.tiers, { id: `tier-${Date.now()}`, from: '', to: '', sampleAmount: '10', bonus: 0, label: '', tag: 'Base' }]);
   };
   const removeRange = (id) => {
     if (config.tiers.length <= 1) return setStatus('At least one range must remain.');
@@ -157,12 +154,18 @@ function Rates({ apiBase }) {
     if (bad) {
       return setStatus(`Check ${bad.name}: rates must be above 0. Leave a price blank to use the automatic one.`);
     }
-    const starts = config.tiers.map((t) => (t.from === '' ? NaN : Number(t.from)));
-    const wrong = starts.findIndex((n, i) => !(n >= 0) || (i > 0 && !(n > starts[i - 1])));
-    if (wrong >= 0) {
-      return setStatus(`Fix range ${wrong + 1}: it must start above the range before it.`);
+    const rows = config.tiers.map((t, i) => ({
+      row: i + 1,
+      tier: { ...t, from: t.from === '' ? NaN : Number(t.from), to: t.to === '' || t.to == null ? null : Number(t.to) },
+    }));
+    const wrong = rows.find(({ tier }) => !(tier.from >= 0) || (tier.to !== null && !(tier.to >= tier.from)));
+    if (wrong) return setStatus(`Fix range ${wrong.row}: fill in From, and To must not be smaller.`);
+    rows.sort((a, b) => a.tier.from - b.tier.from);
+    const clash = rows.findIndex(({ tier }, i) => i > 0 && (rows[i - 1].tier.to === null || tier.from <= rows[i - 1].tier.to));
+    if (clash > 0) {
+      return setStatus(`Ranges ${rows[clash - 1].row} and ${rows[clash].row} overlap. Each amount can only be in one range.`);
     }
-    const tiers = config.tiers.map((t) => ({ ...t, from: Number(t.from) })).sort((a, b) => a.from - b.from);
+    const tiers = rows.map((r) => r.tier);
     const token = localStorage.getItem('cardnext_admin_token') || localStorage.getItem('ztech_token');
     const body = {
       ...config,
@@ -214,8 +217,7 @@ function Rates({ apiBase }) {
       </div>
       <p className="gc-step">3. {card.name} in {country.name}</p>
       <small>Type each range and the naira you pay per {country.symbol}1. A blank rate uses the grey one. From and To are the same for all cards and countries; the rate is only for {card.name} in {country.name}.</small>
-      {config.tiers.map((t, i) => {
-        const next = config.tiers[i + 1];
+      {config.tiers.map((t) => {
         const key = `${card.id}|${t.id}`;
         const own = country.prices?.[key] ?? '';
         const auto = Math.round((Number(country.prices?.[card.id]) || Number(country.baseRate || 0) * Number(card.multiplier || 1))
@@ -223,12 +225,12 @@ function Rates({ apiBase }) {
         return (
           <div className="gc-range" key={t.id}>
             <label>From ({country.symbol})
-              <input inputMode="numeric" value={t.from} onChange={(e) => startAt(i, digits(e.target.value))} />
+              <input inputMode="numeric" value={t.from}
+                onChange={(e) => editRange(t.id, { from: digits(e.target.value), sampleAmount: digits(e.target.value) || '10' })} />
             </label>
             <label>To ({country.symbol})
-              <input inputMode="numeric" disabled={!next} placeholder="and above"
-                value={!next || next.from === '' ? '' : Math.max(0, Number(next.from) - 1)}
-                onChange={(e) => endAt(i, digits(e.target.value))} />
+              <input inputMode="numeric" placeholder="and above" value={t.to ?? ''}
+                onChange={(e) => editRange(t.id, { to: digits(e.target.value) })} />
             </label>
             <label>Rate (₦)
               <input inputMode="decimal" value={own} placeholder={String(auto)}

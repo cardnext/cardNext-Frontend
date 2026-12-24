@@ -362,6 +362,10 @@ export function normalizeSellConfig(raw) {
     };
   });
 
+  tiers.forEach((t, i) => {
+    t.to = endOf(tiers, { from: t.from, to: rawTiers[i]?.to });
+  });
+
   const parsedUpdatedAt =
     typeof source.updatedAt === "number"
       ? source.updatedAt
@@ -403,13 +407,21 @@ function readStoredUserId(currentUser) {
   return id && id !== "null" && id !== "undefined" ? id : null;
 }
 
-// "$25–$99" or "$500+", worked out from where each range starts.
-export function rangeText(tiers, tier, symbol = "$") {
+// Where a range ends. null means "and above". Ranges saved before "to" existed
+// end just below the next one.
+function endOf(tiers, tier) {
+  if (tier.to === null || tier.to === "") return null;
+  if (tier.to !== undefined) return Number(tier.to);
   const next = tiers
     .map((t) => Number(t.from))
     .filter((n) => n > Number(tier.from))
     .sort((a, b) => a - b)[0];
-  return next ? `${symbol}${Number(tier.from)}–${symbol}${next - 1}` : `${symbol}${Number(tier.from)}+`;
+  return next ? next - 1 : null;
+}
+
+export function rangeText(tiers, tier, symbol = "$") {
+  const to = endOf(tiers, tier);
+  return to === null ? `${symbol}${Number(tier.from)}+` : `${symbol}${Number(tier.from)}–${symbol}${to}`;
 }
 
 // A price set for this card and range is paid as it is. Otherwise the card price
@@ -427,7 +439,12 @@ function getRangeTierForAmount(amount, tiers) {
       : [...DEFAULT_RANGE_TIERS];
   const val = Number(amount) || 0;
   const sorted = [...list].sort((x, y) => (x.from || 0) - (y.from || 0));
-  return sorted.reduce((pick, t) => (val >= (t.from || 0) ? t : pick), sorted[0]);
+  const match = sorted.find((t) => {
+    const to = endOf(sorted, t);
+    return val >= (t.from || 0) && (to === null || val < to + 1);
+  });
+  // An amount outside every range gets the normal card price, with no bonus.
+  return match || { id: "", label: "Other amount", bonus: 0 };
 }
 
 function formatNGN(val) {
