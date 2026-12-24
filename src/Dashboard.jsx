@@ -1763,7 +1763,8 @@ function SendMoneyModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountNumber: accNum, bankCode: bCode }),
       });
-      const data = await readJsonIfOk(res);
+      // Read the body on 4xx/5xx too, so the real Kuda error is shown
+      const data = await res.json().catch(() => null);
       if (data?.success) {
         const name =
           data.beneficiaryName ||
@@ -1777,7 +1778,7 @@ function SendMoneyModal({
           setTransferError("Could not verify account name.");
         }
       } else {
-        setTransferError(data?.message || "Account verification failed.");
+        setTransferError(data?.message || `Account verification failed (HTTP ${res.status}).`);
       }
     } catch {
       setTransferError("Network error while verifying account.");
