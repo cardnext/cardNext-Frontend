@@ -31,8 +31,7 @@ const CSS = `
 .gc-chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .gc-rate{display:grid;grid-template-columns:1fr 170px 130px;gap:10px;align-items:center;padding:10px 0;border-top:1px solid #f0e6d8}
 .gc .gc-step{margin:14px 0 4px;font-weight:800;color:#3d1f10}
-.gc-range{display:grid;grid-template-columns:1fr 110px 140px 44px;gap:10px;align-items:end;padding:10px 0;border-bottom:1px solid #f0e6d8}
-.gc-range strong{align-self:center;font-size:15px}
+.gc-range{display:grid;grid-template-columns:1fr 1fr 1.4fr 44px;gap:10px;align-items:end;padding:10px 0;border-bottom:1px solid #f0e6d8}
 .gc-range label{font-size:12px;font-weight:700}
 .gc-check{display:flex;align-items:center;gap:8px;min-height:40px}
 .gc summary{cursor:pointer;font-weight:800;padding:6px 0}
@@ -42,8 +41,8 @@ const CSS = `
 @media(max-width:600px){
 .gc-rate{grid-template-columns:1fr 1fr}
 .gc-rate small{grid-column:1/-1}
-.gc-range{grid-template-columns:1fr 1fr 44px}
-.gc-range strong{grid-column:1/-1}
+.gc-range{grid-template-columns:1fr 1fr}
+.gc-range label:nth-of-type(3){grid-column:1}
 .gc-chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
 .gc-chips button{flex:0 0 auto}
 .gc .gc-tabs button{padding:0 4px;font-size:13px}
@@ -82,7 +81,7 @@ function Rates({ apiBase }) {
   const show = useCallback((server) => {
     const n = normalizeSellConfig(server);
     const countries = server.countries?.length ? server.countries : n.countries;
-    setConfig({ ...server, brands: n.brands, tiers: n.tiers, countries, cardTypes: n.cardTypes,
+    setConfig({ ...server, brands: n.brands, tiers: [...n.tiers].sort((a, b) => a.from - b.from), countries, cardTypes: n.cardTypes,
       enabledMethods: n.enabledMethods, text: n.text, currencies: n.currencies, typeFactors: n.typeFactors });
     setExact(n.tiers.every((t) => !Number(t.bonus)) && n.cardTypes.every((t) => Number(n.typeFactors?.[t]) === 1));
   }, []);
@@ -108,14 +107,16 @@ function Rates({ apiBase }) {
   };
 
   const country = config.countries.find((x) => x.code === place) || config.countries[0];
-  const ranges = [...config.tiers].sort((a, b) => Number(a.from) - Number(b.from));
 
   const setTiers = (tiers) => {
     setConfig((cfg) => ({ ...cfg, tiers }));
     setStatus('Unsaved changes.');
   };
-  // Keep the on-screen order while typing; rows are only re-sorted after saving.
-  const setFrom = (id, value) => setTiers(config.tiers.map((t) => (t.id === id ? { ...t, from: value, sampleAmount: String(value || 10) } : t)));
+  const digits = (v) => v.replace(/[^0-9]/g, '');
+  const money = (v) => v.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+  const startAt = (i, value) => setTiers(config.tiers.map((t, n) => (n === i ? { ...t, from: value, sampleAmount: value || '10' } : t)));
+  // "To" is stored as the start of the next range.
+  const endAt = (i, value) => startAt(i + 1, value === '' ? '' : String(Number(value) + 1));
   const addRange = () => {
     const from = Math.max(...config.tiers.map((t) => Number(t.from) || 0)) * 2 || 100;
     setTiers([...config.tiers, { id: `tier-${Date.now()}`, from, sampleAmount: String(from), bonus: 0, label: '', tag: 'Base' }]);
@@ -157,8 +158,9 @@ function Rates({ apiBase }) {
       return setStatus(`Check ${bad.name}: rates must be above 0. Leave a price blank to use the automatic one.`);
     }
     const starts = config.tiers.map((t) => (t.from === '' ? NaN : Number(t.from)));
-    if (starts.some((n) => !(n >= 0)) || new Set(starts).size !== starts.length) {
-      return setStatus('Each range needs its own starting amount.');
+    const wrong = starts.findIndex((n, i) => !(n >= 0) || (i > 0 && !(n > starts[i - 1])));
+    if (wrong >= 0) {
+      return setStatus(`Fix range ${wrong + 1}: it must start above the range before it.`);
     }
     const tiers = config.tiers.map((t) => ({ ...t, from: Number(t.from) })).sort((a, b) => a.from - b.from);
     const token = localStorage.getItem('cardnext_admin_token') || localStorage.getItem('ztech_token');
@@ -211,21 +213,26 @@ function Rates({ apiBase }) {
         ))}
       </div>
       <p className="gc-step">3. {card.name} in {country.name}</p>
-      <small>Change where a range starts, and type the naira you pay per {country.symbol}1. A blank rate uses the grey one. Ranges are shared by all cards and countries.</small>
-      {config.tiers.map((t) => {
+      <small>Type each range and the naira you pay per {country.symbol}1. A blank rate uses the grey one. From and To are the same for all cards and countries; the rate is only for {card.name} in {country.name}.</small>
+      {config.tiers.map((t, i) => {
+        const next = config.tiers[i + 1];
         const key = `${card.id}|${t.id}`;
         const own = country.prices?.[key] ?? '';
         const auto = Math.round((Number(country.prices?.[card.id]) || Number(country.baseRate || 0) * Number(card.multiplier || 1))
           * (1 + (exact ? 0 : Number(t.bonus) || 0)));
         return (
           <div className="gc-range" key={t.id}>
-            <strong>{rangeText(ranges, t, country.symbol)}</strong>
-            <label>Starts at
-              <input type="number" inputMode="numeric" min="0" value={t.from} onChange={(e) => setFrom(t.id, e.target.value)} />
+            <label>From ({country.symbol})
+              <input inputMode="numeric" value={t.from} onChange={(e) => startAt(i, digits(e.target.value))} />
+            </label>
+            <label>To ({country.symbol})
+              <input inputMode="numeric" disabled={!next} placeholder="and above"
+                value={!next || next.from === '' ? '' : Math.max(0, Number(next.from) - 1)}
+                onChange={(e) => endAt(i, digits(e.target.value))} />
             </label>
             <label>Rate (₦)
-              <input type="number" inputMode="decimal" min="0" value={own} placeholder={String(auto)}
-                onChange={(e) => update(country.code, { prices: { ...country.prices, [key]: e.target.value } })} />
+              <input inputMode="decimal" value={own} placeholder={String(auto)}
+                onChange={(e) => update(country.code, { prices: { ...country.prices, [key]: money(e.target.value) } })} />
             </label>
             <button type="button" aria-label="Remove range" onClick={() => removeRange(t.id)}>✕</button>
           </div>
