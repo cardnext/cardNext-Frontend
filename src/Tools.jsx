@@ -9,6 +9,7 @@ import {
   RefreshCw
 } from "lucide-react";
 import { CryptoGiftCalculator, CALC_CURRENCIES } from "./CardGod";
+import { publicRates } from "./giftcardsell";
 
 const RAW_API_BASE =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE) ||
@@ -421,9 +422,8 @@ export function WealthAndAssetsMarketWidget({
                       {convertRate(Number(b.rate) || 0).toLocaleString(undefined, {
                         maximumFractionDigits: 2
                       })}
-                      /$
+                      /{b.symbol || "$"}
                     </span>
-                    <small className="live-tag">Top Traded</small>
                   </div>
                 ))}
                 {safeGiftCardRates.length === 0 && !loadingMarket && (
@@ -657,6 +657,33 @@ export default function ToolsPage({
     }
   }, [propGiftCardRates]);
 
+  // Gift card rates come from the admin's settings, never from the 5 minute market cache.
+  const [adminCards, setAdminCards] = useState([]);
+  const loadAdminRates = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/gift-cards/sell-config`, { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !data.config || data.fallback) return;
+      setAdminCards(
+        publicRates(data.config).map((card) => ({ ...card, slug: getCardMeta(card.name).slug, icon: getCardMeta(card.name).emoji }))
+      );
+    } catch {
+      // Keep the last good rates; the next check tries again.
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAdminRates();
+    const timer = setInterval(loadAdminRates, 30000);
+    window.addEventListener("focus", loadAdminRates);
+    window.addEventListener("cardnext:sell-config-updated", loadAdminRates);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", loadAdminRates);
+      window.removeEventListener("cardnext:sell-config-updated", loadAdminRates);
+    };
+  }, [loadAdminRates]);
+
   const loadMarketFeeds = useCallback(
     async ({ forceRefresh = false, signal = undefined } = {}) => {
       if (!forceRefresh) {
@@ -798,6 +825,7 @@ export default function ToolsPage({
       onGuestAction("refresh_feeds");
     }
     loadMarketFeeds({ forceRefresh: true });
+    loadAdminRates();
     if (!isGuest && resolvedUserId) {
       syncCryptoVault(resolvedUserId);
     } else if (isGuest && typeof onRequireAuth === "function") {
@@ -844,7 +872,7 @@ export default function ToolsPage({
           <AdvancedCalculator
             setActivePage={setActivePage}
             cryptoRates={cryptoRates}
-            giftCardRates={giftCardRates}
+            giftCardRates={adminCards}
             globalCurrency={activeCurrency}
           />
         </div>
@@ -853,7 +881,7 @@ export default function ToolsPage({
           <WealthAndAssetsMarketWidget
             setActivePage={setActivePage}
             cryptoRates={cryptoRates}
-            giftCardRates={giftCardRates}
+            giftCardRates={adminCards}
             loadingMarket={loadingMarket}
             globalCurrency={activeCurrency}
             cryptoBalance={displayedCryptoBalance}
@@ -1713,6 +1741,19 @@ export default function ToolsPage({
         .compact-empty {
           padding: 12px 6px !important;
           font-size: 11px !important;
+        }
+
+        .compact-rate-row .rate-currency {
+          flex: 1;
+        }
+        .compact-rate-row .rate-currency strong {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .compact-rate-row > span {
+          white-space: nowrap;
+          flex-shrink: 0;
         }
 
         @media (max-width: 900px) {

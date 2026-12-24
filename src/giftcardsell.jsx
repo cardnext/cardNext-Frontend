@@ -432,6 +432,28 @@ function unitPrice(country, brand, tier) {
   return (country.prices?.[brand.id] || country.baseRate * brand.multiplier) * (1 + (Number(tier?.bonus) || 0));
 }
 
+// What the admin currently pays per 1 unit on a $100 card, for pages outside the sell screen.
+export function publicRates(raw) {
+  const config = normalizeSellConfig(raw);
+  const open = config.countries.filter((c) => c.enabled !== false);
+  const main = open.find((c) => c.code === "US") || open[0];
+  if (!main) return [];
+  const tier = getRangeTierForAmount(100, config.tiers);
+  const factor = getTypeFactor(config.cardTypes[0], config.typeFactors);
+  const perUnit = (country, brand) => Math.round(unitPrice(country, brand, tier) * factor);
+  return config.brands.map((brand) => ({
+    id: brand.id,
+    name: brand.name,
+    symbol: main.symbol,
+    rate: perUnit(main, brand),
+    rates: open.map((country) => ({
+      currency: country.currency,
+      cardType: config.cardTypes[0],
+      displayRatePerUnit: perUnit(country, brand)
+    }))
+  }));
+}
+
 function getRangeTierForAmount(amount, tiers) {
   const list =
     Array.isArray(tiers) && tiers.length > 0
