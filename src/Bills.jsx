@@ -939,6 +939,7 @@ export default function BillsPage({
   const userIdRef = useRef(userId);
   const purchaseIdempotencyKeyRef = useRef("");
   const pollTimerRef = useRef(null);
+  const pollRunRef = useRef(0);
   const copyTimerRef = useRef(null);
   const voucherImagesRef = useRef({});
   const mountedRef = useRef(true);
@@ -995,6 +996,7 @@ export default function BillsPage({
   useEffect(() => { userIdRef.current = userId; }, [userId]);
 
   const stopPollingReference = useCallback(() => {
+    pollRunRef.current += 1;
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -1534,8 +1536,9 @@ export default function BillsPage({
   const pollTransactionReference = useCallback(async (reference, targetUserId, attempt = 0) => {
     stopPollingReference();
     if (!reference || isGuest || !mountedRef.current) return;
-    const maxAttempts = 12;
+    const maxAttempts = 5;
     if (attempt >= maxAttempts) return;
+    const run = pollRunRef.current;
 
     try {
       const res = await fetch(
@@ -1543,6 +1546,7 @@ export default function BillsPage({
         { headers: buildAuthHeaders(currentUserRef.current) }
       );
       const body = await res.json().catch(() => null);
+      if (run !== pollRunRef.current || !res.ok) return;
       const txPayload = body?.transaction || body?.data || body;
       const nextStatus = normalizeBillStatus(txPayload?.status || body?.status, Boolean(body?.pending));
 
@@ -1607,10 +1611,10 @@ export default function BillsPage({
       console.error("Transaction poll error:", err);
     }
 
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || run !== pollRunRef.current) return;
     pollTimerRef.current = setTimeout(() => {
       pollTransactionReference(reference, targetUserId, attempt + 1);
-    }, 3000);
+    }, 15000 * (attempt + 1));
   }, [isGuest, stopPollingReference, fetchVoucherImage, fetchWalletAndTransactions]);
 
   useEffect(() => {
@@ -1638,20 +1642,20 @@ export default function BillsPage({
     return () => controller.abort();
   }, [isGuest, resolvedUserId, fetchWalletAndTransactions, stopPollingReference, clearVoucherImages]);
 
+  // Depend on the reference only. Depending on recentBills restarted polling after every response.
+  const pendingReference = recentBills.find(tx => !isTerminalBillStatus(tx.status))?.reference || "";
+
   useEffect(() => {
-    if (!historyDropdownOpen || isGuest || !userId) return;
-    const newestProcessing = recentBills.find(tx => !isTerminalBillStatus(tx.status));
-    if (newestProcessing?.reference) {
-      pollTransactionReference(newestProcessing.reference, userId, 0);
-    }
-  }, [historyDropdownOpen, isGuest, userId, recentBills, pollTransactionReference]);
+    if (!historyDropdownOpen || isGuest || !userId || !pendingReference) return;
+    pollTransactionReference(pendingReference, userId, 0);
+  }, [historyDropdownOpen, isGuest, userId, pendingReference, pollTransactionReference]);
 
   useEffect(() => {
     const needsVerification =
       activeCategoryObj?.requiresCustomerRef &&
       !(selectedCategory === "education" && selectedProvider?.id === "waec");
 
-    if (!needsVerification || !selectedProvider?.id) {
+    if (isGuest || !needsVerification || !selectedProvider?.id) {
       setIsVerifying(false);
       setVerifiedCustomerName(null);
       setVerifiedMeterMeta(null);
@@ -1666,7 +1670,9 @@ export default function BillsPage({
       setVerifiedMeterMeta(null);
       return;
     }
-    const minLen = activeCategoryObj.minRefLength || 4;
+    // Don't send half-typed numbers to the provider
+    const fullLength = { electricity: 11, tv: 10, education: 10 }[selectedCategory] || 0;
+    const minLen = Math.max(activeCategoryObj.minRefLength || 4, fullLength);
     if (!trimmed || trimmed.length < minLen) {
       setIsVerifying(false);
       setVerifiedCustomerName(null);
@@ -1772,7 +1778,7 @@ export default function BillsPage({
           setIsVerifying(false);
         }
       }
-    }, 600);
+    }, 1200);
 
     return () => {
       clearTimeout(timer);
@@ -1786,7 +1792,8 @@ export default function BillsPage({
     activeCategoryObj,
     saveRecentAirtimeNumber,
     airtimeNetworkManuallySelected,
-    rateLimitCooldownUntil
+    rateLimitCooldownUntil,
+    isGuest
   ]);
 
   const handleCategoryChange = (catId) => {
