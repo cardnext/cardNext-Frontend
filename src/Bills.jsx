@@ -1,7 +1,7 @@
 // Bills.jsx
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
-  Zap, Tv, Wifi, Smartphone, ShieldCheck,
+  Zap, Tv, Wifi, Smartphone,
   Check, X, ArrowRight, History, AlertCircle, CheckCircle2,
   Ticket, Trophy, GraduationCap, Loader2, FileText, Download, RefreshCw, ChevronDown, Copy
 } from "lucide-react";
@@ -3329,21 +3329,14 @@ export default function BillsPage({
           <div className="modal luxury-modal animate-scale-up" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <span className={`modal-kicker ${isFailureOrRefund ? "is-failed" : isProcessingStatus ? "is-processing" : ""}`}>
-                  {isProcessingStatus
-                    ? "PROCESSING ASYNCHRONOUSLY"
-                    : isFailureOrRefund
-                      ? `STATUS: ${settledStatus}`
-                      : "PAYMENT COMPLETE"}
-                </span>
                 <h2>
                   {isProcessingStatus
-                    ? "Bill Queued"
+                    ? "Payment in progress"
                     : settledStatus === "REFUNDED"
-                      ? "Refunded to Wallet"
+                      ? "Payment refunded"
                       : settledStatus === "FAILED"
-                        ? "Bill Failed"
-                        : "Bill Settled"}
+                        ? "Payment failed"
+                        : "Payment successful"}
                 </h2>
               </div>
               <button type="button" className="modal-close" onClick={closeModal} aria-label="Close modal">
@@ -3365,7 +3358,7 @@ export default function BillsPage({
                   </div>
                 </div>
                 <div className="success-text-block">
-                  <h3>{formatBillAmount(settledAmount)} · {settledStatus}</h3>
+                  <h3>{formatBillAmount(settledAmount)}</h3>
                   <p>
                     {selectedCategory === "data" && selectedDataPlan
                       ? `${selectedProvider.name} · ${selectedDataPlan.name} (${customerRef})`
@@ -3373,7 +3366,7 @@ export default function BillsPage({
                         ? `${selectedProvider.name} · ${epinQty}x ₦${epinDenom} Pack (${epinQty * epinPackSize} PINs)`
                         : `${selectedProvider.name} · ${customerRef || "Direct Top-up"}`}
                   </p>
-                  {settledNotice && (
+                  {settledNotice && isFailureOrRefund && (
                     <p className={`modal-status-reason ${isFailureOrRefund ? "is-failed" : ""}`}>
                       {settledNotice}
                     </p>
@@ -3421,16 +3414,15 @@ export default function BillsPage({
                 </div>
               </div>
 
-              <div className={`vault-info-banner ${isFailureOrRefund ? "is-failed" : isProcessingStatus ? "is-processing" : ""}`}>
-                <ShieldCheck size={15} className="banner-ico" />
-                <span>
-                  {isProcessingStatus
-                    ? "Queued asynchronously. Final tokens, exam PINs, or wallet refunds update automatically via webhook and polling."
-                    : isFailureOrRefund
-                      ? "Transaction was not completed. Wallet balance and bill history have been synced."
-                      : "Wallet balance and bill history synced. Summary & CardNEXT Invoice are ready under Recent Bills."}
-                </span>
-              </div>
+              <p className={`status-note ${isFailureOrRefund ? "is-failed" : isProcessingStatus ? "is-processing" : ""}`}>
+                {isProcessingStatus
+                  ? "We’ll notify you as soon as it’s done."
+                  : settledStatus === "REFUNDED"
+                    ? "Your money is back in your wallet."
+                    : settledStatus === "FAILED"
+                      ? "This payment didn’t go through."
+                      : "Your receipt is in Recent Bills."}
+              </p>
             </div>
 
             <button type="button" className="modal-submit premium-btn" onClick={closeModal}>
@@ -3777,6 +3769,11 @@ export default function BillsPage({
           .tx-summary-box p { font-size: 12px; overflow-wrap: anywhere; }
           .epin-cards-grid { grid-template-columns: minmax(0, 1fr); }
         }
+        .success-text-block h3 { font-size: 26px; letter-spacing: -0.02em; margin-bottom: 6px; }
+        .success-text-block p { font-size: 12.5px; }
+        .status-note { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #f0e6dc; text-align: center; font-size: 12px; line-height: 1.5; color: #7c6b5e; }
+        .status-note.is-processing { color: #92400e; }
+        .status-note.is-failed { color: #b91c1c; }
       `}</style>
     </div>
   );
