@@ -573,7 +573,13 @@ export function CryptoGiftCalculator({
             : Math.max(0.01, usdPer100 / 100);
         next[sym] = { label: sym, usd: unitUsd };
       });
-      if (Object.keys(next).length > 0) return next;
+      // Keep the buttons in the same order, however the server sorts the rates.
+      const order = Object.keys(CALC_CRYPTO);
+      const rank = (sym) => (order.includes(sym) ? order.indexOf(sym) : order.length);
+      const sorted = Object.fromEntries(
+        Object.entries(next).sort(([a], [b]) => rank(a) - rank(b))
+      );
+      if (Object.keys(sorted).length > 0) return sorted;
     }
     return CALC_CRYPTO;
   }, [liveCryptoRates]);
@@ -646,10 +652,9 @@ export function CryptoGiftCalculator({
 
   const itemKeys =
     mode === "crypto" ? Object.keys(cryptoMap) : Object.keys(giftCardMap);
-  const activeIdx = Math.max(
-    0,
-    itemKeys.indexOf(mode === "crypto" ? coin : cardBrand)
-  );
+  const chosenKey = mode === "crypto" ? coin : cardBrand;
+  const selectedKey = itemKeys.includes(chosenKey) ? chosenKey : itemKeys[0];
+  const activeIdx = Math.max(0, itemKeys.indexOf(selectedKey));
 
   return (
     <div
@@ -711,9 +716,13 @@ export function CryptoGiftCalculator({
       </div>
 
       <div
-        key={`nav-${mode}-${flowKey}`}
-        className={`cg-calc-items cg-flow-slide-${flowDir}`}
-        style={{ "--item-count": Math.max(1, itemKeys.length), "--active-idx": activeIdx }}
+        key={`nav-${mode}`}
+        className="cg-calc-items"
+        style={{
+          "--item-count": Math.max(1, itemKeys.length),
+          "--active-idx": activeIdx,
+          gridTemplateColumns: `repeat(${Math.max(1, itemKeys.length)}, minmax(0, 1fr))`,
+        }}
       >
         <span className="cg-calc-item-glide" aria-hidden="true" />
         {mode === "crypto"
@@ -721,7 +730,7 @@ export function CryptoGiftCalculator({
               <button
                 key={key}
                 type="button"
-                className={`cg-calc-item-btn ${coin === key ? "is-selected" : ""}`}
+                className={`cg-calc-item-btn ${selectedKey === key ? "is-selected" : ""}`}
                 onClick={() => {
                   triggerFlow(idx >= activeIdx ? "right" : "left");
                   setCoin(key);
@@ -734,7 +743,7 @@ export function CryptoGiftCalculator({
               <button
                 key={key}
                 type="button"
-                className={`cg-calc-item-btn ${cardBrand === key ? "is-selected" : ""}`}
+                className={`cg-calc-item-btn ${selectedKey === key ? "is-selected" : ""}`}
                 onClick={() => {
                   triggerFlow(idx >= activeIdx ? "right" : "left");
                   setCardBrand(key);

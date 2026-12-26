@@ -8,7 +8,7 @@ import {
   Wrench,
   RefreshCw
 } from "lucide-react";
-import { CryptoGiftCalculator, CALC_CURRENCIES } from "./CardGod";
+import { CryptoGiftCalculator } from "./CardGod";
 import { publicRates } from "./giftcardsell";
 
 const RAW_API_BASE =
@@ -500,25 +500,6 @@ export function AdvancedCalculator({
     [setActivePage]
   );
 
-  const normalizedCryptoRates = useMemo(() => {
-    if (!Array.isArray(cryptoRates) || cryptoRates.length === 0) return null;
-    const ngnPerUsd = Number(CALC_CURRENCIES?.NGN?.fromUsd) || 1620;
-    return cryptoRates.slice(0, 4).map((item) => {
-      const sym = String(item.symbol || "").toUpperCase();
-      const ratePer100Ngn = Number(item.displayRateForUser) || 0;
-      const usdPer100 = ngnPerUsd > 0 ? ratePer100Ngn / ngnPerUsd : 100;
-      const unitUsd =
-        sym === "BTC" || sym === "ETH" || sym === "SOL"
-          ? Math.max(1, usdPer100)
-          : Math.max(0.01, usdPer100 / 100);
-      return {
-        ...item,
-        symbol: sym,
-        displayRateForUser: unitUsd * ngnPerUsd * 100
-      };
-    });
-  }, [cryptoRates]);
-
   return (
     <section
       className="card currency-card executive-calc-card compact-calc-card stretch-calc-card"
@@ -585,7 +566,7 @@ export function AdvancedCalculator({
           onCycleCurrency={handleCycleCurrency}
           onNavigateProduct={handleNavigateProduct}
           isPrimaryPane
-          liveCryptoRates={normalizedCryptoRates}
+          liveCryptoRates={cryptoRates}
           liveGiftCardRates={giftCardRates}
           liveCurrency={payoutCurrency}
         />
