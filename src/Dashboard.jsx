@@ -3496,6 +3496,10 @@ export default function Dashboard() {
         setCurrentUser(normalized);
       }
 
+      // Switch pages before any network request. Navigating after the awaits
+      // would pull the user back from whatever page they clicked meanwhile.
+      navigateSafe("Dashboard", { replace: true });
+
       const emailToCheck = candidateUser?.email || "";
       if (emailToCheck) {
         try {
@@ -3530,7 +3534,6 @@ export default function Dashboard() {
         fetchNotifications(candidateUser.id);
       }
 
-      navigateSafe("Dashboard", { replace: true });
     },
     [fetchNotifications, navigateSafe]
   );
