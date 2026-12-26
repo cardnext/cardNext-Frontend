@@ -396,7 +396,7 @@ function getPageSlug(page) {
   if (page === "Auth") return `/${SIGNUP_URL_SLUG}`;
   if (page === "AdminLogin") return "/admin";
   if (page === "AdminDashboard") return "/admin-dashboard";
-  if (page === "Dashboard") return "/";
+  if (page === "Dashboard") return "/dashboard";
   const slug = toSlug(page || "Dashboard");
   return `/${slug || "dashboard"}`;
 }
@@ -418,8 +418,9 @@ function buildTargetUrl(page) {
 }
 
 function readPersistedPage() {
+  // sessionStorage is separate for each browser tab, so tabs never share a page.
   try {
-    const saved = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+    const saved = sessionStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
     if (saved && VALID_PAGES.has(saved)) {
       return saved;
     }
@@ -430,7 +431,6 @@ function readPersistedPage() {
 function persistPage(page) {
   if (!VALID_PAGES.has(page)) return;
   try {
-    localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
     sessionStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
   } catch {}
 }
@@ -641,10 +641,10 @@ function clearAllSessionAndCaches() {
     localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
     localStorage.removeItem(WALLET_CACHE_KEY);
     localStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
-    localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
+    localStorage.removeItem(ACTIVE_PAGE_STORAGE_KEY);
     sessionStorage.removeItem(SESSION_ACTIVE_STORAGE_KEY);
     sessionStorage.removeItem(LAST_SIGNED_IN_STORAGE_KEY);
-    sessionStorage.removeItem(ACTIVE_PAGE_STORAGE_KEY);
+    sessionStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, "CardGod");
     sessionStorage.removeItem(MARKET_SESSION_CACHE_KEY);
   } catch {}
 }
@@ -3799,9 +3799,6 @@ export default function Dashboard() {
         if (!event.newValue) {
           setIsVerifiedAdmin(false);
         }
-      } else if (event.key === ACTIVE_PAGE_STORAGE_KEY && event.newValue && VALID_PAGES.has(event.newValue)) {
-        setActivePage(event.newValue);
-        activePageRef.current = event.newValue;
       }
     };
 

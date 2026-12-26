@@ -114,14 +114,11 @@ function readPersistedUser() {
 }
 
 function readPersistedPage() {
+  // sessionStorage is separate for each browser tab, so tabs never share a page.
   try {
-    const saved = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+    const saved = sessionStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
     if (saved === "Auth" || saved === "CardGod" || SUB_PAGES.includes(saved)) {
       return saved;
-    }
-    const sessionSaved = sessionStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
-    if (sessionSaved === "Auth" || sessionSaved === "CardGod" || SUB_PAGES.includes(sessionSaved)) {
-      return sessionSaved;
     }
   } catch {
     // Ignore storage errors
@@ -131,7 +128,6 @@ function readPersistedPage() {
 
 function writePersistedPage(page) {
   try {
-    localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
     sessionStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
   } catch {
     // Ignore storage errors
