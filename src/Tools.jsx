@@ -566,7 +566,6 @@ export function AdvancedCalculator({
           onCycleCurrency={handleCycleCurrency}
           onNavigateProduct={handleNavigateProduct}
           isPrimaryPane
-          liveCryptoRates={cryptoRates}
           liveGiftCardRates={giftCardRates}
           liveCurrency={payoutCurrency}
         />
