@@ -5061,7 +5061,6 @@ export default function Dashboard() {
             .coming-soon-modal { padding: 28px 20px 22px !important; }
             .coming-soon-modal h2 { font-size: 20px !important; color: #713b17 !important; }
 
-            .app-footer { display: none !important; }
           }
 
           @media (max-width: 360px) {
@@ -5602,6 +5601,9 @@ export default function Dashboard() {
           .app-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 32px; padding: 18px 0 0; border-top: 1px solid #e9e6df; color: #a0a19d; font-size: 10.5px; width: 100%; box-sizing: border-box; }
           .app-footer span:last-child { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: center; }
           .app-footer i { width: 4px; height: 4px; border-radius: 50%; background: #c6a77e; }
+          @media (max-width: 900px) {
+            .app-footer { flex-direction: column; align-items: center; text-align: center; gap: 6px; margin-top: 24px; padding: 16px 8px calc(8px + env(safe-area-inset-bottom, 0px)); font-size: 10px; line-height: 1.5; }
+          }
 
           .modal-overlay { position: fixed; inset: 0; z-index: 400; display: flex; align-items: center; justify-content: center; padding: 18px; background: #17130fc4; backdrop-filter: blur(5px); }
           .modal-overlay.closing { opacity: 0; transition: opacity 0.2s ease; }
@@ -5900,7 +5902,7 @@ export default function Dashboard() {
             </div>
 
             <footer className="app-footer">
-              <span>© 2026 CardNext</span>
+              <span>© 2026 CardNext. A product of Marmaps Tech Studios. All rights reserved.</span>
               <span>
                 Modular Workspace Architecture <i /> Secure financial experience concept
               </span>
